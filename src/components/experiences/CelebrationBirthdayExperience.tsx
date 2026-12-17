@@ -36,6 +36,7 @@ import { CinematicVideoBackdrop } from '../cinematic/CinematicVideoBackdrop';
 import { RomanticTouchOverlayCanvas } from '../cinematic/RomanticTouchOverlayCanvas';
 import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymbols';
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
+import { RomanticEnvelopeOpening } from '../RomanticEnvelopeOpening';
 
 interface CelebrationBirthdayExperienceProps {
   config: SurpriseConfig;
@@ -294,6 +295,7 @@ export function CelebrationBirthdayExperience({
   const skipFilmRef = useRef<(() => void) | null>(null);
   const musicStartedRef = useRef(false);
 
+  const [envelopeOpened, setEnvelopeOpened] = useState(previewSkipIntro);
   const [partyUnlocked, setPartyUnlocked] = useState(previewSkipIntro);
   const [filmFired, setFilmFired] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
@@ -481,6 +483,7 @@ export function CelebrationBirthdayExperience({
   // 4-ACT CUPID BOW & BLOSSOM TREE FILM ENGINE (100% PRESERVED)
   // =========================================================================
   useEffect(() => {
+    if (!envelopeOpened) return;
     const root = rootRef.current;
     const canvas = canvasRef.current;
     if (!root || !canvas) return;
@@ -1912,7 +1915,7 @@ export function CelebrationBirthdayExperience({
         delete window.bdayAPI;
       }
     };
-  }, []);
+  }, [envelopeOpened]);
 
   const toggleCandle = (idx: number) => {
     startMusicOnInteraction();
@@ -2029,8 +2032,36 @@ export function CelebrationBirthdayExperience({
       ? getGoogleDriveEmbedUrl(config.surpriseBoxMediaUrl || '')
       : null;
 
+  if (!envelopeOpened) {
+    return (
+      <RomanticEnvelopeOpening
+        config={config}
+        mood="surprise"
+        category="birthday"
+        eyebrowText="A Birthday Surprise Sealed Just For You"
+        headlineText="Happy Birthday,"
+        subtitleText={
+          config.occasionSubheadline ||
+          'Open this sealed surprise envelope to awaken the roses, candles, and birthday celebration.'
+        }
+        sealLabel="OPEN"
+        ctaLabel="Tap Envelope To Open Surprise"
+        cardHeadline={`Happy Birthday, ${config.recipientName}!`}
+        cardSubline={config.loveLetterTitle || 'Your personalized blossom tree & birthday celebration awaits.'}
+        onEnterExperience={(withMusic) => {
+          setEnvelopeOpened(true);
+          if (withMusic) {
+            setTimeout(() => startMusicOnInteraction(), 80);
+          }
+        }}
+        onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+        readOnlyRecipient={readOnlyRecipient}
+      />
+    );
+  }
+
   return (
-    <div className="bg-[#FFF6EE] text-[#3A1422]">
+    <div className="bg-gradient-to-b from-[#FFF2F5] via-[#FFF6F8] to-[#FFEAF0] text-[#3A1422]">
       {/* =====================================================================
           STAGE 1: EXACT 4-ACT CUPID BOW, ROSE FLOOD & BLOSSOM TREE FILM
          ===================================================================== */}
@@ -3127,14 +3158,16 @@ export function CelebrationBirthdayExperience({
                 >
                   Celebrate Again
                 </button>
-                <button
-                  type="button"
-                  onClick={handleCopyShare}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
-                >
-                  {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
-                  <span>{copiedShare ? 'Link Copied' : 'Share Birthday Link'}</span>
-                </button>
+                {shareId && (
+                  <button
+                    type="button"
+                    onClick={handleCopyShare}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
+                  >
+                    {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+                    <span>{copiedShare ? 'Link Copied' : 'Share Birthday Link'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleReplayCupidFilm}
@@ -3142,6 +3175,17 @@ export function CelebrationBirthdayExperience({
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Replay Cupid Film</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEnvelopeOpened(false);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer min-h-[44px]"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Seal &amp; Replay Envelope</span>
                 </button>
               </div>
             </div>

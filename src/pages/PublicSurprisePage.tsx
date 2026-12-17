@@ -9,7 +9,6 @@ import {
   SurpriseProject,
 } from '../types';
 import { SurpriseExperienceViewer } from '../components/SurpriseExperienceViewer';
-import { CustomizerModal } from '../components/CustomizerModal';
 import { getDemoConfigForOccasion } from '../utils/storage';
 import { buildEternalLoveLetterDemoConfig } from '../components/eternal-love-letter/loveLetterHelpers';
 import { hydrateSurpriseConfig } from '../utils/defaultAssets';
@@ -34,7 +33,6 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
   const [project, setProject] = useState<SurpriseProject | null>(null);
   const [firestorePasswordHash, setFirestorePasswordHash] = useState<string>('');
   const [demoConfig, setDemoConfig] = useState<SurpriseConfig | null>(null);
-  const [isDemoCustomizerOpen, setIsDemoCustomizerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,7 +47,10 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
         canonical === 'valentine'
           ? buildEternalLoveLetterDemoConfig()
           : getDemoConfigForOccasion(canonical);
-      setDemoConfig(hydrateSurpriseConfig(cfg));
+      setDemoConfig({
+        ...hydrateSurpriseConfig(cfg),
+        siteLockEnabled: false,
+      });
       setLoading(false);
       return;
     }
@@ -182,30 +183,19 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
   }
 
   if (demoSlug && demoConfig) {
+    const canonicalDemoSlug = normalizeDemoSlug(demoSlug);
     return (
-      <>
-        <SurpriseExperienceViewer
-          config={demoConfig}
-          readOnlyRecipient={false}
-          onUpdateCoupons={handleRecipientCoupons}
-          onSaveWish={handleRecipientWish}
-          onAnswerProposal={handleProposalAnswer}
-          onOpenCustomizer={() => setIsDemoCustomizerOpen(true)}
-          onBackToStudio={() => navigateTo('/')}
-          topBannerLabel={`Interactive Preview (${demoConfig.occasionTitle}) — Exploring full experience`}
-        />
-        <CustomizerModal
-          config={demoConfig}
-          isOpen={isDemoCustomizerOpen}
-          onClose={() => setIsDemoCustomizerOpen(false)}
-          onSave={(cfg) => setDemoConfig(hydrateSurpriseConfig(cfg))}
-          ownerAuthenticated={true}
-          onSaveAsync={async () => ({
-            success: true,
-            message: 'Preview updated locally! Order a LoveWish surprise to publish your own unique share link.',
-          })}
-        />
-      </>
+      <SurpriseExperienceViewer
+        config={demoConfig}
+        readOnlyRecipient={true}
+        onUpdateCoupons={handleRecipientCoupons}
+        onSaveWish={handleRecipientWish}
+        onAnswerProposal={handleProposalAnswer}
+        onBackToStudio={() => navigateTo('/')}
+        backButtonLabel="Back to Home"
+        onOrderDemo={() => navigateTo(`/order?category=${encodeURIComponent(canonicalDemoSlug)}`)}
+        topBannerLabel={`Preview Only (${demoConfig.occasionTitle}) — Order to customize & get your private share link`}
+      />
     );
   }
 

@@ -31,6 +31,7 @@ import { CinematicVideoBackdrop } from '../cinematic/CinematicVideoBackdrop';
 import { RomanticTouchOverlayCanvas } from '../cinematic/RomanticTouchOverlayCanvas';
 import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymbols';
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
+import { RomanticEnvelopeOpening } from '../RomanticEnvelopeOpening';
 
 interface TheBigQuestionExperienceProps {
   config: SurpriseConfig;
@@ -258,95 +259,30 @@ export function TheBigQuestionExperience({
       : null;
 
   // =========================================================================
-  // 1. STARRY MIDNIGHT ATMOSPHERIC INTRO
+  // 1. CLOSED MIDNIGHT VELVET & ROSE-GOLD PROPOSAL ENVELOPE
   // =========================================================================
   if (!hasEntered) {
     return (
-      <div className="min-h-screen relative overflow-hidden bg-gradient-to-b from-[#070913] via-[#0B1021] to-[#2A0A18] text-[#FAF6F0] flex items-center justify-center p-4 sm:p-8 font-sans-clean">
-        <CinematicVideoBackdrop
-          category="proposal"
-          customVideoUrl={exp.cinematicVideoUrl}
-          enabled={exp.cinematicBackdropEnabled !== false}
-          position="absolute"
-          intensity="rich"
-        />
-        <RomanticTouchOverlayCanvas
-          category="proposal"
-          enabled={effectsEnabled && exp.touchTrailsEnabled !== false}
-          ambientEnabled={!prefersReducedMotion}
-        />
-
-        {/* Atmospheric Starlight Field */}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          className="pointer-events-none fixed inset-0 w-full h-full opacity-75 z-[1]"
-        >
-          {starSeeds.map((s) => (
-            <circle key={s.id} cx={s.cx} cy={s.cy} r={s.r * 0.25} fill="#F2D29B" opacity={s.opacity} />
-          ))}
-        </svg>
-
-        <motion.div
-          initial={{ opacity: 0, y: 18 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-          className="relative z-30 max-w-xl w-full rounded-2xl bg-[#0D1328]/90 backdrop-blur-md border border-[#F2D29B]/35 shadow-[0_28px_80px_rgba(0,0,0,0.65)] p-8 sm:p-12 text-center space-y-7"
-        >
-          <p className="text-xs uppercase tracking-[0.26em] text-[#E09F98] font-semibold">
-            Under Tonight’s Stars · Only For {config.recipientName}
-          </p>
-
-          <div className="w-20 h-20 mx-auto rounded-full bg-gradient-to-br from-[#2A0A18] to-[#0B1021] border border-[#F2D29B]/50 flex items-center justify-center shadow-[0_0_32px_rgba(242,210,155,0.22)]">
-            <Crown className="w-9 h-9 text-[#F2D29B]" />
-          </div>
-
-          <div className="space-y-3">
-            <h1 className="font-serif-romantic text-4xl sm:text-5xl font-bold text-[#FAF6F0] leading-tight text-balance">
-              The Big Question
-            </h1>
-            <p className="text-sm sm:text-base text-[#DED2C4] max-w-md mx-auto leading-relaxed">
-              {config.senderName} gathered tonight’s sky, our quietest whispers, and one life-changing promise just for you.
-            </p>
-          </div>
-
-          <div className="w-16 h-px bg-[#F2D29B]/40 mx-auto" />
-
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => enterStory(true)}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full bg-gradient-to-r from-[#E09F98] via-[#F2D29B] to-[#D9A760] hover:brightness-105 text-[#0B1021] text-xs uppercase tracking-[0.16em] font-bold shadow-lg cursor-pointer min-h-[44px] whitespace-nowrap"
-            >
-              <span>Begin Tonight’s Story</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => enterStory(false)}
-              className="w-full sm:w-auto px-5 py-3.5 rounded-full border border-[#F2D29B]/35 hover:bg-white/5 text-[#EADBC8] text-xs uppercase tracking-[0.14em] font-semibold cursor-pointer min-h-[44px] whitespace-nowrap"
-            >
-              Enter Silently
-            </button>
-          </div>
-
-          {!readOnlyRecipient && onOpenCustomizer && (
-            <button
-              type="button"
-              onClick={onOpenCustomizer}
-              className="text-xs text-[#F2D29B] hover:underline cursor-pointer"
-            >
-              Customize Proposal Details in Studio
-            </button>
-          )}
-        </motion.div>
-      </div>
+      <RomanticEnvelopeOpening
+        config={config}
+        mood="romantic"
+        category="proposal"
+        eyebrowText="Under Tonight's Stars · Sealed Only For You"
+        headlineText="For My Dearest"
+        subtitleText={`${config.senderName} gathered tonight’s sky, our quietest whispers, and one life-changing promise inside this envelope.`}
+        sealLabel="UNSEAL"
+        ctaLabel="Tap Envelope To Reveal Tonight's Story"
+        cardHeadline={`My Dearest ${config.recipientName},`}
+        cardSubline="Every heartbeat and quiet moment has led me right here to you."
+        onEnterExperience={(withMusic) => enterStory(withMusic)}
+        onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+        readOnlyRecipient={readOnlyRecipient}
+      />
     );
   }
 
   return (
-    <div className="min-h-screen relative overflow-x-hidden bg-gradient-to-b from-[#070913] via-[#0B1021] to-[#2A0A18] text-[#FAF6F0] font-sans-clean pb-24">
+    <div className="min-h-screen relative overflow-x-hidden bg-gradient-to-b from-[#0A0312] via-[#24071A] to-[#120416] text-[#FAF6F0] font-sans-clean pb-24">
       {/* Layer 1 + Layer 2: Midnight Starlight Aurora Video Backdrop */}
       <CinematicVideoBackdrop
         category="proposal"
@@ -377,7 +313,7 @@ export function TheBigQuestionExperience({
       )}
 
       {/* 2. STICKY MINIMAL CHAPTER HEADER */}
-      <header className="sticky top-0 z-30 bg-[#070913]/88 backdrop-blur-md border-b border-[#F2D29B]/20">
+      <header className="sticky top-0 z-30 bg-[#120414]/88 backdrop-blur-md border-b border-[#F2D29B]/20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <span className="font-serif-romantic text-lg font-bold text-[#F2D29B] whitespace-nowrap shrink-0">
             {config.senderName} &amp; {config.recipientName}
@@ -418,7 +354,7 @@ export function TheBigQuestionExperience({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#F2D29B]/30 text-xs font-semibold text-[#F2D29B] hover:bg-white/5 cursor-pointer whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Replay Intro</span>
+              <span>Replay Envelope</span>
             </button>
           </div>
         </div>
@@ -446,7 +382,7 @@ export function TheBigQuestionExperience({
           </div>
 
           {/* Interactive Constellation Dedication Plate */}
-          <div className="max-w-3xl mx-auto rounded-2xl bg-[#0D1328]/85 border border-[#F2D29B]/30 p-6 sm:p-8 shadow-xl space-y-4">
+          <div className="max-w-3xl mx-auto rounded-2xl bg-[#220718]/85 border border-[#F2D29B]/30 p-6 sm:p-8 shadow-xl space-y-4">
             <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
               <Stars className="w-4 h-4" />
               <span>Constellation Of Us</span>
@@ -531,8 +467,8 @@ export function TheBigQuestionExperience({
                 viewport={{ once: true }}
                 className={`rounded-2xl border p-5 sm:p-6 transition-all ${
                   isRevealed
-                    ? 'bg-[#121933]/90 border-[#F2D29B]/40'
-                    : 'bg-[#0B1021]/60 border-white/10'
+                    ? 'bg-[#28091C]/90 border-[#F2D29B]/40'
+                    : 'bg-[#170511]/70 border-white/10'
                 }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -692,7 +628,7 @@ export function TheBigQuestionExperience({
 
       {/* 6. HEARTFELT PROPOSAL LETTER */}
       <section id="prop-letter" className="relative z-10 max-w-3xl mx-auto px-4 py-10 scroll-mt-16">
-        <article className="rounded-2xl bg-[#10172F]/92 border border-[#F2D29B]/35 p-7 sm:p-12 shadow-xl space-y-6">
+        <article className="rounded-2xl bg-[#24071A]/92 border border-[#F2D29B]/35 p-7 sm:p-12 shadow-xl space-y-6">
           <div className="space-y-2 border-b border-white/10 pb-5 text-center">
             <p className="text-xs uppercase tracking-[0.24em] text-[#E09F98] font-semibold">
               From My Heart To Yours
@@ -745,7 +681,7 @@ export function TheBigQuestionExperience({
             <button
               type="button"
               onClick={() => setShowPhotoBooth((p) => !p)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[#F2D29B]/40 bg-[#121933] hover:bg-[#1B2447] text-xs font-semibold text-[#F2D29B] cursor-pointer min-h-[40px]"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[#F2D29B]/40 bg-[#2C091F] hover:bg-[#3C0D2A] text-xs font-semibold text-[#F2D29B] cursor-pointer min-h-[40px]"
             >
               <Camera className="w-4 h-4" />
               <span>{showPhotoBooth ? 'View Polaroid Gallery' : 'Proposal Photo Booth'}</span>
@@ -767,9 +703,9 @@ export function TheBigQuestionExperience({
                     return (
                       <div
                         key={photo.id || idx}
-                        className="rounded-2xl bg-[#10172F]/90 border border-[#F2D29B]/25 p-3.5 space-y-3 group"
+                        className="rounded-2xl bg-[#24071A]/90 border border-[#F2D29B]/25 p-3.5 space-y-3 group"
                       >
-                        <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#070913]">
+                        <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#140410]">
                           {isFlipped ? (
                             <div
                               onClick={() =>
@@ -842,13 +778,13 @@ export function TheBigQuestionExperience({
                     {savedStrips.map((strip) => (
                       <div
                         key={strip.id}
-                        className="rounded-xl bg-[#10172F] border border-[#F2D29B]/25 p-3 space-y-2 text-center"
+                        className="rounded-xl bg-[#24071A] border border-[#F2D29B]/25 p-3 space-y-2 text-center"
                       >
                         <img
                           src={strip.url}
                           alt={strip.caption || 'Saved photo booth strip'}
                           referrerPolicy="no-referrer"
-                          className="w-full max-h-64 object-contain rounded-lg bg-[#070913]"
+                          className="w-full max-h-64 object-contain rounded-lg bg-[#140410]"
                         />
                         <p className="text-xs text-[#EADBC8]">{strip.caption}</p>
                       </div>
@@ -863,7 +799,7 @@ export function TheBigQuestionExperience({
 
       {/* 9. ROMANTIC COUNTDOWN */}
       <section className="relative z-10 max-w-3xl mx-auto px-4 py-8 text-center">
-        <div className="rounded-2xl bg-[#10172F]/90 border border-[#F2D29B]/30 p-6 sm:p-8 space-y-4">
+        <div className="rounded-2xl bg-[#24071A]/90 border border-[#F2D29B]/30 p-6 sm:p-8 space-y-4">
           <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
             <Calendar className="w-4 h-4" />
             <span>{countdown.arrived ? 'Our Moment Has Arrived' : 'Counting Down To Tonight'}</span>
@@ -875,7 +811,7 @@ export function TheBigQuestionExperience({
               { label: 'Minutes', value: countdown.mins },
               { label: 'Seconds', value: countdown.secs },
             ].map((cell) => (
-              <div key={cell.label} className="rounded-xl bg-[#070913]/75 border border-white/10 p-3.5">
+              <div key={cell.label} className="rounded-xl bg-[#140410]/80 border border-white/10 p-3.5">
                 <div className="font-serif-romantic text-3xl font-bold text-[#FAF6F0] tabular-nums">
                   {String(cell.value).padStart(2, '0')}
                 </div>
@@ -890,7 +826,7 @@ export function TheBigQuestionExperience({
 
       {/* 10. INTERACTIVE "WILL YOU MARRY ME?" CLIMAX */}
       <section id="prop-question" className="relative z-10 max-w-3xl mx-auto px-4 py-12 scroll-mt-16 text-center">
-        <div className="rounded-3xl bg-gradient-to-br from-[#2A0A18] via-[#1B0D22] to-[#0D1328] border-2 border-[#F2D29B]/55 p-8 sm:p-14 shadow-[0_28px_90px_rgba(0,0,0,0.75)] space-y-7">
+        <div className="rounded-3xl bg-gradient-to-br from-[#3A0A22] via-[#280719] to-[#1A0514] border-2 border-[#F2D29B]/55 p-8 sm:p-14 shadow-[0_28px_90px_rgba(0,0,0,0.75)] space-y-7">
           <Heart className="w-10 h-10 text-[#E09F98] fill-[#E09F98] mx-auto" />
 
           <div className="space-y-3">
@@ -906,7 +842,7 @@ export function TheBigQuestionExperience({
             <motion.div
               initial={{ opacity: 0, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="rounded-2xl bg-[#070913]/60 border border-[#F2D29B]/50 p-6 sm:p-8 space-y-3"
+              className="rounded-2xl bg-[#140410]/65 border border-[#F2D29B]/50 p-6 sm:p-8 space-y-3"
             >
               <div className="text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
                 Forever Begins Now
@@ -931,7 +867,7 @@ export function TheBigQuestionExperience({
                 <button
                   type="button"
                   onClick={handleSayYes}
-                  className="w-full sm:w-auto px-9 py-4 rounded-full bg-gradient-to-r from-[#E09F98] via-[#F2D29B] to-[#D9A760] hover:brightness-105 text-[#0B1021] text-sm uppercase tracking-[0.16em] font-bold shadow-xl cursor-pointer min-h-[48px] whitespace-nowrap"
+                  className="w-full sm:w-auto px-9 py-4 rounded-full bg-gradient-to-r from-[#E09F98] via-[#F2D29B] to-[#D9A760] hover:brightness-105 text-[#1A0410] text-sm uppercase tracking-[0.16em] font-bold shadow-xl cursor-pointer min-h-[48px] whitespace-nowrap"
                 >
                   Yes, Forever
                 </button>
@@ -950,9 +886,9 @@ export function TheBigQuestionExperience({
 
       {/* 11. PROPOSAL SONG DEDICATION + FINAL SCENE */}
       <section className="relative z-10 max-w-4xl mx-auto px-4 py-8 space-y-6">
-        <div className="rounded-2xl bg-[#10172F]/90 border border-[#F2D29B]/30 p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="rounded-2xl bg-[#24071A]/90 border border-[#F2D29B]/30 p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-4 text-center sm:text-left">
-            <div className="w-12 h-12 rounded-full bg-[#2A0A18] border border-[#F2D29B]/40 flex items-center justify-center shrink-0 mx-auto sm:mx-0">
+            <div className="w-12 h-12 rounded-full bg-[#3A0A22] border border-[#F2D29B]/40 flex items-center justify-center shrink-0 mx-auto sm:mx-0">
               <Music className="w-5 h-5 text-[#F2D29B]" />
             </div>
             <div>
@@ -973,13 +909,13 @@ export function TheBigQuestionExperience({
               sound.setThemeAtmosphere('cinema');
               sound.toggleBackgroundMusic();
             }}
-            className="px-5 py-2.5 rounded-full bg-[#F2D29B] hover:bg-[#FAF6F0] text-[#0B1021] text-xs font-bold cursor-pointer min-h-[42px] whitespace-nowrap"
+            className="px-5 py-2.5 rounded-full bg-[#F2D29B] hover:bg-[#FAF6F0] text-[#1A0410] text-xs font-bold cursor-pointer min-h-[42px] whitespace-nowrap"
           >
             Toggle Music
           </button>
         </div>
 
-        <div className="rounded-2xl bg-[#0D1328]/90 border border-[#F2D29B]/30 p-8 sm:p-10 text-center space-y-5">
+        <div className="rounded-2xl bg-[#220718]/92 border border-[#F2D29B]/30 p-8 sm:p-10 text-center space-y-5">
           <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-[#FAF6F0] text-balance">
             {config.finaleMessageTitle}
           </h2>
@@ -991,21 +927,23 @@ export function TheBigQuestionExperience({
           </blockquote>
 
           <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={handleCopyShare}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#F2D29B] hover:bg-[#FAF6F0] text-[#0B1021] text-xs font-bold cursor-pointer min-h-[44px]"
-            >
-              {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
-              <span>{copiedShare ? 'Link Copied' : 'Share Keepsake Link'}</span>
-            </button>
+            {shareId && (
+              <button
+                type="button"
+                onClick={handleCopyShare}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#F2D29B] hover:bg-[#FAF6F0] text-[#1A0410] text-xs font-bold cursor-pointer min-h-[44px]"
+              >
+                {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+                <span>{copiedShare ? 'Link Copied' : 'Share Keepsake Link'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setHasEntered(false)}
               className="inline-flex items-center gap-2 px-5 py-3 rounded-full border border-[#F2D29B]/35 hover:bg-white/5 text-[#EADBC8] text-xs font-semibold cursor-pointer min-h-[44px]"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Replay Tonight’s Story</span>
+              <span>Seal &amp; Replay Envelope</span>
             </button>
           </div>
         </div>
@@ -1023,7 +961,7 @@ export function TheBigQuestionExperience({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="max-w-3xl w-full bg-[#10172F] border border-[#F2D29B]/40 rounded-2xl p-4 space-y-3 relative"
+              className="max-w-3xl w-full bg-[#24071A] border border-[#F2D29B]/40 rounded-2xl p-4 space-y-3 relative"
             >
               <button
                 type="button"

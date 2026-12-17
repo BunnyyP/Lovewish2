@@ -105,27 +105,27 @@ export function EternalEnvelopeStage({
   };
 
   return (
-    <div className="min-h-screen relative flex items-center justify-center px-4 py-12 bg-gradient-to-b from-[#FAF6F0] via-[#F7EFE4] to-[#F1E4D1] text-[#2C1810] overflow-hidden">
+    <div className="min-h-screen relative flex items-center justify-center px-4 py-12 bg-gradient-to-b from-[#1A020A] via-[#340516] to-[#0E0105] text-[#FFF5F7] overflow-hidden">
       <CinematicVideoBackdrop
         category="valentine"
         customVideoUrl={exp.cinematicVideoUrl}
         enabled={exp.cinematicBackdropEnabled !== false}
         position="absolute"
-        intensity="soft"
+        intensity="rich"
       />
       <RomanticTouchOverlayCanvas
         category="valentine"
         enabled={exp.touchTrailsEnabled !== false}
-        ambientEnabled={false}
+        ambientEnabled={true}
       />
 
-      {/* Subtle parchment watermark & warm vignette */}
+      {/* Sensual velvet glow & warm gold vignette */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-50 z-[1]"
+        className="pointer-events-none absolute inset-0 opacity-75 z-[1]"
         style={{
           backgroundImage:
-            'radial-gradient(circle at 22% 18%, rgba(212,175,55,0.16), transparent 46%), radial-gradient(circle at 80% 82%, rgba(136,19,55,0.10), transparent 48%)',
+            'radial-gradient(circle at 22% 18%, rgba(225,29,72,0.28), transparent 46%), radial-gradient(circle at 80% 82%, rgba(212,175,55,0.18), transparent 48%)',
         }}
       />
 
@@ -133,7 +133,7 @@ export function EternalEnvelopeStage({
       <svg
         aria-hidden="true"
         viewBox="0 0 120 120"
-        className="pointer-events-none absolute top-4 left-4 w-24 h-24 text-[#9F1239]/15 hidden sm:block"
+        className="pointer-events-none absolute top-4 left-4 w-24 h-24 text-[#FDA4AF]/20 hidden sm:block"
       >
         <path d="M12,108 C14,58 46,24 108,14" fill="none" stroke="currentColor" strokeWidth="1.5" />
         <path d="M24,80 C36,68 42,56 40,42 C28,50 22,62 24,80 Z" fill="currentColor" />
@@ -142,7 +142,7 @@ export function EternalEnvelopeStage({
       <svg
         aria-hidden="true"
         viewBox="0 0 120 120"
-        className="pointer-events-none absolute bottom-4 right-4 w-24 h-24 text-[#B45309]/15 rotate-180 hidden sm:block"
+        className="pointer-events-none absolute bottom-4 right-4 w-24 h-24 text-[#FDE68A]/20 rotate-180 hidden sm:block"
       >
         <path d="M12,108 C14,58 46,24 108,14" fill="none" stroke="currentColor" strokeWidth="1.5" />
         <path d="M24,80 C36,68 42,56 40,42 C28,50 22,62 24,80 Z" fill="currentColor" />
@@ -157,36 +157,52 @@ export function EternalEnvelopeStage({
           transition={{ duration: 0.7 }}
           className="space-y-2.5"
         >
-          <p className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.26em] font-semibold text-[#881337]">
-            <Feather className="w-3.5 h-3.5 text-[#B45309]" />
-            <span>A Special Letter For You</span>
+          <p className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.26em] font-semibold text-[#FDE68A]">
+            <Feather className="w-3.5 h-3.5 text-[#FDA4AF]" />
+            <span>A Sensual Love Letter Sealed For You</span>
           </p>
 
-          <h1 className="font-cormorant text-4xl sm:text-5xl font-bold tracking-tight text-[#3E0D1D] leading-tight">
+          <h1 className="font-cormorant text-4xl sm:text-5xl font-bold tracking-tight text-[#FFF5F7] leading-tight">
             For{' '}
             <AnimatedRecipientName
               name={config.recipientName}
               styleMode={exp.cinematicTypographyStyle || 'calligraphy'}
-              tone="burgundy-gold"
+              tone="rose-gold"
               className="italic"
             />
           </h1>
 
-          <p className="font-lora italic text-sm sm:text-base text-[#6B4E42] max-w-md mx-auto">
+          <p className="font-lora italic text-sm sm:text-base text-[#F5CBD6] max-w-md mx-auto">
             {subtitle}
           </p>
         </motion.div>
 
-        {/* 3D Paper Envelope Assembly */}
+        {/* 3D Paper Envelope Assembly — Click Anywhere to Open */}
         <motion.div
           initial={{ opacity: 0, scale: 0.96, y: 16 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0.8, delay: 0.12 }}
-          className="relative mx-auto w-full max-w-[390px] h-[270px] sm:h-[290px]"
+          whileHover={stage === 'sealed' ? { y: -5, scale: 1.015 } : undefined}
+          transition={{ duration: 0.75, ease: [0.22, 1, 0.36, 1] }}
+          onClick={stage === 'sealed' ? handleBreakSeal : undefined}
+          role={stage === 'sealed' ? 'button' : undefined}
+          tabIndex={stage === 'sealed' ? 0 : undefined}
+          onKeyDown={
+            stage === 'sealed'
+              ? (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleBreakSeal();
+                  }
+                }
+              : undefined
+          }
+          className={`relative mx-auto w-full max-w-[390px] h-[270px] sm:h-[290px] select-none ${
+            stage === 'sealed' ? 'cursor-pointer' : ''
+          }`}
           style={{ perspective: '1300px' }}
         >
           {/* Ambient soft ground shadow */}
-          <div className="absolute -bottom-5 inset-x-8 h-8 rounded-full bg-[#4A0E22]/15 blur-xl pointer-events-none" />
+          <div className="absolute -bottom-5 inset-x-8 h-8 rounded-full bg-rose-500/35 blur-xl pointer-events-none" />
 
           {/* Envelope Outer Body */}
           <div className="relative w-full h-full rounded-2xl bg-gradient-to-br from-[#FFFDF9] via-[#F7ECDA] to-[#ECD9BC] border border-[#D4B88C] shadow-[0_24px_55px_rgba(74,14,34,0.16)] overflow-visible">

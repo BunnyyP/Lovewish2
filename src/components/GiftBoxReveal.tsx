@@ -342,13 +342,15 @@ export function GiftBoxReveal({ config, onOpenCustomizer, readOnlyRecipient = fa
 
             {/* Bottom Actions */}
             <div className={`mt-8 pt-6 border-t ${themeStyles.isDark ? 'border-stone-800' : 'border-stone-100'} flex flex-wrap items-center justify-center gap-3`}>
-              <button
-                onClick={handleShare}
-                className={`flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-xs sm:text-sm font-semibold shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer`}
-              >
-                {copied ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
-                <span>{copied ? 'Surprise Link Copied!' : 'Send This Surprise to My Love'}</span>
-              </button>
+              {shareId && (
+                <button
+                  onClick={handleShare}
+                  className={`flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-xs sm:text-sm font-semibold shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer`}
+                >
+                  {copied ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+                  <span>{copied ? 'Surprise Link Copied!' : 'Send This Surprise to My Love'}</span>
+                </button>
+              )}
 
               <button
                 onClick={() => setIsOpen(false)}

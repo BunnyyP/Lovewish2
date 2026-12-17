@@ -66,6 +66,8 @@ interface SurpriseExperienceViewerProps {
   onAnswerProposal?: (answer: 'yes' | 'thinking') => void;
   onOpenCustomizer?: () => void;
   onBackToStudio?: () => void;
+  backButtonLabel?: string;
+  onOrderDemo?: () => void;
   topBannerLabel?: string;
   disableHistorySync?: boolean;
 }
@@ -81,6 +83,8 @@ export function SurpriseExperienceViewer({
   onAnswerProposal,
   onOpenCustomizer,
   onBackToStudio,
+  backButtonLabel = 'Dashboard',
+  onOrderDemo,
   topBannerLabel,
   disableHistorySync = false,
 }: SurpriseExperienceViewerProps) {
@@ -404,15 +408,15 @@ export function SurpriseExperienceViewer({
                 <button
                   type="button"
                   onClick={onBackToStudio}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer transition-colors min-h-[32px]"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer transition-colors min-h-[32px] shrink-0"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Dashboard</span>
+                  <span>{backButtonLabel}</span>
                 </button>
               )}
               <span className="truncate font-medium text-stone-200">{topBannerLabel}</span>
             </div>
-            {!readOnlyRecipient && onOpenCustomizer && (
+            {!readOnlyRecipient && onOpenCustomizer ? (
               <button
                 type="button"
                 onClick={onOpenCustomizer}
@@ -420,7 +424,15 @@ export function SurpriseExperienceViewer({
               >
                 Open Customizer
               </button>
-            )}
+            ) : onOrderDemo ? (
+              <button
+                type="button"
+                onClick={onOrderDemo}
+                className="px-3 py-1 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white font-semibold cursor-pointer shrink-0 min-h-[32px]"
+              >
+                Order &amp; Customize
+              </button>
+            ) : null}
           </div>
         )}
 
@@ -551,15 +563,15 @@ export function SurpriseExperienceViewer({
               <button
                 type="button"
                 onClick={onBackToStudio}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer transition-colors shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Dashboard</span>
+                <span>{backButtonLabel}</span>
               </button>
             )}
             <span className="truncate font-medium text-stone-200">{topBannerLabel}</span>
           </div>
-          {!readOnlyRecipient && onOpenCustomizer && (
+          {!readOnlyRecipient && onOpenCustomizer ? (
             <button
               type="button"
               onClick={onOpenCustomizer}
@@ -567,7 +579,15 @@ export function SurpriseExperienceViewer({
             >
               Open Customizer
             </button>
-          )}
+          ) : onOrderDemo ? (
+            <button
+              type="button"
+              onClick={onOrderDemo}
+              className="px-3 py-1 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white font-semibold cursor-pointer shrink-0"
+            >
+              Order &amp; Customize
+            </button>
+          ) : null}
         </div>
       )}
 

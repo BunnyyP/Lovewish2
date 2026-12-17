@@ -10,19 +10,10 @@ import { ProjectCustomizerPage } from './pages/ProjectCustomizerPage';
 import { PublicSurprisePage } from './pages/PublicSurprisePage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { SuperAdminDashboard } from './pages/SuperAdminDashboard';
-import { SurpriseExperienceViewer } from './components/SurpriseExperienceViewer';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { loadSavedConfig } from './utils/storage';
-import { hydrateSurpriseConfig } from './utils/defaultAssets';
 
 function AppRouter() {
-  const { pathname, query } = useAppRoute();
-
-  // Preserve legacy ?s= compressed surprise link decoding seamlessly
-  if (pathname === '/' && query.get('s')) {
-    const legacyCfg = hydrateSurpriseConfig(loadSavedConfig());
-    return <SurpriseExperienceViewer config={legacyCfg} readOnlyRecipient={true} />;
-  }
+  const { pathname } = useAppRoute();
 
   if (pathname === '/order') {
     return <OrderCheckoutPage />;

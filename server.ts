@@ -1,4 +1,5 @@
 import express from "express";
+import http from "http";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
@@ -2835,12 +2836,19 @@ async function startServer() {
     return res.json({ success: true, project });
   });
 
+  const httpServer = http.createServer(app);
+
   // =========================================================================
   // VITE / STATIC PRODUCTION SERVING
   // =========================================================================
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: { server: httpServer },
+        hmr: process.env.DISABLE_HMR === "true" ? false : { server: httpServer },
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -2852,7 +2860,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`LoveWish SaaS Server running on port ${PORT}`);
   });
 }

@@ -193,9 +193,9 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
   })();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/92 backdrop-blur-md px-4 py-8 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-gradient-to-b from-[#1A020A]/98 via-[#2E0614]/96 to-[#0D0004]/98 backdrop-blur-md px-4 py-8 overflow-y-auto">
       <div className="relative max-w-md w-full flex flex-col items-center">
-        <div className="absolute -inset-6 bg-gradient-to-r from-rose-500/20 via-pink-500/20 to-amber-500/20 rounded-3xl blur-2xl pointer-events-none" />
+        <div className="absolute -inset-6 bg-gradient-to-r from-rose-500/25 via-pink-500/25 to-amber-500/20 rounded-3xl blur-2xl pointer-events-none" />
 
         <motion.div
           initial={{ opacity: 0, y: 30, scale: 0.95 }}
@@ -220,18 +220,34 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
                 A Special Delivery ✨
               </span>
             </h1>
-            <p className="text-stone-300 text-sm font-sans-clean">{shellStyles.promptLabel}</p>
+            <p className="text-rose-200/85 text-sm font-sans-clean">{shellStyles.promptLabel}</p>
           </div>
 
-          {/* Interactive Entrance Vessel */}
+          {/* Interactive Entrance Vessel — Click anywhere on closed envelope to open */}
           <motion.div
             animate={
               entranceStyle === 'floating-letter' && !hasCrackedSeal
                 ? { y: [0, -8, 0] }
                 : undefined
             }
+            whileHover={!isOpening ? { y: -4, scale: 1.015 } : undefined}
             transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
-            className="relative w-full max-w-[360px] mx-auto h-[255px] sm:h-[275px] perspective-1000 select-none"
+            onClick={!isOpening ? handleOpenEnvelope : undefined}
+            role={!isOpening ? 'button' : undefined}
+            tabIndex={!isOpening ? 0 : undefined}
+            onKeyDown={
+              !isOpening
+                ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleOpenEnvelope();
+                    }
+                  }
+                : undefined
+            }
+            className={`relative w-full max-w-[360px] mx-auto h-[255px] sm:h-[275px] perspective-1000 select-none ${
+              !isOpening ? 'cursor-pointer' : ''
+            }`}
           >
             <div
               className={`absolute inset-0 ${shellStyles.body} ${
