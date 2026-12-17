@@ -1,0 +1,236 @@
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { MediaLibraryItem } from '../types';
+import { getAdminToken, getCustomerToken } from './apiClient';
+import { getFirebaseClient } from './firebaseClient';
+
+/**
+ * Detect media category from filename or MIME type
+ */
+export function detectMediaType(filename: string, mimeType?: string): 'audio' | 'video' | 'image' {
+  const ext = filename.toLowerCase();
+  if (
+    mimeType?.startsWith('audio/') ||
+    ['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.webm'].some((e) => ext.endsWith(e))
+  ) {
+    return mimeType?.startsWith('video/') ? 'video' : 'audio';
+  }
+  if (
+    mimeType?.startsWith('video/') ||
+    ['.mp4', '.webm', '.mov', '.m4v', '.ogv', '.avi', '.mkv'].some((e) => ext.endsWith(e))
+  ) {
+    return 'video';
+  }
+  return 'image';
+}
+
+function getPreferredAuthToken(): string | null {
+  return getCustomerToken() || getAdminToken();
+}
+
+async function sourceToBlob(
+  source: File | Blob | string,
+  mimeType?: string
+): Promise<{ blob: Blob; mime: string } | null> {
+  if (source instanceof Blob) {
+    return {
+      blob: source,
+      mime: mimeType || source.type || 'application/octet-stream',
+    };
+  }
+  if (typeof source === 'string' && source.startsWith('data:')) {
+    const res = await fetch(source);
+    const blob = await res.blob();
+    return {
+      blob,
+      mime: mimeType || blob.type || 'application/octet-stream',
+    };
+  }
+  return null;
+}
+
+export async function uploadMediaToFirebaseStorage(
+  source: File | Blob | string,
+  fileName: string,
+  mimeType?: string
+): Promise<{ url: string; item: MediaLibraryItem; provider: 'firebase' } | null> {
+  try {
+    const { auth, storage } = getFirebaseClient();
+    const uid = auth?.currentUser?.uid;
+    if (!storage || !uid) return null;
+
+    const prepared = await sourceToBlob(source, mimeType);
+    if (!prepared) return null;
+
+    const safeName = `${Date.now()}_${(fileName || 'media_file').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const storageRef = ref(storage, `lovewish_media/${uid}/${safeName}`);
+
+    await uploadBytes(storageRef, prepared.blob, {
+      contentType: prepared.mime,
+      customMetadata: {
+        originalName: fileName || safeName,
+      },
+    });
+
+    const downloadUrl = await getDownloadURL(storageRef);
+    const detectedType = detectMediaType(fileName, prepared.mime);
+    const item: MediaLibraryItem = {
+      id: safeName,
+      name: fileName || safeName,
+      type: detectedType,
+      mimeType: prepared.mime,
+      url: downloadUrl,
+      size: prepared.blob.size,
+      uploadedAt: new Date().toISOString(),
+      storageProvider: 'firebase',
+    };
+    return { url: downloadUrl, item, provider: 'firebase' };
+  } catch (err) {
+    console.warn('Firebase Storage primary upload fallback notice:', err);
+    return null;
+  }
+}
+
+export async function uploadMediaToServer(
+  source: File | Blob | string,
+  fileName: string,
+  mimeType?: string,
+  orderAuth?: { orderId: string; orderAccessToken: string }
+): Promise<{ url: string; item?: MediaLibraryItem; provider: 'firebase' | 'server' | 'local' }> {
+  // Firebase Storage is only attempted when explicitly enabled on Blaze tier
+  if (!orderAuth && import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true') {
+    const fbResult = await uploadMediaToFirebaseStorage(source, fileName, mimeType);
+    if (fbResult) return fbResult;
+  }
+
+  try {
+    let base64Payload = '';
+    let fileSize = 0;
+
+    if (typeof source === 'string') {
+      if (source.startsWith('data:')) {
+        base64Payload = source;
+      } else if (source.startsWith('/api/media/') || source.startsWith('http')) {
+        return { url: source, provider: 'server' };
+      }
+    } else if (source instanceof Blob) {
+      fileSize = source.size;
+      base64Payload = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = reject;
+        reader.readAsDataURL(source);
+      });
+    }
+
+    if (base64Payload) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 25000);
+
+      try {
+        const effectiveMime = mimeType || (source instanceof Blob ? source.type : 'application/octet-stream');
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'LoveWish-SPA',
+        };
+        const token = getPreferredAuthToken();
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+        }
+
+        const res = await fetch('/api/upload-media', {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({
+            name: fileName || 'media_file',
+            type: effectiveMime,
+            data: base64Payload,
+            ...(orderAuth || {}),
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success && data.url) {
+            const detectedType = detectMediaType(fileName, effectiveMime);
+            const item: MediaLibraryItem = {
+              id: data.filename || `media_${Date.now()}`,
+              name: fileName,
+              type: detectedType,
+              mimeType: effectiveMime,
+              url: data.url,
+              size: data.size || fileSize,
+              uploadedAt: new Date().toISOString(),
+              storageProvider: 'server',
+            };
+            return { url: data.url, item, provider: 'server' };
+          }
+        }
+      } catch (fetchErr: any) {
+        clearTimeout(timeoutId);
+        console.warn('Upload to /api/upload-media notice:', fetchErr?.message);
+      }
+    }
+  } catch (err) {
+    console.warn('Upload media notice:', err);
+  }
+
+  if (typeof source === 'string') {
+    return { url: source, provider: 'local' };
+  }
+  const localUrl = URL.createObjectURL(source);
+  return { url: localUrl, provider: 'local' };
+}
+
+export async function fetchMediaListFromServer(): Promise<MediaLibraryItem[]> {
+  try {
+    const token = getPreferredAuthToken();
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'LoveWish-SPA',
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch('/api/media-list', {
+      credentials: 'include',
+      headers,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && Array.isArray(data.files)) {
+        return data.files as MediaLibraryItem[];
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to fetch media list from server:', err);
+  }
+  return [];
+}
+
+export async function deleteMediaFromServer(filename: string): Promise<boolean> {
+  try {
+    const token = getPreferredAuthToken();
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'LoveWish-SPA',
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch(`/api/media/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return Boolean(data.success);
+    }
+  } catch (err) {
+    console.warn('Failed to delete media file from server:', err);
+  }
+  return false;
+}
+
+export const uploadMediaToCloudStorage = uploadMediaToServer;

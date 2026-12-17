@@ -1,0 +1,201 @@
+import { useEffect, useState } from 'react';
+import { api } from '../services/apiClient';
+import { usePlatform } from '../context/PlatformContext';
+import { SurpriseConfig, LoveCoupon, SurpriseProject } from '../types';
+import { SurpriseExperienceViewer } from '../components/SurpriseExperienceViewer';
+import { CustomizerModal } from '../components/CustomizerModal';
+import { sanitizeConfigMediaForCloud, syncProjectToFirestore } from '../services/firestoreService';
+import { uploadMediaToCloudStorage } from '../services/mediaCloudService';
+import { hydrateSurpriseConfig } from '../utils/defaultAssets';
+import { navigateTo } from '../utils/router';
+
+interface ProjectCustomizerPageProps {
+  projectId: string;
+}
+
+export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps) {
+  const { sessionLoading, logoutCustomer } = usePlatform();
+  const [project, setProject] = useState<SurpriseProject | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [isCustomizerOpen, setIsCustomizerOpen] = useState(true);
+
+  useEffect(() => {
+    if (sessionLoading) return;
+    let cancelled = false;
+
+    api
+      .getCustomerProject(projectId)
+      .then((res) => {
+        if (cancelled) return;
+        setProject({
+          ...res.project,
+          config: hydrateSurpriseConfig(res.project.config),
+        });
+      })
+      .catch(async (err) => {
+        if (cancelled) return;
+        const msg = String(err?.message || '').toLowerCase();
+        if (
+          msg.includes('authentication required') ||
+          msg.includes('unauthorized') ||
+          msg.includes('account not found') ||
+          msg.includes('401')
+        ) {
+          await logoutCustomer();
+          navigateTo('/login', true);
+          return;
+        }
+        setError(err?.message || 'Could not load this surprise project.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, sessionLoading, logoutCustomer]);
+
+  const handleSaveCloud = async (
+    nextConfig: SurpriseConfig
+  ): Promise<{ success: boolean; message?: string }> => {
+    if (!project) return { success: false, message: 'Project not loaded' };
+    try {
+      const sanitized = await sanitizeConfigMediaForCloud(nextConfig);
+      const updatedTitle = `${sanitized.occasionTitle || 'Surprise'} for ${sanitized.recipientName}`;
+      const res = await api.saveCustomerProject(project.id, {
+        title: updatedTitle,
+        config: sanitized,
+      });
+      setProject({
+        ...res.project,
+        config: hydrateSurpriseConfig(res.project.config),
+      });
+      // Mirror to Firestore if customer also authenticated via Firebase
+      syncProjectToFirestore({ ...res.project, config: sanitized }).catch(() => {});
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        message: err?.message || 'Failed to save changes to cloud.',
+      };
+    }
+  };
+
+  const handleUpdateCoupons = (coupons: LoveCoupon[]) => {
+    if (!project) return;
+    const nextConfig = { ...project.config, coupons };
+    setProject({ ...project, config: nextConfig });
+    handleSaveCloud(nextConfig);
+  };
+
+  const handleSaveWish = (wish: string) => {
+    if (!project) return;
+    const todayStr = new Date().toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const history = project.config.savedWishesHistory || project.config.sealedWishesHistory || [];
+    const entry = { id: Date.now().toString(), wish, date: todayStr };
+    const nextConfig: SurpriseConfig = {
+      ...project.config,
+      sealedWish: wish,
+      sealedWishDate: todayStr,
+      savedWishesHistory: [entry, ...history],
+      sealedWishesHistory: [entry, ...history],
+    };
+    setProject({ ...project, config: nextConfig });
+    handleSaveCloud(nextConfig);
+  };
+
+  const handleSavePhotoBoothStrip = async (strip: {
+    id: string;
+    url: string;
+    caption: string;
+    createdAt: string;
+  }) => {
+    if (!project) return;
+    let persistedUrl = strip.url;
+    try {
+      const uploaded = await uploadMediaToCloudStorage(
+        strip.url,
+        `photobooth_${Date.now()}.png`,
+        'image/png'
+      );
+      if (uploaded?.url) {
+        persistedUrl = uploaded.url;
+      }
+    } catch {
+      // Keep original data URL fallback for sanitizer if upload failed
+    }
+    const savedStrip = { ...strip, url: persistedUrl };
+    const existingStrips = project.config.experience?.photoBoothStrips || [];
+    const nextConfig: SurpriseConfig = {
+      ...project.config,
+      experience: {
+        ...(project.config.experience || {}),
+        photoBoothStrips: [savedStrip, ...existingStrips].slice(0, 12),
+      },
+    };
+    setProject({ ...project, config: nextConfig });
+    await handleSaveCloud(nextConfig);
+  };
+
+  if (loading || sessionLoading) {
+    return (
+      <div className="min-h-screen bg-[#FFFDFB] flex items-center justify-center p-6 font-sans-clean">
+        <div className="text-sm text-stone-600">Loading your LoveWish Customization Studio...</div>
+      </div>
+    );
+  }
+
+  if (error || !project) {
+    return (
+      <div className="min-h-screen bg-[#FFFDFB] flex items-center justify-center p-6 text-center font-sans-clean">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-stone-200 p-8 space-y-4">
+          <h2 className="font-serif-romantic text-2xl font-bold text-stone-950">
+            Unable to Open Studio
+          </h2>
+          <p className="text-sm text-stone-600">{error || 'Project not found.'}</p>
+          <button
+            type="button"
+            onClick={() => navigateTo('/dashboard')}
+            className="px-5 py-2.5 rounded-xl bg-rose-700 text-white text-sm font-semibold cursor-pointer"
+          >
+            Back to My Dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <SurpriseExperienceViewer
+        config={project.config}
+        readOnlyRecipient={false}
+        shareId={project.shareId}
+        onUpdateCoupons={handleUpdateCoupons}
+        onSaveWish={handleSaveWish}
+        onSavePhotoBoothStrip={handleSavePhotoBoothStrip}
+        onOpenCustomizer={() => setIsCustomizerOpen(true)}
+        onBackToStudio={() => navigateTo('/dashboard')}
+        topBannerLabel={`Studio Preview • ${project.title} (/s/${project.shareId})`}
+      />
+
+      <CustomizerModal
+        config={project.config}
+        isOpen={isCustomizerOpen}
+        onClose={() => setIsCustomizerOpen(false)}
+        onSave={(newCfg) => setProject({ ...project, config: hydrateSurpriseConfig(newCfg) })}
+        ownerAuthenticated={true}
+        projectShareId={project.shareId}
+        onSaveAsync={handleSaveCloud}
+      />
+    </>
+  );
+}

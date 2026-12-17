@@ -1,0 +1,461 @@
+import { FormEvent, useEffect, useState } from 'react';
+import { Heart, Lock, Mail, ArrowRight, KeyRound, CheckCircle2, Eye, EyeOff } from 'lucide-react';
+import { PublicNavbar } from '../components/PublicNavbar';
+import { api } from '../services/apiClient';
+import {
+  resetFirebasePassword,
+  signInFirebaseEmail,
+  signInWithGooglePopup,
+  signUpFirebaseEmail,
+} from '../services/firebaseClient';
+import { usePlatform } from '../context/PlatformContext';
+import { navigateTo, useAppRoute } from '../utils/router';
+
+export function CustomerLoginPage() {
+  const { setCustomerSession, customerUser } = usePlatform();
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
+  const [resetSubmitting, setResetSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (customerUser) {
+      navigateTo('/dashboard', true);
+    }
+  }, [customerUser]);
+
+  const handleLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const trimmedId = identifier.trim();
+    if (!trimmedId || !password) {
+      setError('Please enter your mobile/email and password.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api.loginCustomer(trimmedId, password);
+      let activeToken = res.token;
+      let activeUser = res.user;
+
+      if (trimmedId.includes('@')) {
+        try {
+          const fb = await signInFirebaseEmail(trimmedId, password);
+          const linked = await api.firebaseLink(fb.idToken).catch(() => null);
+          if (linked?.user) {
+            activeToken = linked.token;
+            activeUser = linked.user;
+          }
+        } catch {
+          // Express session remains active even if Firebase password wasn't created yet
+        }
+      }
+
+      setCustomerSession(activeToken, activeUser);
+      navigateTo('/dashboard');
+    } catch (err: any) {
+      setError(err?.message || 'Unable to sign in. Check your credentials or payment verification status.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      const { user, idToken } = await signInWithGooglePopup();
+      const res = await api.firebaseExchange({
+        idToken,
+        email: user.email || '',
+        displayName: user.displayName || undefined,
+        uid: user.uid,
+        roleHint: 'customer',
+      });
+      setCustomerSession(res.token, res.user);
+      navigateTo('/dashboard');
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          'Google sign-in requires an active, payment-verified LoveWish customer account matching your email.'
+      );
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  const handleRequestReset = async (e: FormEvent) => {
+    e.preventDefault();
+    const target = resetIdentifier.trim();
+    if (!target) return;
+    setResetSubmitting(true);
+    setResetMessage(null);
+    try {
+      const res = await api.requestPasswordReset(target);
+      if (target.includes('@')) {
+        await resetFirebasePassword(target).catch(() => {});
+      }
+      setResetMessage(res.message);
+    } catch (err: any) {
+      setResetMessage(err?.message || 'Unable to process password reset request.');
+    } finally {
+      setResetSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FFFDFB] text-stone-900 font-sans-clean">
+      <PublicNavbar />
+
+      <main className="max-w-md mx-auto px-4 py-12 sm:py-16">
+        <div className="rounded-2xl border border-stone-200 bg-white p-6 sm:p-8 shadow-sm space-y-6">
+          <div className="text-center space-y-2">
+            <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center mx-auto">
+              <Heart className="w-5 h-5 fill-rose-700" />
+            </div>
+            <h1 className="font-serif-romantic text-2xl sm:text-3xl font-bold text-stone-950">
+              Customer Login
+            </h1>
+            <p className="text-xs sm:text-sm text-stone-500">
+              Sign in to customize your surprise keepsake and manage your sharing links.
+            </p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                Mobile Number or Email
+              </label>
+              <input
+                type="text"
+                required
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="e.g. 9876543210 or you@example.com"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold text-stone-700">Password</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowResetModal(true);
+                    setResetMessage(null);
+                  }}
+                  className="text-xs font-semibold text-rose-700 hover:underline cursor-pointer"
+                >
+                  Forgot password?
+                </button>
+              </div>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {error && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <span>{loading ? 'Signing In...' : 'Sign In to Dashboard'}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </form>
+
+          <div className="relative">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-stone-200" />
+            </div>
+            <div className="relative flex justify-center text-xs">
+              <span className="px-2.5 bg-white text-stone-400">or continue with</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={googleLoading}
+            onClick={handleGoogleSignIn}
+            className="w-full py-2.5 px-4 rounded-xl border border-stone-300 hover:bg-stone-50 text-stone-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+          >
+            <Mail className="w-4 h-4 text-rose-700" />
+            <span>{googleLoading ? 'Connecting Google...' : 'Sign in with Google'}</span>
+          </button>
+
+          <div className="pt-4 border-t border-stone-100 text-center space-y-2 text-xs text-stone-500">
+            <p>
+              New to LoveWish?{' '}
+              <button
+                type="button"
+                onClick={() => navigateTo('/order')}
+                className="text-rose-700 font-semibold hover:underline cursor-pointer"
+              >
+                Create an order first
+              </button>
+            </p>
+            <p>
+              Just paid via UPI? Wait for Super Admin verification to receive your setup link.
+            </p>
+          </div>
+        </div>
+      </main>
+
+      {/* Forgot Password Modal */}
+      {showResetModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowResetModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-sm w-full bg-white rounded-2xl border border-stone-200 p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-5 h-5 text-rose-700" />
+              <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
+                Reset Password
+              </h2>
+            </div>
+            <p className="text-xs text-stone-600 leading-relaxed">
+              Enter your registered mobile number or email. Our Super Admin team will issue a secure one-time password reset link for your account.
+            </p>
+            <form onSubmit={handleRequestReset} className="space-y-3">
+              <input
+                type="text"
+                required
+                value={resetIdentifier}
+                onChange={(e) => setResetIdentifier(e.target.value)}
+                placeholder="Mobile number or email"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+              />
+              {resetMessage && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                  {resetMessage}
+                </div>
+              )}
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowResetModal(false)}
+                  className="flex-1 py-2.5 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={resetSubmitting}
+                  className="flex-1 py-2.5 rounded-xl bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {resetSubmitting ? 'Sending...' : 'Request Reset'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SetupPasswordPage() {
+  const { query } = useAppRoute();
+  const { setCustomerSession } = usePlatform();
+  const token = query.get('token') || '';
+
+  const [loading, setLoading] = useState(true);
+  const [info, setInfo] = useState<{
+    email: string;
+    mobile: string;
+    fullName: string;
+    orderCode: string;
+  } | null>(null);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) {
+      setError('Missing account setup token. Please open the exact link sent after payment verification.');
+      setLoading(false);
+      return;
+    }
+    api
+      .getSetupInfo(token)
+      .then((res) => setInfo(res))
+      .catch((err) => setError(err?.message || 'This setup link is invalid or has already been used.'))
+      .finally(() => setLoading(false));
+  }, [token]);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      let firebaseIdToken: string | undefined;
+      if (info?.email && !info.email.endsWith('@customer.lovewish.local')) {
+        try {
+          const fb = await signUpFirebaseEmail(info.email, password, info.fullName);
+          firebaseIdToken = fb.idToken;
+        } catch (fbErr: any) {
+          if (fbErr?.code === 'auth/email-already-in-use') {
+            try {
+              const fb = await signInFirebaseEmail(info.email, password);
+              firebaseIdToken = fb.idToken;
+            } catch {
+              // Keep Express activation resilient
+            }
+          }
+        }
+      }
+      const res = await api.completeSetup(token, password, firebaseIdToken);
+      setCustomerSession(res.sessionToken, res.user);
+      navigateTo('/dashboard');
+    } catch (err: any) {
+      setError(err?.message || 'Unable to set password.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FFFDFB] text-stone-900 font-sans-clean">
+      <PublicNavbar />
+
+      <main className="max-w-md mx-auto px-4 py-12 sm:py-16">
+        <div className="rounded-2xl border border-stone-200 bg-white p-6 sm:p-8 shadow-sm space-y-6">
+          {loading ? (
+            <div className="h-56 rounded-xl bg-stone-100 animate-pulse" />
+          ) : error && !info ? (
+            <div className="text-center space-y-4">
+              <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center mx-auto">
+                <Lock className="w-5 h-5" />
+              </div>
+              <h1 className="font-serif-romantic text-2xl font-bold text-stone-950">
+                Setup Link Unavailable
+              </h1>
+              <p className="text-sm text-stone-600">{error}</p>
+              <button
+                type="button"
+                onClick={() => navigateTo('/login')}
+                className="w-full py-3 rounded-xl bg-rose-700 text-white text-sm font-semibold cursor-pointer"
+              >
+                Go to Customer Login
+              </button>
+            </div>
+          ) : info ? (
+            <>
+              <div className="text-center space-y-2">
+                <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <h1 className="font-serif-romantic text-2xl sm:text-3xl font-bold text-stone-950">
+                  Activate Your LoveWish Account
+                </h1>
+                <p className="text-xs sm:text-sm text-stone-600">
+                  Welcome, <strong>{info.fullName}</strong>! Create a private password to unlock your dashboard for order{' '}
+                  <span className="font-mono font-semibold">{info.orderCode}</span>.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 text-xs space-y-1 text-stone-700">
+                <div>
+                  <span className="text-stone-500">Login Mobile: </span>
+                  <span className="font-mono font-semibold">{info.mobile || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-stone-500">Login Email: </span>
+                  <span className="font-mono font-semibold">{info.email}</span>
+                </div>
+              </div>
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                    Create Password (minimum 6 characters)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Choose a strong password"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                    Confirm Password
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                  />
+                </div>
+
+                {error && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium">
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full py-3 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer transition-colors"
+                >
+                  {submitting ? 'Activating Account...' : 'Save Password & Enter Studio'}
+                </button>
+              </form>
+            </>
+          ) : null}
+        </div>
+      </main>
+    </div>
+  );
+}

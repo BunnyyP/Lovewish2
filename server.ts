@@ -1,0 +1,2860 @@
+import express from "express";
+import path from "path";
+import fs from "fs";
+import crypto from "crypto";
+import { createServer as createViteServer } from "vite";
+
+// Load Firebase client config (non-secret public config used for Identity Toolkit token lookup)
+const FIREBASE_CONFIG_PATH = path.join(process.cwd(), "firebase-applet-config.json");
+let FIREBASE_API_KEY = "";
+if (fs.existsSync(FIREBASE_CONFIG_PATH)) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(FIREBASE_CONFIG_PATH, "utf-8"));
+    FIREBASE_API_KEY = parsed.apiKey || "";
+  } catch {
+    // Ignore parse error
+  }
+}
+
+const ADMIN_OWNER_EMAIL = "cboydehradun@gmail.com";
+const ADMIN_OWNER_EMAILS = ["cboydehradun@gmail.com", "technochilde@gmail.com"];
+
+// =========================================================================
+// CRYPTOGRAPHY & SESSION HELPERS (Zero hardcoded secrets, scrypt + HMAC)
+// =========================================================================
+
+function getOrCreateHmacSecret(dbDir: string): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
+    return process.env.SESSION_SECRET;
+  }
+  const secretFile = path.join(dbDir, ".hmac_secret");
+  if (fs.existsSync(secretFile)) {
+    const existing = fs.readFileSync(secretFile, "utf-8").trim();
+    if (existing.length >= 32) return existing;
+  }
+  const generated = crypto.randomBytes(32).toString("hex");
+  fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+  return generated;
+}
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password: string, storedHash: string): boolean {
+  if (!storedHash || !storedHash.includes(":")) return false;
+  const [salt, expectedHex] = storedHash.split(":");
+  if (!salt || !expectedHex) return false;
+  try {
+    const derivedBuf = crypto.scryptSync(password, salt, 64);
+    const expectedBuf = Buffer.from(expectedHex, "hex");
+    if (derivedBuf.length !== expectedBuf.length) return false;
+    return crypto.timingSafeEqual(derivedBuf, expectedBuf);
+  } catch {
+    return false;
+  }
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf-8");
+  const bufB = Buffer.from(b, "utf-8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+interface TokenPayload {
+  uid: string;
+  email: string;
+  role: "customer" | "super_admin";
+  exp: number;
+}
+
+function signSessionToken(payload: Omit<TokenPayload, "exp">, secret: string, ttlSeconds = 7 * 24 * 3600): string {
+  const fullPayload: TokenPayload = {
+    ...payload,
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+  };
+  const encoded = Buffer.from(JSON.stringify(fullPayload)).toString("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+function verifySessionToken(token: string, secret: string): TokenPayload | null {
+  if (!token || !token.includes(".")) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expectedSig = crypto.createHmac("sha256", secret).update(encoded).digest("base64url");
+  if (!timingSafeStringEqual(sig, expectedSig)) return null;
+  try {
+    const decoded = JSON.parse(Buffer.from(encoded, "base64url").toString("utf-8")) as TokenPayload;
+    if (!decoded.exp || decoded.exp < Math.floor(Date.now() / 1000)) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyFirebaseIdTokenWithGoogle(idToken: string): Promise<{
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  displayName?: string;
+} | null> {
+  if (!idToken || !FIREBASE_API_KEY) return null;
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_API_KEY)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as any;
+    const user = json?.users?.[0];
+    if (!user || !user.localId || !user.email) return null;
+    return {
+      uid: user.localId,
+      email: String(user.email).toLowerCase(),
+      emailVerified: Boolean(user.emailVerified),
+      displayName: user.displayName,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const CUSTOMER_COOKIE_NAME = "lw_customer_session";
+const ADMIN_COOKIE_NAME = "lw_admin_session";
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) {
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
+    }
+  }
+  return out;
+}
+
+function setSessionCookie(res: express.Response, name: string, token: string) {
+  const maxAge = 7 * 24 * 3600;
+  res.append(
+    "Set-Cookie",
+    `${name}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAge}`
+  );
+}
+
+function clearSessionCookie(res: express.Response, name: string) {
+  res.append(
+    "Set-Cookie",
+    `${name}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`
+  );
+}
+
+function sanitizeProjectConfigForRecipient(config: any) {
+  if (!config || typeof config !== "object") return config;
+  const { siteLockPassword: _lockPw, customizationPassword: _custPw, mediaLibrary: _ml, ...rest } = config;
+  return {
+    ...rest,
+    siteLockPassword: "",
+    customizationPassword: "",
+    mediaLibrary: [],
+  };
+}
+
+function sanitizeSafeUrl(url: unknown): string {
+  if (typeof url !== "string") return "";
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  if (
+    trimmed.startsWith("/api/media/") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("data:image/") ||
+    trimmed.startsWith("default:")
+  ) {
+    return trimmed;
+  }
+  return "";
+}
+
+function sanitizeText(val: unknown, maxLen = 200): string {
+  if (typeof val !== "string") return "";
+  return val.trim().slice(0, maxLen);
+}
+
+// =========================================================================
+// CANONICAL 4-CATEGORY & 4-EXCLUSIVE-THEME LOCK (Server-Safe, zero .jpg imports)
+// =========================================================================
+
+const CANONICAL_SLUGS = ["birthday", "valentine", "marriage-anniversary", "proposal"] as const;
+type CanonicalSlug = (typeof CANONICAL_SLUGS)[number];
+
+const CANONICAL_THEME_BY_SLUG: Record<CanonicalSlug, string> = {
+  birthday: "celebration-experience",
+  valentine: "eternal-love-letter",
+  "marriage-anniversary": "our-forever-story",
+  proposal: "the-big-question",
+};
+
+const EXCLUSIVE_THEME_IDS = [
+  "celebration-experience",
+  "eternal-love-letter",
+  "our-forever-story",
+  "the-big-question",
+];
+
+function buildServerExperienceDefaults(
+  categorySlug: string,
+  recipient: string,
+  sender: string,
+  occasionDate: string
+) {
+  if (categorySlug === "birthday") {
+    return {
+      cakeFlavor: "strawberry-cream",
+      candleCount: 5,
+      birthdayCountdownIso: new Date(Date.now() + 86400000).toISOString().slice(0, 16),
+      birthdayAgeOrMilestone: "Another Radiant Year",
+      giftBoxSurpriseNote: `Happy Birthday ${recipient}! Inside this box lives all the wishes I made for your brightest year yet. With love, ${sender}.`,
+      wishBalloonMessages: [
+        "Endless laughter that echoes all year",
+        "Every dream you quietly hold comes true",
+        "Slow cozy mornings & spontaneous adventures",
+        "A lifetime of feeling deeply celebrated",
+        "Health, radiance, and pure magic every day",
+      ],
+      fireworksColorScheme: "pastel-party",
+    };
+  }
+  if (categorySlug === "valentine") {
+    return {
+      loveLetterSubtitle: `Sealed in deep burgundy velvet & delivered with endless love from ${sender}`,
+      letterHeading: `My Dearest ${recipient},`,
+      letterPaperTone: "ivory-cotton",
+      reasonsDisplayStyle: "rose-bouquet",
+      loveLetterEffectMode: "rose-petals",
+      loveLetterGalleryStyle: "polaroid-grid",
+      songTitle: "Our Favorite Love Song",
+      songArtist: `${sender} & ${recipient}`,
+      songArtworkUrl: "default:roses",
+      storyPages: [
+        {
+          id: "sp1",
+          chapterLabel: "Chapter I",
+          title: "The Spark That Started Everything",
+          body: "I still remember the quiet nervous butterflies before our very first long conversation—and how effortless it felt minutes later.",
+          imageUrl: "default:cafe",
+        },
+        {
+          id: "sp2",
+          chapterLabel: "Chapter II",
+          title: "Starlit Talks & Shared Secrets",
+          body: "Somewhere between midnight playlists and whispered laughter, you became the person my heart reaches for first.",
+          imageUrl: "default:stargazing",
+        },
+        {
+          id: "sp3",
+          chapterLabel: "Chapter III",
+          title: "Today & Every Tomorrow",
+          body: "Every ordinary afternoon feels sacred simply because I get to walk through life beside you.",
+          imageUrl: "default:roadtrip",
+        },
+      ],
+      places: [
+        {
+          id: "pl1",
+          name: "Where We First Met",
+          countryOrArea: "Our Favorite Corner",
+          date: "Chapter One",
+          description: "The exact spot time slowed down and my heart recognized you.",
+          imageUrl: "default:cafe",
+          lat: 19.076,
+          lng: 72.877,
+        },
+        {
+          id: "pl2",
+          name: "Our Midnight Sky Overlook",
+          countryOrArea: "Under the Stars",
+          date: "Endless Talks",
+          description: "Hours felt like seconds watching city lights blur beside you.",
+          imageUrl: "default:stargazing",
+          lat: 12.9716,
+          lng: 77.5946,
+        },
+      ],
+      dreams: [
+        {
+          id: "dr1",
+          title: "Watch Sunrise Over Quiet Mountains",
+          destination: "Himalayan Ridge",
+          timeframe: "This Year",
+          category: "travel",
+          description: "Wrapped in one warm shawl with steaming coffee for two.",
+          imageUrl: "default:roadtrip",
+          achieved: false,
+        },
+        {
+          id: "dr2",
+          title: "Build Our Cozy Sunday Rituals",
+          destination: "Home Together",
+          timeframe: "Forever",
+          category: "home",
+          description: "Slow playlists, handwritten notes on the fridge, and endless hugs.",
+          imageUrl: "default:roses",
+          achieved: true,
+        },
+      ],
+      loveLetterEnabledSections: {
+        letter: true,
+        reasons: true,
+        story: true,
+        photos: true,
+        dateCounter: true,
+        places: true,
+        dreams: true,
+        song: true,
+        finale: true,
+      },
+    };
+  }
+  if (categorySlug === "marriage-anniversary") {
+    const monograms = `${(sender[0] || "M").toUpperCase()} & ${(recipient[0] || "A").toUpperCase()}`;
+    return {
+      weddingDate: occasionDate,
+      anniversaryNumber: "Happy Anniversary",
+      coupleMonogram: monograms,
+      firstMeetingDate: "Where It All Started",
+      firstMeetingLocation: "A Serendipitous Afternoon",
+      firstMeetingStory:
+        "Before wedding bands and shared homes, there was one quiet moment when our eyes met and everything quietly shifted into place.",
+      journeyTimeline: [
+        {
+          id: "jt1",
+          date: "Chapter 01",
+          milestoneStage: "First Meeting",
+          title: "The Day Our Paths Crossed",
+          location: "Corner Cafe",
+          description: "Neither of us knew that a simple hello was the first line of our forever story.",
+          imageUrl: "default:cafe",
+        },
+        {
+          id: "jt2",
+          date: "Chapter 02",
+          milestoneStage: "Falling In Love",
+          title: "Late Night Talks Under The Stars",
+          location: "Under Open Skies",
+          description: "We realized home was never an address—it was sitting beside one another.",
+          imageUrl: "default:stargazing",
+        },
+        {
+          id: "jt3",
+          date: occasionDate,
+          milestoneStage: "Our Wedding Day",
+          title: 'The Day We Said "I Do"',
+          location: "Surrounded By Love",
+          description: "Two families, timeless vows, and the beginning of our marriage.",
+          imageUrl: "default:roses",
+        },
+        {
+          id: "jt4",
+          date: "Present Day",
+          milestoneStage: "Growing Deeper",
+          title: "Still Choosing You Every Single Day",
+          location: "Our Home",
+          description: "Every season together has made our love steadier, warmer, and richer.",
+          imageUrl: "default:roadtrip",
+        },
+      ],
+      futureTogetherTitle: "Our Next Chapters Ahead",
+      futureTogetherVision:
+        "More quiet Sunday mornings, silver anniversaries, golden road trips, and growing gentler and prouder together with every passing decade.",
+      anniversarySongTitle: "Our Wedding Waltz",
+      anniversarySongArtist: `${sender} & ${recipient}`,
+      eternityClosingQuote: `Today, tomorrow, and through every anniversary yet to come — forever yours, ${sender}.`,
+    };
+  }
+  if (categorySlug === "proposal") {
+    return {
+      mysteryHints: [
+        `Step close, ${recipient}… I built a quiet corner of the night sky just for the two of us.`,
+        "Every photograph, every late-night call, and every heartbeat brought me right here.",
+        "Take a deep breath and unlock what my heart has waited so long to ask you.",
+      ],
+      ringBoxStyle: "velvet-burgundy",
+      proposalQuestion: `Will You Marry Me, ${recipient}?`,
+      yesCelebrationTitle: "You Said YES! 💍✨",
+      yesCelebrationMessage: `Every star in tonight’s sky belongs to us, ${recipient}. Thank you for choosing forever with me—our greatest adventure begins right now.`,
+      noGentleResponses: [
+        "Take all the time you need—would you like to re-read our memories together first?",
+        "My heart is patient for you. Whenever you’re ready, look at the stars beside me.",
+        "I will always treasure you and honor your pace, today and always.",
+      ],
+      proposalCountdownIso: new Date(Date.now() + 3600000).toISOString(),
+      proposalAnswered: null,
+      proposalSongTitle: "Under The Stars For Two",
+      proposalSongArtist: `${sender} for ${recipient}`,
+    };
+  }
+  return {};
+}
+
+function buildInitialServerConfig(params: {
+  categorySlug: string;
+  recipientName: string;
+  senderName: string;
+  occasionDate?: string;
+  relationshipNote?: string;
+}) {
+  const recipient = params.recipientName || "My Sweetheart";
+  const sender = params.senderName || "Your Favorite Person";
+  const occasionDate = params.occasionDate || new Date().toISOString().split("T")[0];
+
+  const presets: Record<string, any> = {
+    birthday: {
+      occasionTitle: "Birthday Surprise",
+      occasionBadge: "A Little Something, For You",
+      occasionHeadlinePrefix: "Happy Birthday,",
+      occasionSubheadline: "Today the world celebrates the light, warmth, and joy you bring into every room.",
+      occasionButtonLabel: "Draw & Open Card",
+      occasionCeremonyTitle: "make a wish…",
+      occasionCeremonySubtitle: "Draw back the Cupid bow to bloom the heart tree, then blow out the candles and celebrate.",
+      occasionBannerText: "HAPPY♥BIRTHDAY",
+      occasionVoucherLabel: "Birthday Treat Vouchers",
+      occasionVowLabel: "My Birthday Wish For You:",
+      occasionFooterQuote: "Here’s to a year that blooms.",
+      theme: CANONICAL_THEME_BY_SLUG.birthday,
+      showCakeSection: true,
+      loveLetterTitle: "To the one who makes every year brighter,",
+      loveLetterBody: params.relationshipNote?.trim()
+        ? `Happy Birthday, ${recipient}!\n\n${params.relationshipNote.trim()}\n\nMay this new year bring you gentle mornings, wild laughter, unforgettable adventures, and everything your heart has quietly wished for.\n\nFrom ${sender}.`
+        : `Happy Birthday, ${recipient}!\n\nToday is all about celebrating the wonderful, radiant soul you are and every unforgettable memory we share together.\n\nMake the biggest wish as you blow out your candles—because this next chapter is going to shine brighter than ever.\n\nWith endless love,\n${sender}`,
+      finaleMessageTitle: "Happy Birthday",
+      finaleMessageBody: "Here’s to a year that blooms with joy, soft mornings, and every dream worth celebrating.",
+      finalePromise: "Wishing you a year filled with warmth, light, and unforgettable moments.",
+    },
+    valentine: {
+      occasionTitle: "Valentine's Day Surprise",
+      occasionBadge: "Eternal Love Letter",
+      occasionHeadlinePrefix: "Happy Valentine's Day,",
+      occasionSubheadline: "Every heartbeat, every whispered wish, and every dream belongs to you.",
+      occasionButtonLabel: "Send Valentine Kisses",
+      occasionCeremonyTitle: "Make Our Valentine Wish",
+      occasionCeremonySubtitle: "Break the wax seal, read the letter from my heart, and wander through our story.",
+      occasionBannerText: "BE♥MY♥VALENTINE",
+      occasionVoucherLabel: "Romantic Date Coupons",
+      occasionVowLabel: "My Valentine's Promise:",
+      occasionFooterQuote: "You are my favorite love story, today and every Valentine to come.",
+      theme: CANONICAL_THEME_BY_SLUG.valentine,
+      showCakeSection: true,
+      loveLetterTitle: "My Dearest Valentine,",
+      loveLetterBody: `Loving you is the sweetest thing my heart has ever known, ${recipient}. Out of all the souls in the universe, my heart chose you. ❤️🌹`,
+      finaleMessageTitle: "You Are My Forever Valentine",
+      finaleMessageBody: "No bouquet of roses could ever measure up to the joy you bring into my life.",
+      finalePromise: "I promise to keep wooing you, holding you close under the stars, and loving you endlessly. ❤️",
+    },
+    "marriage-anniversary": {
+      occasionTitle: "Marriage Anniversary Surprise",
+      occasionBadge: "Our Forever Story",
+      occasionHeadlinePrefix: "Happy Anniversary,",
+      occasionSubheadline: "Another year of marriage, shared laughter, and growing deeper in love.",
+      occasionButtonLabel: "Celebrate Our Journey",
+      occasionCeremonyTitle: "Our Forever Story",
+      occasionCeremonySubtitle: "Walk through every milestone from the day we met to the vows we keep choosing.",
+      occasionBannerText: "HAPPY♥ANNIVERSARY",
+      occasionVoucherLabel: "Marriage Love Vouchers",
+      occasionVowLabel: "My Anniversary Vow:",
+      occasionFooterQuote: "Growing older beside you is the greatest blessing of my life.",
+      theme: CANONICAL_THEME_BY_SLUG["marriage-anniversary"],
+      showCakeSection: false,
+      loveLetterTitle: "To My Beloved Spouse & Forever Partner,",
+      loveLetterBody: `Looking back at the day we said "I do," ${recipient}, thank you for every shared laugh and quiet smile. Happy Marriage Anniversary! 💍✨`,
+      finaleMessageTitle: "Still Choosing You Every Morning",
+      finaleMessageBody: "Through every season, our bond has grown stronger, kinder, and more radiant.",
+      finalePromise: "I promise to keep honoring our vows and loving you endlessly through every anniversary to come. 🥂❤️",
+    },
+    proposal: {
+      occasionTitle: "Proposal Surprise",
+      occasionBadge: "The Big Question",
+      occasionHeadlinePrefix: "My Heart Has A Question,",
+      occasionSubheadline: "Take a journey through everything you mean to me before opening the velvet ring box.",
+      occasionButtonLabel: "Open Next Chapter",
+      occasionCeremonyTitle: "Will You Marry Me?",
+      occasionCeremonySubtitle: "Unlock the velvet engagement box beneath our stars.",
+      occasionBannerText: "WILL♥YOU♥MARRY♥ME",
+      occasionVoucherLabel: "Forever Promises",
+      occasionVowLabel: "My Forever Question & Vow:",
+      occasionFooterQuote: "My heart knew it was you from the very beginning.",
+      theme: CANONICAL_THEME_BY_SLUG.proposal,
+      showCakeSection: false,
+      loveLetterTitle: "Read This Slowly With All My Heart,",
+      loveLetterBody: `${recipient}, when I picture my future—every sunrise and quiet Sunday—I only ever see you standing beside me. Scroll to the end when you are ready... 💍✨`,
+      finaleMessageTitle: "Will You Marry Me?",
+      finaleMessageBody: "Every path I walked led me straight to you. I want to build a lifetime of laughter and love beside you.",
+      finalePromise: "I promise to love you fiercely, stand beside you always, and cherish you forever. 💍❤️",
+    },
+  };
+
+  const normalizedSlug = (CANONICAL_SLUGS as readonly string[]).includes(params.categorySlug)
+    ? params.categorySlug
+    : "birthday";
+  const p = presets[normalizedSlug] || presets.birthday;
+  const noteSuffix = params.relationshipNote ? `\n\n${params.relationshipNote}` : "";
+
+  return {
+    occasionCategory: normalizedSlug,
+    occasionTitle: p.occasionTitle,
+    occasionBadge: p.occasionBadge,
+    occasionHeadlinePrefix: p.occasionHeadlinePrefix,
+    occasionSubheadline: p.occasionSubheadline,
+    occasionButtonLabel: p.occasionButtonLabel,
+    occasionCeremonyTitle: p.occasionCeremonyTitle,
+    occasionCeremonySubtitle: p.occasionCeremonySubtitle,
+    occasionBannerText: p.occasionBannerText,
+    occasionVoucherLabel: p.occasionVoucherLabel,
+    occasionVowLabel: p.occasionVowLabel,
+    occasionFooterQuote: p.occasionFooterQuote,
+    showCakeSection: p.showCakeSection,
+    siteLockEnabled: false,
+    siteLockPassword: "",
+    recipientName: recipient,
+    recipientNickname: "My Favorite Soul ✨",
+    senderName: sender,
+    birthdayDate: occasionDate,
+    relationshipStartDate: "2022-06-14",
+    customizationPassword: "",
+    theme: p.theme,
+    viewMode: normalizedSlug === "birthday" ? "storybook" : "scroll",
+    loveLetterTitle: p.loveLetterTitle,
+    loveLetterBody: `${p.loveLetterBody}${noteSuffix}`,
+    secretWishPrompt: "Close your eyes, make a heartfelt wish, and seal it here...",
+    finaleMessageTitle: p.finaleMessageTitle,
+    finaleMessageBody: p.finaleMessageBody,
+    finalePromise: p.finalePromise,
+    polaroids: [
+      {
+        id: "p1",
+        url: "default:cafe",
+        caption: "Where our favorite memories began ☕💫",
+        date: "Sweet Beginning",
+        location: "Little Corner Cafe",
+        noteOnBack: "The second you smiled, I felt like I had found my favorite place in the world.",
+      },
+      {
+        id: "p2",
+        url: "default:stargazing",
+        caption: "Stargazing & late night talks 🌌",
+        date: "Starlit Night",
+        location: "Under the open sky",
+        noteOnBack: "We talked for hours about everything and nothing, and I never wanted the night to end.",
+      },
+      {
+        id: "p3",
+        url: "default:roadtrip",
+        caption: "Golden hour drive together 🌅",
+        date: "Golden Memories",
+        location: "Open road",
+        noteOnBack: "Singing our favorite songs with the windows down—pure magic in one frame.",
+      },
+      {
+        id: "p4",
+        url: "default:roses",
+        caption: "Always worth celebrating 🌹❤️",
+        date: occasionDate,
+        location: "In my heart",
+        noteOnBack: "Every single moment beside you is a treasure I hold close.",
+      },
+    ],
+    reasons: [
+      { id: "r1", title: "Your Contagious Smile", message: "The effortless way your whole face lights up whenever you get excited.", icon: "Heart" },
+      { id: "r2", title: "How Safe You Make Me Feel", message: "Just hearing your voice melts away all the noise in the world.", icon: "ShieldHeart" },
+      { id: "r3", title: "Your Kind & Gentle Heart", message: "The warmth you show every day inspires me more than words can express.", icon: "Sparkles" },
+      { id: "r4", title: "Our Inside Jokes", message: "We can exchange one look across a room and immediately burst out laughing.", icon: "Smile" },
+      { id: "r5", title: "Your Warmest Hugs", message: "The kind of hugs where you squeeze a little tighter before letting go.", icon: "Flame" },
+      { id: "r6", title: "The Way You Love Me", message: "Patiently, genuinely, and with all your heart. I never take it for granted.", icon: "Crown" },
+    ],
+    coupons: [
+      { id: "c1", title: "Unlimited Free Hugs & Cuddles", description: "Redeemable anytime for endless warm hugs and cozy comfort.", icon: "Heart", redeemed: false, code: "LOVE-CUDDLE-99" },
+      { id: "c2", title: "Midnight Sweet Treat Run", description: "Your choice of dessert or snack delivered with love.", icon: "IceCream", redeemed: false, code: "SWEET-TREAT-01" },
+      { id: "c3", title: "Movie Night — Your Pick", description: "You choose the movie, grab the blanket, and snacks are on me.", icon: "Film", redeemed: false, code: "CINEMA-PASS-22" },
+      { id: "c4", title: "1-Hour Relaxation & Massage", description: "A calm pampering session with soothing music.", icon: "Sparkles", redeemed: false, code: "VIP-RELAX-77" },
+      { id: "c5", title: "Candlelight Dinner Date", description: "Our table for two is yours to schedule anytime.", icon: "Award", redeemed: false, code: "DINNER-VIP-08" },
+      { id: "c6", title: "Breakfast in Bed Deluxe", description: "Warm coffee or tea and your favorite breakfast served right to you.", icon: "Coffee", redeemed: false, code: "MORNING-LOVE-10" },
+    ],
+    bgMusicEnabled: true,
+    bgMusicAutoPlay: true,
+    musicType: "synth",
+    musicYoutubeUrl: "",
+    musicAudioUrl: "",
+    musicAudioName: "",
+    bgMusicStartTime: 0,
+    bgMusicEndTime: 0,
+    bgMusicDuration: 0,
+    bgMusicLoop: true,
+    introMusicEnabled: true,
+    introMusicType: "happy_birthday_chime",
+    introMusicStartTime: 0,
+    introMusicEndTime: 6,
+    introMusicDuration: 6,
+    introMusicAutoPlayDelay: 0,
+    introMusicAutoMute: true,
+    introMusicAudioUrl: "",
+    introMusicAudioName: "",
+    introMusicYoutubeUrl: "",
+    celebrationVideoType: "default",
+    celebrationVideoUrl: "",
+    celebrationVideoName: "",
+    celebrationVideoAutoplay: true,
+    celebrationVideoDuration: 15,
+    surpriseBoxMediaType: "image",
+    surpriseBoxMediaUrl: "default:roses",
+    surpriseBoxMediaName: "Romantic Keepsake",
+    surpriseBoxMediaCaption: `You are the greatest treasure in my life, ${recipient}. ❤️✨`,
+    surpriseBoxYoutubeUrl: "",
+    surpriseBoxAutoplayVideo: true,
+    sealedWish: "",
+    sealedWishDate: "",
+    sealedWishesHistory: [],
+    mediaLibrary: [],
+    experience: buildServerExperienceDefaults(normalizedSlug, recipient, sender, occasionDate),
+  };
+}
+
+// =========================================================================
+// PERSISTENT DATABASE STORE (data/db/store.json)
+// =========================================================================
+
+interface StoreData {
+  adminPasscodeHash: string | null;
+  admins: Array<{ uid: string; email: string; name: string; role: "super_admin"; createdAt: string }>;
+  users: Array<{
+    uid: string;
+    email: string;
+    fullName: string;
+    mobile?: string;
+    role: "customer" | "super_admin";
+    status: "pending" | "active" | "suspended" | "deactivated";
+    passwordHash?: string;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+  categories: any[];
+  packages: any[];
+  orders: any[];
+  payments: any[];
+  surpriseProjects: any[];
+  platformSettings: any;
+  activityLogs: any[];
+  setupTokens: Record<string, { uid: string; orderCode?: string; expiresAt: number }>;
+  mediaOwners: Record<string, string>; // filename -> ownerUid
+  privateMedia: Record<string, { ownerUid: string; orderId?: string }>; // payment proof screenshots gated by auth/order token
+}
+
+function createInitialSeedStore(): StoreData {
+  const now = new Date().toISOString();
+  return {
+    adminPasscodeHash: null,
+    admins: [
+      {
+        uid: "admin_cboydehradun",
+        email: "cboydehradun@gmail.com",
+        name: "Platform Owner",
+        role: "super_admin",
+        createdAt: now,
+      },
+      {
+        uid: "admin_technochilde",
+        email: "technochilde@gmail.com",
+        name: "Platform Owner",
+        role: "super_admin",
+        createdAt: now,
+      },
+    ],
+    users: [],
+    categories: [
+      {
+        id: "cat_birthday",
+        slug: "birthday",
+        name: "Birthday Surprise",
+        tagline: "4-act Cupid bow & blossom tree film + full interactive birthday party",
+        description: "Blossom & Celebration Experience — draw the Cupid bow to bloom a golden heart-shaped blossom tree, then celebrate with an interactive blow-out candle cake, wish balloons, gift box, heartfelt letter, photo booth & vouchers.",
+        icon: "Cake",
+        basePrice: 499,
+        defaultTheme: "celebration-experience",
+        isActive: true,
+        sortOrder: 1,
+        features: [
+          "4-Act Cupid Bow, Rose Flood & Heart Blossom Tree Film",
+          "Interactive 4-Flavor Cake & Microphone Candle Blowing",
+          "Poppable Wish Balloons, Gift Box & Personal Birthday Letter",
+          "Photo Gallery, Photo Booth Strips, Voice Note & Vouchers",
+        ],
+        updatedAt: now,
+      },
+      {
+        id: "cat_valentine",
+        slug: "valentine",
+        name: "Valentine's Day Surprise",
+        tagline: "Deep burgundy stationery, wax seal ritual & luxury love letter",
+        description: "Eternal Love Letter — 3D wax-sealed envelope, handwritten love letter, interactive flower bouquet, Our Story memory book, Polaroids, Our Places, Dreams & music.",
+        icon: "Heart",
+        basePrice: 599,
+        defaultTheme: "eternal-love-letter",
+        isActive: true,
+        sortOrder: 2,
+        features: [
+          "3D Wax-Sealed Envelope Opening",
+          "Interactive Flower Bouquet & Love Notes",
+          "Our Story Memory Book & Polaroid Gallery",
+          "Our Places, Dreams & Vinyl Music Player",
+        ],
+        updatedAt: now,
+      },
+      {
+        id: "cat_marriage_anniv",
+        slug: "marriage-anniversary",
+        name: "Marriage Anniversary Surprise",
+        tagline: "Champagne gold memory book, rings reveal & visual timeline",
+        description: "Our Forever Story — animated interlocking wedding rings, years-together counter, visual Our Journey timeline, heirloom wedding album, vows letter & future vision.",
+        icon: "Gem",
+        basePrice: 699,
+        defaultTheme: "our-forever-story",
+        isActive: true,
+        sortOrder: 3,
+        features: [
+          "Animated Wedding Rings & Date Reveal",
+          "Visual Our Journey Timeline & Milestones",
+          "Heirloom Wedding Album & First Meeting Story",
+          "Anniversary Letter, Music & Future Vision",
+        ],
+        updatedAt: now,
+      },
+      {
+        id: "cat_proposal",
+        slug: "proposal",
+        name: "Proposal Surprise",
+        tagline: "Midnight rose-gold cinema, ring reveal & interactive proposal",
+        description: "The Big Question — atmospheric night-sky storytelling, mystery whispers, velvet gift box engagement ring reveal, heartfelt letter & interactive Will You Marry Me climax.",
+        icon: "Crown",
+        basePrice: 799,
+        defaultTheme: "the-big-question",
+        isActive: true,
+        sortOrder: 4,
+        features: [
+          "Cinematic Intro & Mystery Message Reveal",
+          "Velvet Box Engagement Ring Animation",
+          "Special Memories & Romantic Countdown",
+          'Interactive "Will You Marry Me?" Finale',
+        ],
+        updatedAt: now,
+      },
+    ],
+    packages: [
+      {
+        id: "pkg_silver",
+        name: "Sweet Keepsake",
+        description: "Everything you need for a memorable personalized surprise link.",
+        price: 499,
+        maxPhotos: 8,
+        maxVideos: 1,
+        customAudio: true,
+        validityDays: 180,
+        isActive: true,
+        isPopular: false,
+        allowedThemes: [...EXCLUSIVE_THEME_IDS],
+        features: [
+          "1 Custom Surprise Project & Unique URL",
+          "Up to 8 Memory Photos",
+          "Custom Intro & Background Music",
+          "Tailored Exclusive Category Experience",
+          "6 Months Active Cloud Hosting",
+        ],
+        updatedAt: now,
+      },
+      {
+        id: "pkg_gold",
+        name: "Romantic Signature",
+        description: "Our most loved package with celebration video & unlimited love notes.",
+        price: 799,
+        maxPhotos: 20,
+        maxVideos: 3,
+        customAudio: true,
+        validityDays: 365,
+        isActive: true,
+        isPopular: true,
+        allowedThemes: [...EXCLUSIVE_THEME_IDS],
+        features: [
+          "1 Custom Surprise Project & Regeneratable URL",
+          "Up to 20 Memory Photos + Photo Booth",
+          "Voice Notes + Celebration Video Reveal",
+          "Media Folder Vault (MP3, MP4, Photos)",
+          "1 Year Active Cloud Hosting + Priority Support",
+        ],
+        updatedAt: now,
+      },
+      {
+        id: "pkg_royal",
+        name: "Forever Royal Edition",
+        description: "Maximum media capacity and lifetime keepsake hosting.",
+        price: 1299,
+        maxPhotos: 50,
+        maxVideos: 10,
+        customAudio: true,
+        validityDays: 3650,
+        isActive: true,
+        isPopular: false,
+        allowedThemes: [...EXCLUSIVE_THEME_IDS],
+        features: [
+          "Extended Multi-Media Vault Capacity",
+          "Up to 50 Memory Photos + Photo Booth",
+          "Multiple HD Videos & Voice Messages",
+          "Optional Partner Passcode Lock",
+          "Lifetime Cloud Keepsake Preservation",
+        ],
+        updatedAt: now,
+      },
+    ],
+    orders: [],
+    payments: [],
+    surpriseProjects: [],
+    platformSettings: {
+      brandName: "LoveWish",
+      tagline: "Personalized Digital Surprises Crafted With Love",
+      upiId: "lovewish.pay@upi",
+      upiQrUrl: "",
+      upiMerchantName: "LoveWish Surprises",
+      paymentInstructions:
+        "1. Open Google Pay, PhonePe, Paytm, BHIM, or any UPI app and scan the QR code or tap Pay via UPI App.\n2. Verify the account holder name and exact payable amount before confirming.\n3. Enter your 12-digit UTR / UPI Reference Number and upload your payment screenshot.\n4. Your dashboard login credentials are activated only after Super Admin manually verifies your payment.",
+      supportEmail: "support@lovewish.in",
+      supportPhone: "+91 98765 43210",
+      whatsappNumber: "919876543210",
+      heroBannerTitle: "Turn Your Favorite Memories Into A Living Love Story",
+      heroBannerSubtitle:
+        "Design an interactive, music-filled digital surprise for Birthdays, Valentine's Day, Anniversaries, and Proposals — delivered in one private sharing link.",
+      updatedAt: now,
+    },
+    activityLogs: [],
+    setupTokens: {},
+    mediaOwners: {},
+    privateMedia: {},
+  };
+}
+
+async function startServer() {
+  const app = express();
+  const PORT = 3000;
+
+  app.set("trust proxy", true);
+  app.use(express.json({ limit: "55mb" }));
+  app.use(express.urlencoded({ extended: true, limit: "55mb" }));
+
+  const DATA_DIR = path.join(process.cwd(), "data");
+  const DB_DIR = path.join(DATA_DIR, "db");
+  const STORE_FILE = path.join(DB_DIR, "store.json");
+  const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
+
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
+  if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+  const HMAC_SECRET = getOrCreateHmacSecret(DB_DIR);
+
+  let store: StoreData;
+  if (fs.existsSync(STORE_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(STORE_FILE, "utf-8"));
+      const defaults = createInitialSeedStore();
+      store = {
+        ...defaults,
+        ...parsed,
+        platformSettings: { ...defaults.platformSettings, ...(parsed.platformSettings || {}) },
+        setupTokens: parsed.setupTokens || {},
+        mediaOwners: parsed.mediaOwners || {},
+        privateMedia: parsed.privateMedia || {},
+      };
+    } catch {
+      store = createInitialSeedStore();
+    }
+  } else {
+    store = createInitialSeedStore();
+    fs.writeFileSync(STORE_FILE, JSON.stringify(store, null, 2), "utf-8");
+  }
+
+  function persistStore() {
+    const tmp = `${STORE_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), "utf-8");
+    fs.renameSync(tmp, STORE_FILE);
+  }
+
+  // Idempotently reconcile store.json to the strict 4-category & 4-exclusive-theme catalog
+  (function reconcileCanonicalCatalog() {
+    const defaults = createInitialSeedStore();
+    let changed = false;
+
+    const existingCats = Array.isArray(store.categories) ? store.categories : [];
+    const nextCats = existingCats.map((cat: any) => {
+      if ((CANONICAL_SLUGS as readonly string[]).includes(cat.slug)) {
+        const lockedTheme = CANONICAL_THEME_BY_SLUG[cat.slug as CanonicalSlug];
+        const seedMatch = defaults.categories.find((d) => d.slug === cat.slug);
+        if (cat.defaultTheme !== lockedTheme) {
+          changed = true;
+          return {
+            ...cat,
+            defaultTheme: lockedTheme,
+            features: seedMatch?.features || cat.features,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        return cat;
+      }
+      if (cat.isActive !== false) {
+        changed = true;
+        return { ...cat, isActive: false, updatedAt: new Date().toISOString() };
+      }
+      return cat;
+    });
+
+    for (const seedCat of defaults.categories) {
+      if (!nextCats.some((c: any) => c.slug === seedCat.slug)) {
+        nextCats.push(seedCat);
+        changed = true;
+      }
+    }
+    store.categories = nextCats;
+
+    if (Array.isArray(store.packages)) {
+      store.packages = store.packages.map((pkg: any) => {
+        const currentAllowed = Array.isArray(pkg.allowedThemes) ? pkg.allowedThemes : [];
+        const missingExclusive = EXCLUSIVE_THEME_IDS.some((t) => !currentAllowed.includes(t));
+        const hasLegacyAllowed = currentAllowed.some((t: string) => !EXCLUSIVE_THEME_IDS.includes(t));
+        if (missingExclusive || hasLegacyAllowed) {
+          changed = true;
+          return {
+            ...pkg,
+            allowedThemes: [...EXCLUSIVE_THEME_IDS],
+          };
+        }
+        return pkg;
+      });
+    }
+
+    if (changed) {
+      persistStore();
+    }
+  })();
+
+  function logActivity(params: {
+    actorUid: string;
+    actorEmail?: string;
+    actorRole: string;
+    action: string;
+    targetType?: string;
+    targetId?: string;
+    details?: string;
+  }) {
+    store.activityLogs.unshift({
+      id: `log_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      actorUid: params.actorUid,
+      actorEmail: params.actorEmail,
+      actorRole: params.actorRole,
+      action: params.action,
+      targetType: params.targetType,
+      targetId: params.targetId,
+      details: params.details,
+      createdAt: new Date().toISOString(),
+    });
+    if (store.activityLogs.length > 500) {
+      store.activityLogs = store.activityLogs.slice(0, 500);
+    }
+  }
+
+  function extractBearerToken(req: express.Request): string | null {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+    return authHeader.slice(7).trim();
+  }
+
+  function authenticateRequest(
+    req: express.Request,
+    preferredRole?: "customer" | "super_admin"
+  ): TokenPayload | null {
+    const bearer = extractBearerToken(req);
+    if (bearer) {
+      const decoded = verifySessionToken(bearer, HMAC_SECRET);
+      if (decoded) return decoded;
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieOrder =
+      preferredRole === "super_admin"
+        ? [ADMIN_COOKIE_NAME, CUSTOMER_COOKIE_NAME]
+        : [CUSTOMER_COOKIE_NAME, ADMIN_COOKIE_NAME];
+
+    for (const cname of cookieOrder) {
+      const raw = cookies[cname];
+      if (!raw) continue;
+      const decoded = verifySessionToken(raw, HMAC_SECRET);
+      if (decoded && (!preferredRole || decoded.role === preferredRole)) {
+        return decoded;
+      }
+    }
+    return null;
+  }
+
+  function migrateCustomerUid(oldUid: string, newUid: string, verifiedEmail?: string) {
+    if (!oldUid || !newUid || oldUid === newUid) return false;
+    const customer = store.users.find((u) => u.uid === oldUid);
+    if (!customer) return false;
+    customer.uid = newUid;
+    if (verifiedEmail && customer.email.endsWith("@customer.lovewish.local")) {
+      customer.email = verifiedEmail.toLowerCase();
+    }
+    customer.updatedAt = new Date().toISOString();
+    store.orders.forEach((o) => {
+      if (o.customerUid === oldUid) {
+        o.customerUid = newUid;
+        if (verifiedEmail && (!o.customerEmail || o.customerEmail.endsWith("@customer.lovewish.local"))) {
+          o.customerEmail = verifiedEmail.toLowerCase();
+        }
+      }
+    });
+    store.payments.forEach((p) => {
+      if (p.customerUid === oldUid) p.customerUid = newUid;
+    });
+    store.surpriseProjects.forEach((p) => {
+      if (p.ownerUid === oldUid) p.ownerUid = newUid;
+    });
+    Object.keys(store.mediaOwners).forEach((fn) => {
+      if (store.mediaOwners[fn] === oldUid) store.mediaOwners[fn] = newUid;
+    });
+    Object.keys(store.privateMedia).forEach((fn) => {
+      if (store.privateMedia[fn]?.ownerUid === oldUid) {
+        store.privateMedia[fn].ownerUid = newUid;
+      }
+    });
+    Object.keys(store.setupTokens).forEach((tk) => {
+      if (store.setupTokens[tk]?.uid === oldUid) store.setupTokens[tk].uid = newUid;
+    });
+    return true;
+  }
+
+  // CSRF check for cookie-authenticated mutating API calls
+  app.use("/api", (req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+    if (extractBearerToken(req)) return next();
+    const cookies = parseCookies(req.headers.cookie);
+    if (!cookies[CUSTOMER_COOKIE_NAME] && !cookies[ADMIN_COOKIE_NAME]) {
+      return next();
+    }
+    const requestedWith = req.headers["x-requested-with"];
+    const originHeader = req.headers.origin;
+    const expectedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+    let originHostMatches = false;
+    if (typeof originHeader === "string" && expectedHost) {
+      try {
+        originHostMatches = new URL(originHeader).host === expectedHost;
+      } catch {
+        originHostMatches = false;
+      }
+    }
+    if (requestedWith === "LoveWish-SPA" || originHostMatches) {
+      return next();
+    }
+    return res.status(403).json({ success: false, error: "Blocked cross-origin mutation without CSRF verification." });
+  });
+
+  const requireCustomerOrAdmin: express.RequestHandler = (req, res, next) => {
+    const payload = authenticateRequest(req, "customer") || authenticateRequest(req, "super_admin");
+    if (!payload) {
+      return res.status(401).json({ success: false, error: "Authentication required" });
+    }
+    if (payload.role === "customer") {
+      const user = store.users.find((u) => u.uid === payload.uid);
+      if (!user) return res.status(401).json({ success: false, error: "Account not found" });
+      if (user.status !== "active") {
+        return res.status(403).json({
+          success: false,
+          error:
+            user.status === "pending"
+              ? "Your account is awaiting Super Admin payment verification."
+              : `Your account is currently ${user.status}. Please contact support.`,
+        });
+      }
+    }
+    (req as any).authUser = payload;
+    next();
+  };
+
+  const requireAdmin: express.RequestHandler = (req, res, next) => {
+    const payload = authenticateRequest(req, "super_admin");
+    if (!payload || payload.role !== "super_admin") {
+      return res.status(403).json({ success: false, error: "Super Admin access required" });
+    }
+    (req as any).authUser = payload;
+    next();
+  };
+
+  // =========================================================================
+  // HEALTH
+  // =========================================================================
+  app.get("/api/health", (_req, res) => {
+    res.json({ status: "ok", service: "LoveWish SaaS", timestamp: new Date().toISOString() });
+  });
+
+  // =========================================================================
+  // MEDIA UPLOAD & STREAMING (Auth/Order gated writes, public read streaming)
+  // =========================================================================
+  const ALLOWED_MIME_EXT: Record<string, { ext: string; type: "audio" | "video" | "image" }> = {
+    "audio/mpeg": { ext: ".mp3", type: "audio" },
+    "audio/mp3": { ext: ".mp3", type: "audio" },
+    "audio/wav": { ext: ".wav", type: "audio" },
+    "audio/ogg": { ext: ".ogg", type: "audio" },
+    "audio/mp4": { ext: ".m4a", type: "audio" },
+    "audio/x-m4a": { ext: ".m4a", type: "audio" },
+    "audio/aac": { ext: ".aac", type: "audio" },
+    "video/mp4": { ext: ".mp4", type: "video" },
+    "video/webm": { ext: ".webm", type: "video" },
+    "video/quicktime": { ext: ".mov", type: "video" },
+    "image/jpeg": { ext: ".jpg", type: "image" },
+    "image/jpg": { ext: ".jpg", type: "image" },
+    "image/png": { ext: ".png", type: "image" },
+    "image/webp": { ext: ".webp", type: "image" },
+    "image/gif": { ext: ".gif", type: "image" },
+  };
+
+  const ALLOWED_EXT_FALLBACK: Record<string, "audio" | "video" | "image"> = {
+    ".mp3": "audio",
+    ".wav": "audio",
+    ".ogg": "audio",
+    ".m4a": "audio",
+    ".aac": "audio",
+    ".mp4": "video",
+    ".webm": "video",
+    ".mov": "video",
+    ".m4v": "video",
+    ".jpg": "image",
+    ".jpeg": "image",
+    ".png": "image",
+    ".webp": "image",
+    ".gif": "image",
+  };
+
+  app.post("/api/upload-media", (req, res) => {
+    try {
+      const { name, data, type, orderId, orderAccessToken } = req.body;
+      const authPayload = authenticateRequest(req);
+
+      // Authorize either authenticated user/admin OR valid order checkout proof upload (image only)
+      let ownerUid = authPayload?.uid || "";
+      let isCheckoutScreenshot = false;
+      if (!authPayload) {
+        if (orderId && orderAccessToken) {
+          const order = store.orders.find((o) => o.id === orderId && o.orderAccessToken === orderAccessToken);
+          if (!order) {
+            return res.status(401).json({ success: false, error: "Invalid order upload authorization" });
+          }
+          ownerUid = order.customerUid;
+          isCheckoutScreenshot = true;
+        } else {
+          return res.status(401).json({ success: false, error: "Please log in to upload media files" });
+        }
+      }
+
+      if (!data || !name || typeof data !== "string" || typeof name !== "string") {
+        return res.status(400).json({ success: false, error: "Missing file data or name" });
+      }
+
+      const rawExt = path.extname(name).toLowerCase();
+      const mimeLower = typeof type === "string" ? type.toLowerCase().split(";")[0] : "";
+      const mappedMime = ALLOWED_MIME_EXT[mimeLower];
+      const extCategory = ALLOWED_EXT_FALLBACK[rawExt];
+
+      if (!mappedMime && !extCategory) {
+        return res.status(400).json({ success: false, error: "Unsupported media format. Allowed: MP3, WAV, M4A, MP4, WebM, MOV, JPG, PNG, WebP." });
+      }
+
+      const finalExt = rawExt && ALLOWED_EXT_FALLBACK[rawExt] ? rawExt : mappedMime?.ext || ".bin";
+      const mediaKind = extCategory || mappedMime?.type || "image";
+
+      if (isCheckoutScreenshot && mediaKind !== "image") {
+        return res.status(400).json({ success: false, error: "Only image screenshots are accepted for payment proof." });
+      }
+
+      const base64Data = data.includes(",") ? data.split(",")[1] : data;
+      const buffer = Buffer.from(base64Data, "base64");
+      if (buffer.length === 0 || buffer.length > 48 * 1024 * 1024) {
+        return res.status(400).json({ success: false, error: "File size must be under 45 MB" });
+      }
+
+      const rand = crypto.randomBytes(6).toString("hex");
+      const safeBase = name.replace(/[^a-zA-Z0-9_-]/g, "_").substring(0, 20);
+      const safeFilename = `${Date.now()}_${rand}_${safeBase}${finalExt}`;
+      const filePath = path.join(UPLOADS_DIR, safeFilename);
+
+      fs.writeFileSync(filePath, buffer);
+      store.mediaOwners[safeFilename] = ownerUid;
+      if (isCheckoutScreenshot) {
+        store.privateMedia[safeFilename] = { ownerUid, orderId: sanitizeText(orderId, 128) };
+      }
+      persistStore();
+
+      const accessSuffix =
+        isCheckoutScreenshot && orderId && orderAccessToken
+          ? `?orderId=${encodeURIComponent(orderId)}&token=${encodeURIComponent(orderAccessToken)}`
+          : "";
+
+      return res.json({
+        success: true,
+        url: `/api/media/${safeFilename}${accessSuffix}`,
+        filename: safeFilename,
+        name: path.basename(name),
+        type: mediaKind,
+        size: buffer.length,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Failed to save media upload" });
+    }
+  });
+
+  // HTTP 206 Byte-Range streaming preserved verbatim for mobile/desktop audio & video reliability
+  app.get("/api/media/:filename", (req, res) => {
+    try {
+      const filename = path.basename(req.params.filename);
+      const filePath = path.join(UPLOADS_DIR, filename);
+
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).send("Media file not found");
+      }
+
+      // Gate private payment proof screenshots behind admin, owner, or order access token
+      const privateMeta = store.privateMedia[filename];
+      if (privateMeta) {
+        const authUser = authenticateRequest(req, "super_admin") || authenticateRequest(req, "customer");
+        const qOrderId = sanitizeText(req.query.orderId, 128);
+        const qToken = sanitizeText(req.query.token, 128);
+        const linkedOrder =
+          (privateMeta.orderId && store.orders.find((o) => o.id === privateMeta.orderId)) ||
+          (qOrderId ? store.orders.find((o) => o.id === qOrderId) : undefined);
+
+        const authorized =
+          (authUser && (authUser.role === "super_admin" || authUser.uid === privateMeta.ownerUid)) ||
+          (linkedOrder && qToken && linkedOrder.orderAccessToken && timingSafeStringEqual(qToken, linkedOrder.orderAccessToken));
+
+        if (!authorized) {
+          return res.status(403).send("Authentication required to view private payment proof");
+        }
+      }
+
+      const stat = fs.statSync(filePath);
+      const fileSize = stat.size;
+      const range = req.headers.range;
+
+      const ext = path.extname(filename).toLowerCase();
+      const mimeTypes: Record<string, string> = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".ogg": "audio/ogg",
+        ".m4a": "audio/mp4",
+        ".aac": "audio/aac",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".mov": "video/quicktime",
+        ".m4v": "video/mp4",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+      };
+
+      const contentType = mimeTypes[ext] || "application/octet-stream";
+      const cacheHeader = privateMeta ? "private, no-store" : "public, max-age=31536000";
+
+      if (range) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+        if (!match) {
+          res.writeHead(416, { "Content-Range": `bytes */${fileSize}` });
+          return res.end();
+        }
+        let start = match[1] ? parseInt(match[1], 10) : 0;
+        let end = match[2] ? parseInt(match[2], 10) : fileSize - 1;
+        if (!match[1] && match[2]) {
+          // Suffix byte range: bytes=-500
+          const suffix = parseInt(match[2], 10);
+          start = Math.max(0, fileSize - suffix);
+          end = fileSize - 1;
+        }
+        if (
+          Number.isNaN(start) ||
+          Number.isNaN(end) ||
+          start < 0 ||
+          end >= fileSize ||
+          start > end
+        ) {
+          res.writeHead(416, { "Content-Range": `bytes */${fileSize}` });
+          return res.end();
+        }
+        const chunkSize = end - start + 1;
+        const fileStream = fs.createReadStream(filePath, { start, end });
+
+        res.writeHead(206, {
+          "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+          "Accept-Ranges": "bytes",
+          "Content-Length": chunkSize,
+          "Content-Type": contentType,
+          "Cache-Control": cacheHeader,
+        });
+
+        fileStream.pipe(res);
+      } else {
+        res.writeHead(200, {
+          "Content-Length": fileSize,
+          "Content-Type": contentType,
+          "Accept-Ranges": "bytes",
+          "Cache-Control": cacheHeader,
+        });
+
+        fs.createReadStream(filePath).pipe(res);
+      }
+    } catch {
+      res.status(500).send("Error streaming media");
+    }
+  });
+
+  app.get("/api/media-list", requireCustomerOrAdmin, (req, res) => {
+    try {
+      const authUser = (req as any).authUser as TokenPayload;
+      if (!fs.existsSync(UPLOADS_DIR)) {
+        return res.json({ success: true, files: [] });
+      }
+
+      const fileNames = fs.readdirSync(UPLOADS_DIR);
+      const files = fileNames
+        .filter((fn) => !fn.startsWith("."))
+        .filter((fn) => {
+          if (authUser.role === "super_admin") return true;
+          return store.mediaOwners[fn] === authUser.uid;
+        })
+        .map((fn) => {
+          const filePath = path.join(UPLOADS_DIR, fn);
+          const stat = fs.statSync(filePath);
+          const ext = path.extname(fn).toLowerCase();
+          const type = ALLOWED_EXT_FALLBACK[ext] || "image";
+          const cleanName = fn.replace(/^\d+_[a-f0-9]+_/, "").replace(/^\d+_/, "");
+
+          return {
+            id: fn,
+            filename: fn,
+            name: cleanName || fn,
+            type,
+            url: `/api/media/${fn}`,
+            size: stat.size,
+            uploadedAt: stat.mtime.toISOString(),
+          };
+        })
+        .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+
+      return res.json({ success: true, files });
+    } catch {
+      return res.status(500).json({ success: false, error: "Failed to list media files" });
+    }
+  });
+
+  app.delete("/api/media/:filename", requireCustomerOrAdmin, (req, res) => {
+    try {
+      const authUser = (req as any).authUser as TokenPayload;
+      const filename = path.basename(req.params.filename);
+      const owner = store.mediaOwners[filename];
+      if (authUser.role !== "super_admin" && owner !== authUser.uid) {
+        return res.status(403).json({ success: false, error: "Not authorized to delete this media file" });
+      }
+      const filePath = path.join(UPLOADS_DIR, filename);
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+      delete store.mediaOwners[filename];
+      persistStore();
+      return res.json({ success: true, message: "File deleted successfully" });
+    } catch {
+      return res.status(500).json({ success: false, error: "Failed to delete file" });
+    }
+  });
+
+  // =========================================================================
+  // PUBLIC CATALOG, ORDERING & UPI PAYMENT ROUTES
+  // =========================================================================
+  app.get("/api/public/bootstrap", (_req, res) => {
+    const activeCategories = store.categories
+      .filter((c) => c.isActive && (CANONICAL_SLUGS as readonly string[]).includes(c.slug))
+      .map((c) => ({
+        ...c,
+        defaultTheme: CANONICAL_THEME_BY_SLUG[c.slug as CanonicalSlug],
+      }))
+      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    const activePackages = store.packages
+      .filter((p) => p.isActive)
+      .sort((a, b) => a.price - b.price);
+
+    return res.json({
+      success: true,
+      categories: activeCategories,
+      packages: activePackages,
+      settings: store.platformSettings,
+    });
+  });
+
+  app.post("/api/public/orders", (req, res) => {
+    const customerName = sanitizeText(req.body.customerName, 120);
+    const customerMobile = sanitizeText(req.body.customerMobile, 30);
+    const customerEmail = sanitizeText(req.body.customerEmail, 200).toLowerCase();
+    const partnerName = sanitizeText(req.body.partnerName, 120);
+    const categoryId = sanitizeText(req.body.categoryId, 128);
+    const packageId = sanitizeText(req.body.packageId, 128);
+    const occasionDate = sanitizeText(req.body.occasionDate, 40);
+    const relationshipNote = sanitizeText(req.body.relationshipNote, 1000);
+
+    if (!customerName || customerMobile.length < 7 || !partnerName || !categoryId || !packageId) {
+      return res.status(400).json({
+        success: false,
+        error: "Please fill in your name, mobile number, partner name, occasion category, and package.",
+      });
+    }
+
+    const category = store.categories.find(
+      (c) =>
+        c.id === categoryId &&
+        c.isActive &&
+        (CANONICAL_SLUGS as readonly string[]).includes(c.slug)
+    );
+    const pkg = store.packages.find((p) => p.id === packageId && p.isActive);
+    if (!category || !pkg) {
+      return res.status(400).json({ success: false, error: "Selected category or package is unavailable." });
+    }
+
+    // Authoritative server-calculated amount
+    const authoritativeAmount = Number(pkg.price);
+    const now = new Date().toISOString();
+
+    // Find or create pending customer account (NEVER auto-activate!)
+    let customer = store.users.find(
+      (u) =>
+        (customerEmail && u.email === customerEmail) ||
+        (u.mobile && u.mobile === customerMobile)
+    );
+
+    if (!customer) {
+      const uid = `cust_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+      customer = {
+        uid,
+        email: customerEmail || `${customerMobile.replace(/[^0-9]/g, "")}@customer.lovewish.local`,
+        fullName: customerName,
+        mobile: customerMobile,
+        role: "customer",
+        status: "pending",
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.users.push(customer);
+    }
+
+    const orderId = `ord_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    const orderCode = `LW-${new Date().getFullYear()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const orderAccessToken = crypto.randomBytes(24).toString("hex");
+    const paymentId = `pay_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+
+    const order = {
+      id: orderId,
+      orderCode,
+      customerUid: customer.uid,
+      customerName,
+      customerMobile,
+      customerEmail: customer.email,
+      partnerName,
+      categoryId: category.id,
+      categorySlug: category.slug,
+      categoryName: category.name,
+      packageId: pkg.id,
+      packageName: pkg.name,
+      occasionDate,
+      relationshipNote,
+      amount: authoritativeAmount,
+      currency: "INR",
+      status: "pending_payment",
+      paymentStatus: "pending",
+      orderAccessToken,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const payment = {
+      id: paymentId,
+      orderId,
+      orderCode,
+      customerUid: customer.uid,
+      customerName,
+      customerMobile,
+      amount: authoritativeAmount,
+      method: "upi",
+      upiId: store.platformSettings.upiId,
+      utrNumber: "",
+      screenshotUrl: "",
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    store.orders.unshift(order);
+    store.payments.unshift(payment);
+    logActivity({
+      actorUid: customer.uid,
+      actorEmail: customer.email,
+      actorRole: "customer",
+      action: "ORDER_CREATED",
+      targetType: "order",
+      targetId: orderId,
+      details: `${orderCode} for ${category.name} (${pkg.name}) — ₹${authoritativeAmount}`,
+    });
+    persistStore();
+
+    return res.json({
+      success: true,
+      order,
+      payment,
+      orderAccessToken,
+    });
+  });
+
+  app.get("/api/public/orders/:orderId", (req, res) => {
+    const orderId = sanitizeText(req.params.orderId, 128);
+    const tokenParam = sanitizeText(req.query.token, 128);
+    const authUser = authenticateRequest(req);
+
+    const order = store.orders.find((o) => o.id === orderId || o.orderCode === orderId);
+    if (!order) {
+      return res.status(404).json({ success: false, error: "Order not found" });
+    }
+
+    const isOwnerOrAdmin =
+      (authUser && (authUser.role === "super_admin" || authUser.uid === order.customerUid)) ||
+      (tokenParam && order.orderAccessToken && timingSafeStringEqual(tokenParam, order.orderAccessToken));
+
+    if (!isOwnerOrAdmin) {
+      return res.status(403).json({ success: false, error: "Invalid order access token" });
+    }
+
+    const payment = store.payments.find((p) => p.orderId === order.id);
+    const { orderAccessToken: _hidden, ...safeOrder } = order;
+    return res.json({
+      success: true,
+      order: safeOrder,
+      payment,
+      settings: store.platformSettings,
+    });
+  });
+
+  app.post("/api/public/orders/:orderId/payment-proof", (req, res) => {
+    const orderId = sanitizeText(req.params.orderId, 128);
+    const accessToken = sanitizeText(req.body.accessToken, 128);
+    const utrNumber = sanitizeText(req.body.utrNumber, 100);
+    const screenshotUrl = sanitizeSafeUrl(req.body.screenshotUrl);
+    const authUser = authenticateRequest(req);
+
+    const order = store.orders.find((o) => o.id === orderId);
+    if (!order) {
+      return res.status(404).json({ success: false, error: "Order not found" });
+    }
+
+    const isAuthorized =
+      (authUser && (authUser.role === "super_admin" || authUser.uid === order.customerUid)) ||
+      (accessToken && order.orderAccessToken && timingSafeStringEqual(accessToken, order.orderAccessToken));
+
+    if (!isAuthorized) {
+      return res.status(403).json({ success: false, error: "Not authorized to submit proof for this order" });
+    }
+
+    if (!utrNumber && !screenshotUrl) {
+      return res.status(400).json({
+        success: false,
+        error: "Please enter a UPI transaction / UTR reference number or upload a payment screenshot.",
+      });
+    }
+
+    const payment = store.payments.find((p) => p.orderId === order.id);
+    if (!payment) {
+      return res.status(404).json({ success: false, error: "Payment record not found" });
+    }
+
+    if (payment.status === "verified" || order.status === "approved" || order.status === "cancelled") {
+      return res.status(400).json({ success: false, error: "This order cannot accept new payment proofs." });
+    }
+
+    const now = new Date().toISOString();
+    payment.utrNumber = utrNumber || payment.utrNumber;
+    if (screenshotUrl) payment.screenshotUrl = screenshotUrl;
+    payment.status = "submitted";
+    payment.updatedAt = now;
+
+    // CRITICAL: Keep customer account pending until Super Admin verifies payment!
+    order.status = "payment_submitted";
+    order.paymentStatus = "submitted";
+    order.updatedAt = now;
+
+    logActivity({
+      actorUid: order.customerUid,
+      actorEmail: order.customerEmail,
+      actorRole: "customer",
+      action: "UPI_PROOF_SUBMITTED",
+      targetType: "payment",
+      targetId: payment.id,
+      details: `UTR: ${utrNumber || "Screenshot only"} for ${order.orderCode}`,
+    });
+    persistStore();
+
+    return res.json({
+      success: true,
+      order,
+      payment,
+    });
+  });
+
+  // =========================================================================
+  // PUBLIC UNIQUE SURPRISE SHARING ROUTE (/s/:shareId) — ZERO PII, NO LOGIN
+  // =========================================================================
+  app.get("/api/public/surprises/:shareId", (req, res) => {
+    const shareId = sanitizeText(req.params.shareId, 128);
+    const project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
+    if (!project) {
+      return res.status(404).json({ success: false, error: "Surprise link not found" });
+    }
+
+    const owner = store.users.find((u) => u.uid === project.ownerUid);
+    if (!project.isActive || !project.isPublic || (owner && owner.status !== "active")) {
+      return res.status(403).json({
+        success: false,
+        error: "This surprise link is currently deactivated or awaiting activation.",
+      });
+    }
+
+    project.viewCount = (project.viewCount || 0) + 1;
+    persistStore();
+
+    // Strip siteLockPassword, customizationPassword & mediaLibrary metadata before sending to recipient
+    const safeConfig = sanitizeProjectConfigForRecipient(project.config);
+
+    return res.json({
+      success: true,
+      project: {
+        id: project.id,
+        shareId: project.shareId,
+        categoryId: project.categoryId,
+        categorySlug: project.categorySlug,
+        title: project.title,
+        isPublic: project.isPublic,
+        isActive: project.isActive,
+        viewCount: project.viewCount,
+        config: safeConfig,
+      },
+    });
+  });
+
+  app.post("/api/public/surprises/:shareId/unlock", (req, res) => {
+    const shareId = sanitizeText(req.params.shareId, 128);
+    const entered = typeof req.body.password === "string" ? req.body.password.trim() : "";
+    const project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
+    if (!project || !project.isActive || !project.isPublic) {
+      return res.status(404).json({ success: false, error: "Surprise link is inactive or not found" });
+    }
+    const expected = String(project.config?.siteLockPassword || "Merijaan").trim();
+    const valid =
+      timingSafeStringEqual(entered, expected) ||
+      timingSafeStringEqual(entered.toLowerCase(), expected.toLowerCase());
+    if (!valid) {
+      return res.status(401).json({ success: false, error: "Incorrect password." });
+    }
+    return res.json({ success: true });
+  });
+
+  app.post("/api/public/surprises/:shareId/interact", (req, res) => {
+    const shareId = sanitizeText(req.params.shareId, 128);
+    const project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
+    if (!project || !project.isActive || !project.isPublic) {
+      return res.status(404).json({ success: false, error: "Surprise link is inactive or not found" });
+    }
+
+    const { coupons, redeemedCouponIds, sealedWish, sealedWishDate, proposalAnswered } = req.body;
+    const requestedRedeemIds = new Set<string>();
+    if (Array.isArray(redeemedCouponIds)) {
+      redeemedCouponIds.slice(0, 30).forEach((id) => {
+        if (typeof id === "string" && id.trim()) requestedRedeemIds.add(id.trim());
+      });
+    } else if (Array.isArray(coupons)) {
+      coupons.slice(0, 30).forEach((c: any) => {
+        if (c && typeof c.id === "string" && c.redeemed === true) {
+          requestedRedeemIds.add(c.id);
+        }
+      });
+    }
+
+    if (requestedRedeemIds.size > 0 && Array.isArray(project.config.coupons)) {
+      const todayLabel = new Date().toLocaleDateString();
+      project.config.coupons = project.config.coupons.map((existingCoupon: any) => {
+        if (!existingCoupon.redeemed && requestedRedeemIds.has(existingCoupon.id)) {
+          return {
+            ...existingCoupon,
+            redeemed: true,
+            redeemedDate: existingCoupon.redeemedDate || todayLabel,
+          };
+        }
+        return existingCoupon;
+      });
+    }
+
+    if (typeof sealedWish === "string" && sealedWish.trim()) {
+      const cleanWish = sealedWish.trim().slice(0, 500);
+      const dateStr = sanitizeText(sealedWishDate, 60) || new Date().toLocaleDateString();
+      project.config.sealedWish = cleanWish;
+      project.config.sealedWishDate = dateStr;
+      const history = Array.isArray(project.config.sealedWishesHistory)
+        ? project.config.sealedWishesHistory
+        : [];
+      project.config.sealedWishesHistory = [{ id: `${Date.now()}`, wish: cleanWish, date: dateStr }, ...history.slice(0, 20)];
+    }
+
+    if (proposalAnswered === "yes" || proposalAnswered === "thinking") {
+      project.config.experience = {
+        ...(project.config.experience || {}),
+        proposalAnswered,
+        proposalAnsweredAt: new Date().toISOString(),
+      };
+    }
+
+    project.updatedAt = new Date().toISOString();
+    persistStore();
+
+    return res.json({
+      success: true,
+      config: sanitizeProjectConfigForRecipient(project.config),
+    });
+  });
+
+  // =========================================================================
+  // AUTHENTICATION ROUTES (Customer + Verified Firebase Exchange + Setup)
+  // =========================================================================
+  app.post("/api/auth/login", (req, res) => {
+    const identifier = sanitizeText(req.body.identifier, 200).toLowerCase();
+    const password = typeof req.body.password === "string" ? req.body.password : "";
+
+    if (!identifier || !password) {
+      return res.status(400).json({ success: false, error: "Email/mobile and password are required." });
+    }
+
+    const user = store.users.find(
+      (u) =>
+        u.email.toLowerCase() === identifier ||
+        (u.mobile && u.mobile.replace(/\s+/g, "") === identifier.replace(/\s+/g, ""))
+    );
+
+    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
+      return res.status(401).json({ success: false, error: "Invalid login credentials." });
+    }
+
+    if (user.status === "pending") {
+      return res.status(403).json({
+        success: false,
+        error: "Your payment is still pending Super Admin verification. Access unlocks once approved.",
+      });
+    }
+
+    if (user.status !== "active") {
+      return res.status(403).json({
+        success: false,
+        error: `Your account is ${user.status}. Please contact LoveWish support.`,
+      });
+    }
+
+    const token = signSessionToken({ uid: user.uid, email: user.email, role: "customer" }, HMAC_SECRET);
+    setSessionCookie(res, CUSTOMER_COOKIE_NAME, token);
+    return res.json({
+      success: true,
+      token,
+      user: {
+        uid: user.uid,
+        email: user.email,
+        fullName: user.fullName,
+        mobile: user.mobile,
+        role: user.role,
+        status: user.status,
+      },
+    });
+  });
+
+  app.get("/api/auth/session", (req, res) => {
+    const custPayload = authenticateRequest(req, "customer");
+    const adminPayload = authenticateRequest(req, "super_admin");
+    let customerUser = null;
+    if (custPayload && custPayload.role === "customer") {
+      const u = store.users.find((x) => x.uid === custPayload.uid);
+      if (u && u.status === "active") {
+        customerUser = {
+          uid: u.uid,
+          email: u.email,
+          fullName: u.fullName,
+          mobile: u.mobile,
+          role: u.role,
+          status: u.status,
+        };
+      }
+    }
+    let adminUser = null;
+    if (adminPayload && adminPayload.role === "super_admin") {
+      adminUser = {
+        uid: adminPayload.uid,
+        email: adminPayload.email,
+        fullName: "Super Admin",
+        role: "super_admin" as const,
+        status: "active" as const,
+      };
+    }
+    return res.json({ success: true, customerUser, adminUser });
+  });
+
+  app.post("/api/auth/logout", (_req, res) => {
+    clearSessionCookie(res, CUSTOMER_COOKIE_NAME);
+    return res.json({ success: true });
+  });
+
+  app.post("/api/auth/firebase-exchange", async (req, res) => {
+    const { idToken, roleHint } = req.body;
+    const verified = await verifyFirebaseIdTokenWithGoogle(idToken);
+    if (!verified || !verified.emailVerified) {
+      return res.status(401).json({
+        success: false,
+        error: "Could not verify Google/Firebase account credentials. Ensure email is verified.",
+      });
+    }
+
+    const emailLower = verified.email.toLowerCase();
+    const isBootstrappedAdmin =
+      ADMIN_OWNER_EMAILS.includes(emailLower) ||
+      store.admins.some((a) => a.email.toLowerCase() === emailLower);
+
+    if (roleHint === "admin") {
+      if (!isBootstrappedAdmin) {
+        return res.status(403).json({
+          success: false,
+          error: "This Google account is not authorized as a Super Admin.",
+        });
+      }
+      const token = signSessionToken(
+        { uid: verified.uid, email: emailLower, role: "super_admin" },
+        HMAC_SECRET
+      );
+      setSessionCookie(res, ADMIN_COOKIE_NAME, token);
+      return res.json({
+        success: true,
+        token,
+        user: {
+          uid: verified.uid,
+          email: emailLower,
+          fullName: verified.displayName || "Super Admin",
+          role: "super_admin",
+          status: "active",
+        },
+      });
+    }
+
+    // Customer login via Google or Firebase Email/Password
+    const existingCustomer =
+      store.users.find((u) => u.uid === verified.uid) ||
+      store.users.find((u) => u.email.toLowerCase() === emailLower);
+    if (!existingCustomer) {
+      return res.status(404).json({
+        success: false,
+        error: "No verified LoveWish customer order was found for this email. Place an order or log in with your credentials.",
+      });
+    }
+
+    if (existingCustomer.status !== "active") {
+      return res.status(403).json({
+        success: false,
+        error:
+          existingCustomer.status === "pending"
+            ? "Your order payment is awaiting Super Admin verification."
+            : `Your account is ${existingCustomer.status}.`,
+      });
+    }
+
+    if (existingCustomer.uid !== verified.uid) {
+      migrateCustomerUid(existingCustomer.uid, verified.uid, emailLower);
+      persistStore();
+    }
+
+    const token = signSessionToken(
+      { uid: existingCustomer.uid, email: existingCustomer.email, role: "customer" },
+      HMAC_SECRET
+    );
+    setSessionCookie(res, CUSTOMER_COOKIE_NAME, token);
+    return res.json({
+      success: true,
+      token,
+      user: {
+        uid: existingCustomer.uid,
+        email: existingCustomer.email,
+        fullName: existingCustomer.fullName,
+        mobile: existingCustomer.mobile,
+        role: "customer",
+        status: existingCustomer.status,
+      },
+    });
+  });
+
+  app.post("/api/auth/firebase-link", requireCustomerOrAdmin, async (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    if (authUser.role !== "customer") {
+      return res.status(403).json({ success: false, error: "Customer session required" });
+    }
+    const { idToken } = req.body;
+    const verified = await verifyFirebaseIdTokenWithGoogle(idToken);
+    if (!verified) {
+      return res.status(401).json({ success: false, error: "Invalid Firebase credential" });
+    }
+    const customer = store.users.find((u) => u.uid === authUser.uid);
+    if (!customer) {
+      return res.status(404).json({ success: false, error: "Customer account not found" });
+    }
+    const isSyntheticEmail = customer.email.endsWith("@customer.lovewish.local");
+    if (!isSyntheticEmail && customer.email.toLowerCase() !== verified.email.toLowerCase()) {
+      return res.status(403).json({ success: false, error: "Firebase email does not match account email" });
+    }
+    if (customer.uid !== verified.uid) {
+      migrateCustomerUid(customer.uid, verified.uid, verified.email);
+      persistStore();
+    }
+    const token = signSessionToken({ uid: customer.uid, email: customer.email, role: "customer" }, HMAC_SECRET);
+    setSessionCookie(res, CUSTOMER_COOKIE_NAME, token);
+    return res.json({
+      success: true,
+      token,
+      user: {
+        uid: customer.uid,
+        email: customer.email,
+        fullName: customer.fullName,
+        mobile: customer.mobile,
+        role: customer.role,
+        status: customer.status,
+      },
+    });
+  });
+
+  app.get("/api/auth/setup-info", (req, res) => {
+    const token = sanitizeText(req.query.token, 128);
+    const entry = store.setupTokens[token];
+    if (!entry || entry.expiresAt < Date.now()) {
+      return res.status(404).json({ success: false, error: "This password setup link is invalid or has expired." });
+    }
+    const user = store.users.find((u) => u.uid === entry.uid);
+    if (!user) {
+      return res.status(404).json({ success: false, error: "Customer account not found." });
+    }
+    return res.json({
+      success: true,
+      email: user.email,
+      mobile: user.mobile || "",
+      fullName: user.fullName,
+      orderCode: entry.orderCode || "",
+    });
+  });
+
+  app.post("/api/auth/complete-setup", async (req, res) => {
+    const token = sanitizeText(req.body.token, 128);
+    const password = typeof req.body.password === "string" ? req.body.password : "";
+    const firebaseIdToken = typeof req.body.firebaseIdToken === "string" ? req.body.firebaseIdToken : "";
+
+    if (password.length < 6) {
+      return res.status(400).json({ success: false, error: "Password must be at least 6 characters long." });
+    }
+
+    const entry = store.setupTokens[token];
+    if (!entry || entry.expiresAt < Date.now()) {
+      return res.status(400).json({ success: false, error: "Setup link is invalid or expired." });
+    }
+
+    const user = store.users.find((u) => u.uid === entry.uid);
+    if (!user) {
+      return res.status(404).json({ success: false, error: "Customer account not found." });
+    }
+    if (user.status !== "active") {
+      return res.status(403).json({ success: false, error: "Account is not active." });
+    }
+
+    if (firebaseIdToken) {
+      const verified = await verifyFirebaseIdTokenWithGoogle(firebaseIdToken);
+      if (verified && (user.email.toLowerCase() === verified.email.toLowerCase() || user.email.endsWith("@customer.lovewish.local"))) {
+        migrateCustomerUid(user.uid, verified.uid, verified.email);
+      }
+    }
+
+    user.passwordHash = hashPassword(password);
+    user.updatedAt = new Date().toISOString();
+    delete store.setupTokens[token];
+    persistStore();
+
+    const sessionToken = signSessionToken({ uid: user.uid, email: user.email, role: "customer" }, HMAC_SECRET);
+    setSessionCookie(res, CUSTOMER_COOKIE_NAME, sessionToken);
+    return res.json({
+      success: true,
+      sessionToken,
+      user: {
+        uid: user.uid,
+        email: user.email,
+        fullName: user.fullName,
+        mobile: user.mobile,
+        role: user.role,
+        status: user.status,
+      },
+    });
+  });
+
+  app.post("/api/auth/change-password", requireCustomerOrAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const currentPassword = typeof req.body.currentPassword === "string" ? req.body.currentPassword : "";
+    const newPassword = typeof req.body.newPassword === "string" ? req.body.newPassword : "";
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({ success: false, error: "New password must be at least 6 characters." });
+    }
+
+    const user = store.users.find((u) => u.uid === authUser.uid);
+    if (!user) return res.status(404).json({ success: false, error: "Account not found." });
+
+    if (user.passwordHash && !verifyPassword(currentPassword, user.passwordHash)) {
+      return res.status(400).json({ success: false, error: "Current password is incorrect." });
+    }
+
+    user.passwordHash = hashPassword(newPassword);
+    user.updatedAt = new Date().toISOString();
+    persistStore();
+
+    return res.json({ success: true, message: "Password updated successfully." });
+  });
+
+  app.post("/api/auth/request-reset", (req, res) => {
+    const identifier = sanitizeText(req.body.identifier, 200).toLowerCase();
+    const user = store.users.find(
+      (u) => u.email.toLowerCase() === identifier || (u.mobile && u.mobile === identifier)
+    );
+    if (user) {
+      logActivity({
+        actorUid: user.uid,
+        actorEmail: user.email,
+        actorRole: "customer",
+        action: "PASSWORD_RESET_REQUESTED",
+        targetType: "user",
+        targetId: user.uid,
+        details: `Customer requested password reset for ${identifier}`,
+      });
+      persistStore();
+    }
+    return res.json({
+      success: true,
+      message:
+        "If an active account matches that email/mobile, your reset request has been logged for Super Admin or Firebase email reset.",
+    });
+  });
+
+  // =========================================================================
+  // CUSTOMER DASHBOARD & PROJECT ROUTES (Strict Tenant Isolation)
+  // =========================================================================
+  app.get("/api/customer/dashboard", requireCustomerOrAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const user = store.users.find((u) => u.uid === authUser.uid);
+    if (!user) return res.status(404).json({ success: false, error: "Profile not found" });
+
+    const orders = store.orders
+      .filter((o) => o.customerUid === authUser.uid)
+      .map(({ orderAccessToken: _t, ...rest }) => rest);
+    const payments = store.payments
+      .filter((p) => p.customerUid === authUser.uid)
+      .map(({ setupToken: _s, ...rest }) => rest);
+    const projects = store.surpriseProjects.filter((p) => p.ownerUid === authUser.uid);
+
+    return res.json({
+      success: true,
+      user: {
+        uid: user.uid,
+        email: user.email,
+        fullName: user.fullName,
+        mobile: user.mobile,
+        role: user.role,
+        status: user.status,
+      },
+      orders,
+      payments,
+      projects,
+    });
+  });
+
+  app.put("/api/customer/profile", requireCustomerOrAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const user = store.users.find((u) => u.uid === authUser.uid);
+    if (!user) return res.status(404).json({ success: false, error: "Profile not found" });
+
+    const fullName = sanitizeText(req.body.fullName, 120);
+    const mobile = sanitizeText(req.body.mobile, 30);
+    if (fullName) user.fullName = fullName;
+    if (mobile) user.mobile = mobile;
+    user.updatedAt = new Date().toISOString();
+    persistStore();
+
+    return res.json({
+      success: true,
+      user: {
+        uid: user.uid,
+        email: user.email,
+        fullName: user.fullName,
+        mobile: user.mobile,
+        role: user.role,
+        status: user.status,
+      },
+    });
+  });
+
+  app.get("/api/customer/projects/:projectId", requireCustomerOrAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const project = store.surpriseProjects.find((p) => p.id === req.params.projectId);
+    if (!project) return res.status(404).json({ success: false, error: "Project not found" });
+    if (project.ownerUid !== authUser.uid && authUser.role !== "super_admin") {
+      return res.status(403).json({ success: false, error: "Access denied to another customer's project" });
+    }
+    return res.json({ success: true, project });
+  });
+
+  app.put("/api/customer/projects/:projectId", requireCustomerOrAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const project = store.surpriseProjects.find((p) => p.id === req.params.projectId);
+    if (!project) return res.status(404).json({ success: false, error: "Project not found" });
+    if (project.ownerUid !== authUser.uid && authUser.role !== "super_admin") {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
+    if (!project.isActive && authUser.role !== "super_admin") {
+      return res.status(403).json({ success: false, error: "This project has been deactivated by admin." });
+    }
+
+    const { title, isPublic, config } = req.body;
+    if (typeof title === "string" && title.trim()) {
+      project.title = sanitizeText(title, 200);
+    }
+    if (typeof isPublic === "boolean") {
+      project.isPublic = isPublic;
+    }
+    if (config && typeof config === "object") {
+      const disabledThemes: string[] = Array.isArray(store.platformSettings.disabledThemes)
+        ? store.platformSettings.disabledThemes
+        : [];
+      const linkedOrder = store.orders.find((o) => o.id === project.orderId);
+      const linkedPkg = linkedOrder
+        ? store.packages.find((p) => p.id === linkedOrder.packageId)
+        : undefined;
+
+      const nextConfig = {
+        ...project.config,
+        ...config,
+      };
+
+      const projectSlug = project.categorySlug || linkedOrder?.categorySlug;
+      if (projectSlug && (CANONICAL_SLUGS as readonly string[]).includes(projectSlug)) {
+        const lockedTheme = CANONICAL_THEME_BY_SLUG[projectSlug as CanonicalSlug];
+        if (
+          typeof config.occasionCategory === "string" &&
+          config.occasionCategory !== projectSlug
+        ) {
+          return res.status(403).json({
+            success: false,
+            error: "Projects are locked to their purchased occasion category.",
+          });
+        }
+        if (typeof config.theme === "string" && config.theme !== lockedTheme) {
+          return res.status(403).json({
+            success: false,
+            error: `This ${projectSlug} project is locked to its exclusive theme.`,
+          });
+        }
+        nextConfig.occasionCategory = projectSlug;
+        nextConfig.theme = lockedTheme;
+      } else if (typeof nextConfig.theme === "string" && disabledThemes.includes(nextConfig.theme)) {
+        nextConfig.theme = "rose";
+      }
+
+      if (authUser.role !== "super_admin" && linkedPkg) {
+        if (
+          typeof linkedPkg.maxPhotos === "number" &&
+          linkedPkg.maxPhotos > 0 &&
+          Array.isArray(nextConfig.polaroids) &&
+          nextConfig.polaroids.length > linkedPkg.maxPhotos
+        ) {
+          return res.status(400).json({
+            success: false,
+            error: `Your ${linkedPkg.name} package supports up to ${linkedPkg.maxPhotos} memory photos.`,
+          });
+        }
+        if (linkedPkg.enable3DScenes === false && nextConfig.experience) {
+          nextConfig.experience = { ...nextConfig.experience, threeDMode: "none" };
+        }
+        if (linkedPkg.enablePhotoBooth === false && nextConfig.experience?.photoMode === "photo-booth") {
+          nextConfig.experience = { ...nextConfig.experience, photoMode: "polaroid-clothesline" };
+        }
+        if (linkedPkg.enableVoiceNotes === false && nextConfig.experience?.voiceNoteUrl) {
+          nextConfig.experience = { ...nextConfig.experience, voiceNoteUrl: "" };
+        }
+      }
+
+      project.config = nextConfig;
+    }
+    project.updatedAt = new Date().toISOString();
+    persistStore();
+
+    return res.json({ success: true, project });
+  });
+
+  app.post("/api/customer/projects/:projectId/regenerate-share", requireCustomerOrAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const project = store.surpriseProjects.find((p) => p.id === req.params.projectId);
+    if (!project) return res.status(404).json({ success: false, error: "Project not found" });
+    if (project.ownerUid !== authUser.uid && authUser.role !== "super_admin") {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
+
+    const oldShareId = project.shareId;
+    project.shareId = `lw_${crypto.randomBytes(9).toString("base64url")}`;
+    project.updatedAt = new Date().toISOString();
+    persistStore();
+    return res.json({ success: true, project, previousShareId: oldShareId });
+  });
+
+  // =========================================================================
+  // SUPER ADMIN AUTH & MANAGEMENT ROUTES (Strictly Admin Only)
+  // =========================================================================
+  app.get("/api/admin/bootstrap-status", (_req, res) => {
+    res.json({
+      success: true,
+      hasClaimedPasscode: Boolean(store.adminPasscodeHash),
+      hasEnvPasscode: Boolean(process.env.ADMIN_PASSCODE),
+    });
+  });
+
+  app.post("/api/admin/claim", (req, res) => {
+    if (store.adminPasscodeHash || process.env.ADMIN_PASSCODE) {
+      return res.status(403).json({ success: false, error: "Admin passcode has already been configured." });
+    }
+    const email = sanitizeText(req.body.email, 200).toLowerCase();
+    const passcode = typeof req.body.passcode === "string" ? req.body.passcode : "";
+
+    if (!ADMIN_OWNER_EMAILS.includes(email)) {
+      return res.status(403).json({
+        success: false,
+        error: "Unauthorized email for initial Super Admin setup.",
+      });
+    }
+    if (passcode.length < 8) {
+      return res.status(400).json({ success: false, error: "Admin passcode must be at least 8 characters." });
+    }
+
+    store.adminPasscodeHash = hashPassword(passcode);
+    logActivity({
+      actorUid: "admin_technochilde",
+      actorEmail: email,
+      actorRole: "super_admin",
+      action: "ADMIN_PASSCODE_CLAIMED",
+      details: "Super Admin initial passcode configured securely.",
+    });
+    persistStore();
+
+    const token = signSessionToken(
+      { uid: "admin_technochilde", email, role: "super_admin" },
+      HMAC_SECRET
+    );
+    setSessionCookie(res, ADMIN_COOKIE_NAME, token);
+    return res.json({
+      success: true,
+      token,
+      user: {
+        uid: "admin_technochilde",
+        email,
+        fullName: "Super Admin",
+        role: "super_admin",
+        status: "active",
+      },
+    });
+  });
+
+  app.post("/api/admin/login", (req, res) => {
+    const passcode = typeof req.body.passcode === "string" ? req.body.passcode : "";
+    if (!passcode) {
+      return res.status(400).json({ success: false, error: "Passcode is required." });
+    }
+
+    const envPasscode = process.env.ADMIN_PASSCODE;
+    let valid = false;
+    if (envPasscode && timingSafeStringEqual(passcode, envPasscode)) {
+      valid = true;
+    } else if (store.adminPasscodeHash && verifyPassword(passcode, store.adminPasscodeHash)) {
+      valid = true;
+    }
+
+    if (!valid) {
+      return res.status(401).json({ success: false, error: "Invalid Super Admin passcode." });
+    }
+
+    const token = signSessionToken(
+      { uid: "admin_technochilde", email: ADMIN_OWNER_EMAIL, role: "super_admin" },
+      HMAC_SECRET
+    );
+    setSessionCookie(res, ADMIN_COOKIE_NAME, token);
+    return res.json({
+      success: true,
+      token,
+      user: {
+        uid: "admin_technochilde",
+        email: ADMIN_OWNER_EMAIL,
+        fullName: "Super Admin",
+        role: "super_admin",
+        status: "active",
+      },
+    });
+  });
+
+  app.post("/api/admin/logout", (_req, res) => {
+    clearSessionCookie(res, ADMIN_COOKIE_NAME);
+    return res.json({ success: true });
+  });
+
+  app.get("/api/admin/overview", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const totalRevenue = store.payments
+      .filter((p) => p.status === "verified")
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+    const kpis = {
+      totalCustomers: store.users.length,
+      totalOrders: store.orders.length,
+      totalRevenue,
+      pendingPayments: store.payments.filter((p) => p.status === "pending" || p.status === "submitted").length,
+      approvedPayments: store.payments.filter((p) => p.status === "verified").length,
+      rejectedPayments: store.payments.filter((p) => p.status === "rejected" || p.status === "refunded").length,
+      activeSurpriseLinks: store.surpriseProjects.filter((p) => p.isActive && p.isPublic).length,
+    };
+
+    const safeCustomers = store.users.map(({ passwordHash: _pw, ...rest }) => rest);
+    const safeOrders = store.orders.map(({ orderAccessToken: _t, ...rest }) => rest);
+
+    return res.json({
+      success: true,
+      user: {
+        uid: authUser.uid,
+        email: authUser.email,
+        fullName: "Super Admin",
+        role: "super_admin",
+        status: "active",
+      },
+      kpis,
+      customers: safeCustomers,
+      orders: safeOrders,
+      payments: store.payments,
+      categories: store.categories.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
+      packages: store.packages.sort((a, b) => a.price - b.price),
+      projects: store.surpriseProjects,
+      settings: store.platformSettings,
+      activityLogs: store.activityLogs.slice(0, 150),
+    });
+  });
+
+  app.post("/api/admin/payments/:paymentId/review", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const payment = store.payments.find((p) => p.id === req.params.paymentId);
+    if (!payment) return res.status(404).json({ success: false, error: "Payment not found" });
+
+    const order = store.orders.find((o) => o.id === payment.orderId);
+    if (!order) return res.status(404).json({ success: false, error: "Linked order not found" });
+
+    const action = req.body.action as "verify" | "reject" | "refund";
+    const adminNote = sanitizeText(req.body.adminNote, 500);
+    const utrNumber = sanitizeText(req.body.utrNumber, 100);
+    const now = new Date().toISOString();
+
+    if (utrNumber) payment.utrNumber = utrNumber;
+    if (adminNote) payment.adminNote = adminNote;
+    payment.verifiedBy = authUser.uid;
+    payment.verifiedAt = now;
+    payment.updatedAt = now;
+
+    if (action === "verify") {
+      payment.status = "verified";
+      order.status = "approved";
+      order.paymentStatus = "verified";
+      order.updatedAt = now;
+
+      const customer = store.users.find((u) => u.uid === order.customerUid);
+      if (customer) {
+        customer.status = "active";
+        customer.updatedAt = now;
+      }
+
+      // Create SurpriseProject if none yet linked
+      let project = store.surpriseProjects.find((p) => p.orderId === order.id);
+      if (!project) {
+        const projectId = `proj_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+        const shareId = `lw_${crypto.randomBytes(9).toString("base64url")}`;
+        const initialConfig = buildInitialServerConfig({
+          categorySlug: order.categorySlug,
+          recipientName: order.partnerName,
+          senderName: order.customerName,
+          occasionDate: order.occasionDate,
+          relationshipNote: order.relationshipNote,
+        });
+
+        project = {
+          id: projectId,
+          shareId,
+          ownerUid: order.customerUid,
+          orderId: order.id,
+          categoryId: order.categoryId,
+          categorySlug: order.categorySlug,
+          title: `${order.partnerName}'s ${order.categoryName}`,
+          isPublic: true,
+          isActive: true,
+          config: initialConfig,
+          viewCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        };
+        store.surpriseProjects.unshift(project);
+        order.projectId = projectId;
+      }
+
+      // Issue one-time password setup token (valid 72 hours)
+      const setupToken = crypto.randomBytes(20).toString("hex");
+      store.setupTokens[setupToken] = {
+        uid: order.customerUid,
+        orderCode: order.orderCode,
+        expiresAt: Date.now() + 72 * 3600 * 1000,
+      };
+      const setupLink = `/setup-password?token=${setupToken}`;
+      payment.setupToken = setupToken;
+
+      logActivity({
+        actorUid: authUser.uid,
+        actorEmail: authUser.email,
+        actorRole: "super_admin",
+        action: "PAYMENT_VERIFIED",
+        targetType: "payment",
+        targetId: payment.id,
+        details: `Verified ₹${payment.amount} for ${order.orderCode}. Activated ${order.customerName} & created project ${project.shareId}.`,
+      });
+      persistStore();
+
+      return res.json({
+        success: true,
+        payment,
+        order,
+        project,
+        setupLink,
+      });
+    } else if (action === "reject" || action === "refund") {
+      payment.status = action === "refund" ? "refunded" : "rejected";
+      order.status = action === "refund" ? "cancelled" : "rejected";
+      order.paymentStatus = payment.status;
+      order.updatedAt = now;
+
+      logActivity({
+        actorUid: authUser.uid,
+        actorEmail: authUser.email,
+        actorRole: "super_admin",
+        action: action === "refund" ? "PAYMENT_REFUNDED" : "PAYMENT_REJECTED",
+        targetType: "payment",
+        targetId: payment.id,
+        details: `${payment.status.toUpperCase()} for ${order.orderCode}. Note: ${adminNote || "None"}`,
+      });
+      persistStore();
+
+      return res.json({
+        success: true,
+        payment,
+        order,
+      });
+    }
+
+    return res.status(400).json({ success: false, error: "Invalid review action" });
+  });
+
+  app.put("/api/admin/customers/:uid/status", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const customer = store.users.find((u) => u.uid === req.params.uid);
+    if (!customer) return res.status(404).json({ success: false, error: "Customer not found" });
+
+    const status = req.body.status;
+    if (!["pending", "active", "suspended", "deactivated"].includes(status)) {
+      return res.status(400).json({ success: false, error: "Invalid status" });
+    }
+
+    customer.status = status;
+    customer.updatedAt = new Date().toISOString();
+
+    // If suspended/deactivated, disable public links automatically
+    if (status === "suspended" || status === "deactivated") {
+      store.surpriseProjects
+        .filter((p) => p.ownerUid === customer.uid)
+        .forEach((p) => {
+          p.isActive = false;
+        });
+    } else if (status === "active") {
+      store.surpriseProjects
+        .filter((p) => p.ownerUid === customer.uid)
+        .forEach((p) => {
+          p.isActive = true;
+        });
+    }
+
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "CUSTOMER_STATUS_UPDATED",
+      targetType: "user",
+      targetId: customer.uid,
+      details: `Set ${customer.fullName} status to ${status}`,
+    });
+    persistStore();
+
+    const { passwordHash: _pw, ...safeCustomer } = customer;
+    return res.json({ success: true, customer: safeCustomer });
+  });
+
+  app.post("/api/admin/customers/:uid/reset-password", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const customer = store.users.find((u) => u.uid === req.params.uid);
+    if (!customer) return res.status(404).json({ success: false, error: "Customer not found" });
+
+    const token = crypto.randomBytes(20).toString("hex");
+    store.setupTokens[token] = {
+      uid: customer.uid,
+      expiresAt: Date.now() + 72 * 3600 * 1000,
+    };
+
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "ADMIN_RESET_LINK_ISSUED",
+      targetType: "user",
+      targetId: customer.uid,
+      details: `Generated password setup/reset link for ${customer.fullName}`,
+    });
+    persistStore();
+
+    return res.json({ success: true, setupLink: `/setup-password?token=${token}` });
+  });
+
+  app.put("/api/admin/orders/:orderId", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const order = store.orders.find((o) => o.id === req.params.orderId);
+    if (!order) return res.status(404).json({ success: false, error: "Order not found" });
+
+    const status = req.body.status;
+    if (!["pending_payment", "payment_submitted", "approved", "rejected", "cancelled"].includes(status)) {
+      return res.status(400).json({ success: false, error: "Invalid order status" });
+    }
+    order.status = status;
+    order.updatedAt = new Date().toISOString();
+
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "ORDER_STATUS_UPDATED",
+      targetType: "order",
+      targetId: order.id,
+      details: `${order.orderCode} -> ${status}`,
+    });
+    persistStore();
+    return res.json({ success: true, order });
+  });
+
+  app.post("/api/admin/categories", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const { id, slug, name, tagline, description, icon, basePrice, isActive, sortOrder, features } = req.body;
+    const cleanSlug = sanitizeText(slug, 80);
+
+    if (!name || !cleanSlug) {
+      return res.status(400).json({ success: false, error: "Name and slug are required" });
+    }
+
+    if (!(CANONICAL_SLUGS as readonly string[]).includes(cleanSlug)) {
+      return res.status(403).json({
+        success: false,
+        error: "Catalog is locked to the 4 core occasion categories.",
+      });
+    }
+
+    const lockedTheme = CANONICAL_THEME_BY_SLUG[cleanSlug as CanonicalSlug];
+    const now = new Date().toISOString();
+    const cat =
+      (id && store.categories.find((c) => c.id === id)) ||
+      store.categories.find((c) => c.slug === cleanSlug);
+
+    if (!cat) {
+      return res.status(403).json({
+        success: false,
+        error: "Additional categories cannot be created.",
+      });
+    }
+
+    cat.slug = cleanSlug;
+    cat.name = sanitizeText(name, 120);
+    cat.tagline = sanitizeText(tagline, 200);
+    cat.description = sanitizeText(description, 1000);
+    cat.icon = sanitizeText(icon, 40) || cat.icon || "Heart";
+    cat.basePrice = Number(basePrice) || cat.basePrice || 499;
+    cat.defaultTheme = lockedTheme;
+    cat.isActive = typeof isActive === "boolean" ? isActive : true;
+    cat.sortOrder = Number(sortOrder) || cat.sortOrder || 1;
+    cat.features = Array.isArray(features) ? features.slice(0, 12) : cat.features;
+    cat.updatedAt = now;
+
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "CATEGORY_SAVED",
+      targetType: "category",
+      targetId: cat.id,
+      details: `${cat.name} (₹${cat.basePrice}, theme=${lockedTheme}, active=${cat.isActive})`,
+    });
+    persistStore();
+    return res.json({ success: true, category: cat });
+  });
+
+  app.delete("/api/admin/categories/:id", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const target = store.categories.find((c) => c.id === req.params.id);
+    if (target && (CANONICAL_SLUGS as readonly string[]).includes(target.slug)) {
+      return res.status(403).json({
+        success: false,
+        error: "Core occasion categories cannot be deleted.",
+      });
+    }
+    store.categories = store.categories.filter((c) => c.id !== req.params.id);
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "CATEGORY_DELETED",
+      targetType: "category",
+      targetId: req.params.id,
+    });
+    persistStore();
+    return res.json({ success: true });
+  });
+
+  app.post("/api/admin/packages", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const {
+      id,
+      name,
+      description,
+      price,
+      maxPhotos,
+      maxVideos,
+      customAudio,
+      validityDays,
+      isActive,
+      isPopular,
+      features,
+      allowedThemes,
+      maxOverlays,
+      enable3DScenes,
+      enableVoiceNotes,
+      enablePhotoBooth,
+      enableAllInteractiveModules,
+    } = req.body;
+    if (!name || typeof price !== "number") {
+      return res.status(400).json({ success: false, error: "Package name and valid numeric price are required" });
+    }
+    const cleanAllowedThemes = Array.isArray(allowedThemes)
+      ? allowedThemes.map((t: unknown) => sanitizeText(t, 60)).filter(Boolean).slice(0, 35)
+      : undefined;
+    const now = new Date().toISOString();
+    let pkg = id ? store.packages.find((p) => p.id === id) : null;
+    if (pkg) {
+      pkg.name = sanitizeText(name, 120);
+      pkg.description = sanitizeText(description, 500);
+      pkg.price = Number(price);
+      pkg.maxPhotos = Number(maxPhotos) || 10;
+      pkg.maxVideos = Number(maxVideos) || 1;
+      pkg.customAudio = typeof customAudio === "boolean" ? customAudio : true;
+      pkg.validityDays = Number(validityDays) || 365;
+      pkg.isActive = typeof isActive === "boolean" ? isActive : true;
+      pkg.isPopular = Boolean(isPopular);
+      pkg.features = Array.isArray(features) ? features.slice(0, 15) : pkg.features;
+      if (cleanAllowedThemes !== undefined) pkg.allowedThemes = cleanAllowedThemes;
+      if (typeof maxOverlays === "number") pkg.maxOverlays = Math.max(1, Math.min(20, maxOverlays));
+      if (typeof enable3DScenes === "boolean") pkg.enable3DScenes = enable3DScenes;
+      if (typeof enableVoiceNotes === "boolean") pkg.enableVoiceNotes = enableVoiceNotes;
+      if (typeof enablePhotoBooth === "boolean") pkg.enablePhotoBooth = enablePhotoBooth;
+      if (typeof enableAllInteractiveModules === "boolean") {
+        pkg.enableAllInteractiveModules = enableAllInteractiveModules;
+      }
+      pkg.updatedAt = now;
+    } else {
+      pkg = {
+        id: `pkg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+        name: sanitizeText(name, 120),
+        description: sanitizeText(description, 500),
+        price: Number(price),
+        maxPhotos: Number(maxPhotos) || 10,
+        maxVideos: Number(maxVideos) || 1,
+        customAudio: typeof customAudio === "boolean" ? customAudio : true,
+        validityDays: Number(validityDays) || 365,
+        isActive: typeof isActive === "boolean" ? isActive : true,
+        isPopular: Boolean(isPopular),
+        features: Array.isArray(features) ? features.slice(0, 15) : [],
+        allowedThemes: cleanAllowedThemes || [],
+        maxOverlays: typeof maxOverlays === "number" ? Math.max(1, Math.min(20, maxOverlays)) : 20,
+        enable3DScenes: typeof enable3DScenes === "boolean" ? enable3DScenes : true,
+        enableVoiceNotes: typeof enableVoiceNotes === "boolean" ? enableVoiceNotes : true,
+        enablePhotoBooth: typeof enablePhotoBooth === "boolean" ? enablePhotoBooth : true,
+        enableAllInteractiveModules:
+          typeof enableAllInteractiveModules === "boolean" ? enableAllInteractiveModules : true,
+        updatedAt: now,
+      };
+      store.packages.push(pkg);
+    }
+
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "PACKAGE_SAVED",
+      targetType: "package",
+      targetId: pkg.id,
+      details: `${pkg.name} (₹${pkg.price})`,
+    });
+    persistStore();
+    return res.json({ success: true, package: pkg });
+  });
+
+  app.delete("/api/admin/packages/:id", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    store.packages = store.packages.filter((p) => p.id !== req.params.id);
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "PACKAGE_DELETED",
+      targetType: "package",
+      targetId: req.params.id,
+    });
+    persistStore();
+    return res.json({ success: true });
+  });
+
+  app.put("/api/admin/settings", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const s = req.body;
+    const cleanDisabledThemes = Array.isArray(s.disabledThemes)
+      ? s.disabledThemes.map((t: unknown) => sanitizeText(t, 60)).filter(Boolean).slice(0, 35)
+      : store.platformSettings.disabledThemes || [];
+    store.platformSettings = {
+      ...store.platformSettings,
+      brandName: sanitizeText(s.brandName, 100) || store.platformSettings.brandName,
+      tagline: sanitizeText(s.tagline, 200),
+      upiId: sanitizeText(s.upiId, 120) || store.platformSettings.upiId,
+      upiQrUrl: typeof s.upiQrUrl === "string" ? sanitizeSafeUrl(s.upiQrUrl) : store.platformSettings.upiQrUrl,
+      upiMerchantName: sanitizeText(s.upiMerchantName, 120) || store.platformSettings.upiMerchantName,
+      paymentInstructions:
+        typeof s.paymentInstructions === "string"
+          ? sanitizeText(s.paymentInstructions, 2000)
+          : store.platformSettings.paymentInstructions,
+      supportEmail: sanitizeText(s.supportEmail, 150),
+      supportPhone: sanitizeText(s.supportPhone, 40),
+      whatsappNumber: sanitizeText(s.whatsappNumber, 40),
+      heroBannerTitle: sanitizeText(s.heroBannerTitle, 200),
+      heroBannerSubtitle: sanitizeText(s.heroBannerSubtitle, 400),
+      disabledThemes: cleanDisabledThemes,
+      enableNewExperienceEngine:
+        typeof s.enableNewExperienceEngine === "boolean"
+          ? s.enableNewExperienceEngine
+          : store.platformSettings.enableNewExperienceEngine !== false,
+      updatedAt: new Date().toISOString(),
+    };
+
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "PLATFORM_SETTINGS_UPDATED",
+      targetType: "settings",
+      targetId: "public",
+      details: `Updated UPI (${store.platformSettings.upiId}) & website branding`,
+    });
+    persistStore();
+    return res.json({ success: true, settings: store.platformSettings });
+  });
+
+  app.put("/api/admin/projects/:projectId", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const project = store.surpriseProjects.find((p) => p.id === req.params.projectId);
+    if (!project) return res.status(404).json({ success: false, error: "Project not found" });
+
+    if (typeof req.body.isActive === "boolean") project.isActive = req.body.isActive;
+    if (typeof req.body.isPublic === "boolean") project.isPublic = req.body.isPublic;
+    project.updatedAt = new Date().toISOString();
+
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "PROJECT_STATUS_UPDATED",
+      targetType: "project",
+      targetId: project.id,
+      details: `Active=${project.isActive}, Public=${project.isPublic}`,
+    });
+    persistStore();
+    return res.json({ success: true, project });
+  });
+
+  // =========================================================================
+  // VITE / STATIC PRODUCTION SERVING
+  // =========================================================================
+  if (process.env.NODE_ENV !== "production") {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), "dist");
+    app.use(express.static(distPath));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
+    });
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`LoveWish SaaS Server running on port ${PORT}`);
+  });
+}
+
+startServer();
