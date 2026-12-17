@@ -46,41 +46,49 @@ const MOOD_PALETTES: Record<
     cardSubText: string;
     headingColor: string;
     subtitleColor: string;
-    nameTone: 'rose-gold' | 'burgundy-gold' | 'champagne-gold' | 'blossom-crimson';
+    nameTone: 'sunset-coral' | 'rose-gold' | 'emerald-gold' | 'starlight-gold';
     ctaClass: string;
     confetti: string[];
     isDarkEnvelope: boolean;
+    eyebrowColor: string;
+    stampClass: string;
+    addressColor: string;
+    subInkColor: string;
   }
 > = {
   surprise: {
-    bg: 'bg-gradient-to-b from-[#2A0513] via-[#450A22] to-[#17020A] text-[#FFF5F7]',
+    bg: 'bg-gradient-to-b from-[#330824] via-[#591134] to-[#1C0412] text-[#FFF7F2]',
     aura:
-      'radial-gradient(circle at 22% 18%, rgba(244,63,94,0.30), transparent 46%), radial-gradient(circle at 80% 78%, rgba(251,191,36,0.20), transparent 50%)',
-    envOuter: 'bg-gradient-to-br from-[#FFF7F8] via-[#FFE5EC] to-[#F9C6D6]',
-    envBorder: 'border-[#F472B6]/60 shadow-[0_28px_70px_rgba(225,29,72,0.45)]',
-    envInnerGlow: 'from-[#FFE4EC] via-[#FFF8FA] to-[#FDE68A]/45',
-    envFlap: 'from-[#FFF1F4] via-[#FFD8E4] to-[#F4B8CA] border-[#F472B6]/50',
-    pocketFill: 'rgba(249, 198, 214, 0.45)',
-    pocketStroke: 'rgba(190, 24, 93, 0.28)',
-    sealOuter: 'from-[#E11D48] via-[#BE123C] to-[#881337] border-[#FDE68A]/85',
-    sealInner: 'from-[#F43F5E] to-[#881337]',
+      'radial-gradient(circle at 20% 18%, rgba(255,46,99,0.34), transparent 46%), radial-gradient(circle at 82% 76%, rgba(249,115,22,0.28), transparent 50%)',
+    envOuter: 'bg-gradient-to-br from-[#FFF9F2] via-[#FFE5D9] to-[#FFD2E0]',
+    envBorder: 'border-[#FB7185]/70 shadow-[0_28px_70px_rgba(255,46,99,0.45)]',
+    envInnerGlow: 'from-[#FED7AA]/55 via-[#FFF8F4] to-[#FBCFE8]/55',
+    envFlap: 'from-[#FFF4EB] via-[#FFDAD1] to-[#FBB6CE] border-[#FB7185]/55',
+    pocketFill: 'rgba(251, 182, 206, 0.42)',
+    pocketStroke: 'rgba(225, 29, 72, 0.30)',
+    sealOuter: 'from-[#F97316] via-[#E11D48] to-[#BE185D] border-[#FEF08A]/90',
+    sealInner: 'from-[#FB7185] to-[#BE123C]',
     sealText: 'text-[#FEF08A]',
-    cardBg: 'bg-gradient-to-b from-[#FFFDFD] to-[#FFF2F5]',
-    cardBorder: 'border-[#FDA4AF]',
-    cardText: 'text-[#6B0F2B]',
-    cardSubText: 'text-[#881337]/80',
-    headingColor: 'text-[#FFF5F7]',
-    subtitleColor: 'text-[#FFD6E2]',
-    nameTone: 'blossom-crimson',
+    cardBg: 'bg-gradient-to-b from-[#FFFDF9] to-[#FFF0EC]',
+    cardBorder: 'border-[#FDBA74]',
+    cardText: 'text-[#B91C1C]',
+    cardSubText: 'text-[#C2410C]',
+    headingColor: 'text-[#FFF7F2]',
+    subtitleColor: 'text-[#FFD6C2]',
+    nameTone: 'sunset-coral',
     ctaClass:
-      'bg-gradient-to-r from-[#E11D48] via-[#BE123C] to-[#D97706] text-white shadow-[0_14px_34px_rgba(225,29,72,0.5)]',
-    confetti: ['#e11d48', '#fb7185', '#fbbf24', '#f472b6', '#fff1f2'],
+      'bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] text-white shadow-[0_14px_34px_rgba(249,115,22,0.5)]',
+    confetti: ['#ff2e63', '#f97316', '#fbbf24', '#ec4899', '#fff1f2'],
     isDarkEnvelope: false,
+    eyebrowColor: 'text-[#FDBA74]',
+    stampClass: 'border-[#F97316]/60 bg-white/85 text-[#E11D48]',
+    addressColor: 'text-[#BE185D]',
+    subInkColor: 'text-[#9A3412]',
   },
   sensual: {
     bg: 'bg-gradient-to-b from-[#1A020A] via-[#340516] to-[#0D0004] text-[#FFF4F6]',
     aura:
-      'radial-gradient(circle at 25% 20%, rgba(225,29,72,0.28), transparent 48%), radial-gradient(circle at 75% 80%, rgba(212,175,55,0.16), transparent 50%)',
+      'radial-gradient(circle at 25% 20%, rgba(225,29,72,0.32), transparent 48%), radial-gradient(circle at 75% 80%, rgba(212,175,55,0.18), transparent 50%)',
     envOuter: 'bg-gradient-to-br from-[#FFF9F6] via-[#F7E6DF] to-[#EAC9BE]',
     envBorder: 'border-[#D4AF37]/65 shadow-[0_28px_70px_rgba(136,19,55,0.55)]',
     envInnerGlow: 'from-[#9F1239]/25 via-[#FFF8F6] to-[#FDE68A]/35',
@@ -93,7 +101,7 @@ const MOOD_PALETTES: Record<
     cardBg: 'bg-gradient-to-b from-[#FFFDFB] to-[#FDF2EE]',
     cardBorder: 'border-[#DFC9A6]',
     cardText: 'text-[#5B0E24]',
-    cardSubText: 'text-[#7F1D3A]/80',
+    cardSubText: 'text-[#7F1D3A]/85',
     headingColor: 'text-[#FFF4F6]',
     subtitleColor: 'text-[#F5CBD6]',
     nameTone: 'rose-gold',
@@ -101,56 +109,68 @@ const MOOD_PALETTES: Record<
       'bg-gradient-to-r from-[#9F1239] via-[#881337] to-[#B45309] text-white shadow-[0_14px_34px_rgba(159,18,57,0.55)]',
     confetti: ['#881337', '#e11d48', '#d4af37', '#fda4af'],
     isDarkEnvelope: false,
+    eyebrowColor: 'text-[#FDE68A]',
+    stampClass: 'border-[#B45309]/50 bg-white/80 text-[#9F1239]',
+    addressColor: 'text-[#881337]',
+    subInkColor: 'text-[#7C5248]',
   },
   love: {
-    bg: 'bg-gradient-to-b from-[#230612] via-[#3A0C20] to-[#120309] text-[#FAF5F0]',
+    bg: 'bg-gradient-to-b from-[#04231B] via-[#093A2E] to-[#02120E] text-[#F4FBF8]',
     aura:
-      'radial-gradient(circle at 20% 18%, rgba(212,175,55,0.22), transparent 45%), radial-gradient(circle at 78% 78%, rgba(159,18,57,0.28), transparent 50%)',
-    envOuter: 'bg-gradient-to-br from-[#FFFDF9] via-[#F7EBDC] to-[#EAD2B2]',
-    envBorder: 'border-[#D4AF37]/75 shadow-[0_28px_70px_rgba(74,14,34,0.5)]',
-    envInnerGlow: 'from-[#FDE68A]/35 via-[#FFFDF9] to-[#FDA4AF]/25',
-    envFlap: 'from-[#FBF4E9] via-[#F1E0C8] to-[#E2C59B] border-[#C9A66B]/65',
-    pocketFill: 'rgba(234, 210, 178, 0.44)',
-    pocketStroke: 'rgba(180, 130, 62, 0.34)',
-    sealOuter: 'from-[#B45309] via-[#9F1239] to-[#5B0E24] border-[#FDE68A]/90',
-    sealInner: 'from-[#9F1239] to-[#5B0E24]',
+      'radial-gradient(circle at 20% 18%, rgba(16,185,129,0.28), transparent 46%), radial-gradient(circle at 80% 78%, rgba(212,175,55,0.24), transparent 50%)',
+    envOuter: 'bg-gradient-to-br from-[#FFFDF7] via-[#EEF7F2] to-[#D4E9DC]',
+    envBorder: 'border-[#D4AF37]/75 shadow-[0_28px_70px_rgba(4,120,87,0.48)]',
+    envInnerGlow: 'from-[#FDE68A]/35 via-[#FFFDF7] to-[#6EE7B7]/30',
+    envFlap: 'from-[#FBFDFB] via-[#E5F2EA] to-[#CBE3D4] border-[#C9A66B]/65',
+    pocketFill: 'rgba(187, 224, 203, 0.44)',
+    pocketStroke: 'rgba(6, 95, 70, 0.34)',
+    sealOuter: 'from-[#D97706] via-[#047857] to-[#064E3B] border-[#FDE68A]/90',
+    sealInner: 'from-[#059669] to-[#064E3B]',
     sealText: 'text-[#FEF3C7]',
-    cardBg: 'bg-gradient-to-b from-[#FFFDF9] to-[#FAF2E8]',
+    cardBg: 'bg-gradient-to-b from-[#FFFDF8] to-[#ECF7F1]',
     cardBorder: 'border-[#D4AF37]/65',
-    cardText: 'text-[#4A0E22]',
-    cardSubText: 'text-[#7C4A3A]',
-    headingColor: 'text-[#FFFDF9]',
-    subtitleColor: 'text-[#F5DCC8]',
-    nameTone: 'champagne-gold',
+    cardText: 'text-[#065F46]',
+    cardSubText: 'text-[#92400E]',
+    headingColor: 'text-[#F4FBF8]',
+    subtitleColor: 'text-[#C6EFE0]',
+    nameTone: 'emerald-gold',
     ctaClass:
-      'bg-gradient-to-r from-[#881337] via-[#9F1239] to-[#B45309] text-[#FFFDF9] shadow-[0_14px_34px_rgba(136,19,55,0.5)]',
-    confetti: ['#d4af37', '#fde68a', '#9f1239', '#fda4af'],
+      'bg-gradient-to-r from-[#047857] via-[#0D9488] to-[#B45309] text-[#FFFDF9] shadow-[0_14px_34px_rgba(16,185,129,0.45)]',
+    confetti: ['#10b981', '#d4af37', '#fde68a', '#6ee7b7'],
     isDarkEnvelope: false,
+    eyebrowColor: 'text-[#FDE68A]',
+    stampClass: 'border-[#047857]/55 bg-white/85 text-[#065F46]',
+    addressColor: 'text-[#065F46]',
+    subInkColor: 'text-[#047857]/85',
   },
   romantic: {
-    bg: 'bg-gradient-to-b from-[#090414] via-[#26071A] to-[#06030E] text-[#FAF6F0]',
+    bg: 'bg-gradient-to-b from-[#06091E] via-[#191145] to-[#070516] text-[#F8F6FF]',
     aura:
-      'radial-gradient(circle at 50% 15%, rgba(242,210,155,0.22), transparent 50%), radial-gradient(circle at 22% 75%, rgba(190,18,60,0.28), transparent 50%)',
-    envOuter: 'bg-gradient-to-br from-[#240B1D] via-[#17091B] to-[#2F0D22]',
-    envBorder: 'border-[#F2D29B]/60 shadow-[0_28px_75px_rgba(225,29,72,0.38)]',
-    envInnerGlow: 'from-[#9F1239]/35 via-[#2A0A1E] to-[#F2D29B]/25',
-    envFlap: 'from-[#2C0E23] via-[#1F091A] to-[#3B1028] border-[#F2D29B]/55',
-    pocketFill: 'rgba(65, 16, 44, 0.58)',
-    pocketStroke: 'rgba(242, 210, 155, 0.35)',
-    sealOuter: 'from-[#E09F98] via-[#9F1239] to-[#5B0E24] border-[#F2D29B]/90',
-    sealInner: 'from-[#9F1239] to-[#4A0E22]',
-    sealText: 'text-[#FDE68A]',
-    cardBg: 'bg-gradient-to-b from-[#1B0B1D] to-[#2A0B1E]',
-    cardBorder: 'border-[#F2D29B]/60',
-    cardText: 'text-[#FFF7ED]',
-    cardSubText: 'text-[#F2D29B]',
-    headingColor: 'text-[#FAF6F0]',
-    subtitleColor: 'text-[#EAD3C8]',
-    nameTone: 'rose-gold',
+      'radial-gradient(circle at 50% 15%, rgba(167,139,250,0.28), transparent 50%), radial-gradient(circle at 22% 78%, rgba(242,210,155,0.22), transparent 50%)',
+    envOuter: 'bg-gradient-to-br from-[#12163F] via-[#1F144A] to-[#0C0E2B]',
+    envBorder: 'border-[#C4B5FD]/60 shadow-[0_28px_75px_rgba(124,58,237,0.42)]',
+    envInnerGlow: 'from-[#7C3AED]/35 via-[#1C1442] to-[#F2D29B]/25',
+    envFlap: 'from-[#1D1B52] via-[#16133D] to-[#261859] border-[#F2D29B]/55',
+    pocketFill: 'rgba(55, 38, 114, 0.56)',
+    pocketStroke: 'rgba(196, 181, 253, 0.35)',
+    sealOuter: 'from-[#F2D29B] via-[#7C3AED] to-[#3B0764] border-[#FEF08A]/90',
+    sealInner: 'from-[#6D28D9] to-[#2E1065]',
+    sealText: 'text-[#FEF08A]',
+    cardBg: 'bg-gradient-to-b from-[#16123B] to-[#251654]',
+    cardBorder: 'border-[#C4B5FD]/55',
+    cardText: 'text-[#FDE68A]',
+    cardSubText: 'text-[#DDD6FE]',
+    headingColor: 'text-[#F8F6FF]',
+    subtitleColor: 'text-[#DDD6FE]',
+    nameTone: 'starlight-gold',
     ctaClass:
-      'bg-gradient-to-r from-[#E09F98] via-[#F2D29B] to-[#D4AF37] text-[#1A0513] shadow-[0_14px_34px_rgba(242,210,155,0.38)]',
-    confetti: ['#f2d29b', '#e09f98', '#e11d48', '#fff8f0'],
+      'bg-gradient-to-r from-[#C4B5FD] via-[#F2D29B] to-[#F472B6] text-[#150833] shadow-[0_14px_34px_rgba(196,181,253,0.4)]',
+    confetti: ['#c4b5fd', '#f2d29b', '#f472b6', '#ffffff'],
     isDarkEnvelope: true,
+    eyebrowColor: 'text-[#DDD6FE]',
+    stampClass: 'border-[#C4B5FD]/55 bg-[#231955]/85 text-[#FDE68A]',
+    addressColor: 'text-[#FAF5FF]',
+    subInkColor: 'text-[#C4B5FD]',
   },
 };
 
@@ -296,7 +316,7 @@ export function RomanticEnvelopeOpening({
           transition={{ duration: 0.65 }}
           className="space-y-2.5"
         >
-          <p className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.26em] font-semibold text-[#FDE68A]">
+          <p className={`inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.26em] font-semibold ${palette.eyebrowColor}`}>
             <Sparkles className="w-3.5 h-3.5 text-[#FDA4AF]" />
             <span>{eyebrowText}</span>
           </p>
@@ -308,7 +328,7 @@ export function RomanticEnvelopeOpening({
             <AnimatedRecipientName
               name={config.recipientName}
               styleMode={exp.cinematicTypographyStyle || 'calligraphy'}
-              tone="rose-gold"
+              tone={palette.nameTone}
               className="italic"
             />
           </h1>
@@ -427,57 +447,27 @@ export function RomanticEnvelopeOpening({
             >
               <div className="flex items-start justify-between">
                 <div className="text-left">
-                  <div
-                    className={`text-[10px] uppercase tracking-[0.22em] font-semibold ${
-                      palette.isDarkEnvelope ? 'text-[#F2D29B]/80' : 'text-[#881337]/75'
-                    }`}
-                  >
+                  <div className={`text-[10px] uppercase tracking-[0.22em] font-semibold ${palette.subInkColor}`}>
                     Private Dispatch
                   </div>
-                  <div
-                    className={`font-cormorant italic text-sm font-semibold ${
-                      palette.isDarkEnvelope ? 'text-[#EAD3C8]' : 'text-[#5C3D31]'
-                    }`}
-                  >
+                  <div className={`font-cormorant italic text-sm font-semibold ${palette.addressColor}`}>
                     Sealed For {config.recipientName}
                   </div>
                 </div>
-                <div
-                  className={`w-11 h-14 border border-dashed rounded flex flex-col items-center justify-center shadow-inner ${
-                    palette.isDarkEnvelope
-                      ? 'border-[#F2D29B]/55 bg-[#2D0E23]/80 text-[#F2D29B]'
-                      : 'border-[#B45309]/50 bg-white/80 text-[#9F1239]'
-                  }`}
-                >
-                  <Heart
-                    className={`w-4 h-4 ${
-                      palette.isDarkEnvelope ? 'fill-[#E09F98] text-[#E09F98]' : 'fill-[#9F1239]'
-                    }`}
-                  />
+                <div className={`w-11 h-14 border border-dashed rounded flex flex-col items-center justify-center shadow-inner ${palette.stampClass}`}>
+                  <Heart className="w-4 h-4 fill-current" />
                   <span className="text-[8px] font-bold tracking-wider uppercase mt-0.5">LOVE</span>
                 </div>
               </div>
 
               <div className="pt-11 pb-1 text-center space-y-0.5">
-                <p
-                  className={`text-[10px] uppercase tracking-[0.24em] font-semibold ${
-                    palette.isDarkEnvelope ? 'text-[#F2D29B]/75' : 'text-[#7C5248]'
-                  }`}
-                >
+                <p className={`text-[10px] uppercase tracking-[0.24em] font-semibold ${palette.subInkColor}`}>
                   Delivered With Love To
                 </p>
-                <p
-                  className={`font-handwriting text-3xl sm:text-4xl font-bold ${
-                    palette.isDarkEnvelope ? 'text-[#FAF6F0]' : 'text-[#881337]'
-                  }`}
-                >
+                <p className={`font-handwriting text-3xl sm:text-4xl font-bold ${palette.addressColor}`}>
                   {config.recipientName}
                 </p>
-                <p
-                  className={`text-[10px] uppercase tracking-[0.2em] pt-0.5 ${
-                    palette.isDarkEnvelope ? 'text-[#EAD3C8]/80' : 'text-[#7C5248]'
-                  }`}
-                >
+                <p className={`text-[10px] uppercase tracking-[0.2em] pt-0.5 ${palette.subInkColor}`}>
                   From {config.senderName}
                 </p>
               </div>

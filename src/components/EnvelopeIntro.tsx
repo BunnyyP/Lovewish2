@@ -193,9 +193,25 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
   })();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-gradient-to-b from-[#1A020A]/98 via-[#2E0614]/96 to-[#0D0004]/98 backdrop-blur-md px-4 py-8 overflow-y-auto">
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center ${themeStyles.canvasBg} ${
+        themeStyles.isDark ? 'text-stone-100' : 'text-stone-900'
+      } backdrop-blur-md px-4 py-8 overflow-y-auto`}
+    >
+      {themeStyles.worldAtmosphereStyle && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0"
+          style={{ backgroundImage: themeStyles.worldAtmosphereStyle }}
+        />
+      )}
       <div className="relative max-w-md w-full flex flex-col items-center">
-        <div className="absolute -inset-6 bg-gradient-to-r from-rose-500/25 via-pink-500/25 to-amber-500/20 rounded-3xl blur-2xl pointer-events-none" />
+        <div
+          className="absolute -inset-6 rounded-3xl blur-2xl pointer-events-none opacity-45"
+          style={{
+            background: `radial-gradient(circle, ${themeStyles.glowColor}, transparent 70%)`,
+          }}
+        />
 
         <motion.div
           initial={{ opacity: 0, y: 30, scale: 0.95 }}
@@ -210,17 +226,17 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
               transition={{ delay: 0.2, type: 'spring' }}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full ${themeStyles.badgeBg} border ${themeStyles.badgeBorder} ${themeStyles.badgeText} text-xs font-semibold tracking-wide shadow-sm`}
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300 star-sparkle-anim" />
+              <Sparkles className="w-3.5 h-3.5 star-sparkle-anim" style={{ color: themeStyles.sparkleColor }} />
               <span>CONFIDENTIAL • FOR YOUR EYES ONLY</span>
             </motion.div>
-            <h1 className="font-serif-romantic text-3xl sm:text-4xl text-rose-100 font-bold tracking-tight">
+            <h1 className={`${themeStyles.displayFontClass} text-3xl sm:text-4xl font-bold tracking-tight`}>
               <span
-                className={`bg-clip-text text-transparent bg-gradient-to-r ${themeStyles.sectionHeaderGradient} drop-shadow-sm`}
+                className={`bg-clip-text text-transparent bg-gradient-to-r ${themeStyles.heroTitleGradient} ${themeStyles.nameGlowClass}`}
               >
                 A Special Delivery ✨
               </span>
             </h1>
-            <p className="text-rose-200/85 text-sm font-sans-clean">{shellStyles.promptLabel}</p>
+            <p className={`text-sm ${themeStyles.bodyFontClass} ${themeStyles.subtitleColor}`}>{shellStyles.promptLabel}</p>
           </div>
 
           {/* Interactive Entrance Vessel — Click anywhere on closed envelope to open */}
@@ -331,32 +347,32 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
                   initial={{ y: 80, opacity: 0, scale: 0.8 }}
                   animate={{ y: -62, opacity: 1, scale: 1 }}
                   transition={{ duration: 0.8, delay: 0.2 }}
-                  className="absolute inset-x-3 top-3 bottom-3 bg-gradient-to-b from-white via-rose-50/80 to-pink-50 rounded-xl shadow-2xl p-4 border border-rose-200 flex flex-col items-center justify-center text-center z-20"
+                  className={`absolute inset-x-3 top-3 bottom-3 ${themeStyles.letterPaperBg} rounded-xl shadow-2xl p-4 border ${themeStyles.letterPaperBorder} flex flex-col items-center justify-center text-center z-20`}
                 >
-                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500 text-white text-[11px] font-bold shadow-xs animate-pulse mb-2">
+                  <div className={`flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-[11px] font-bold shadow-xs animate-pulse mb-2`}>
                     <Music className="w-3.5 h-3.5 animate-bounce" />
                     <span>Intro Melody Playing ({secondsRemaining}s)</span>
                   </div>
 
-                  <h3 className="font-serif-romantic text-rose-950 font-bold text-lg sm:text-xl leading-tight">
+                  <h3 className={`${themeStyles.displayFontClass} ${themeStyles.letterTitleColor} font-bold text-lg sm:text-xl leading-tight`}>
                     {config.occasionHeadlinePrefix || 'Happy Birthday,'} {config.recipientName}! ✨
                   </h3>
-                  <p className="text-xs text-rose-800/80 font-sans-clean mt-1">
+                  <p className={`text-xs ${themeStyles.cardMutedColor} ${themeStyles.bodyFontClass} mt-1`}>
                     Playing {Math.round(config.introMusicDuration || 6)}-second sweet melody, then background music starts ✨
                   </p>
 
                   <div className="flex items-center gap-1 mt-2.5 h-4">
                     <span className="w-1 bg-rose-500 rounded-full animate-[pulse_0.6s_ease-in-out_infinite] h-3" />
-                    <span className="w-1 bg-pink-500 rounded-full animate-[pulse_0.4s_ease-in-out_infinite_0.1s] h-4" />
-                    <span className="w-1 bg-amber-500 rounded-full animate-[pulse_0.8s_ease-in-out_infinite_0.2s] h-2.5" />
-                    <span className="w-1 bg-rose-600 rounded-full animate-[pulse_0.5s_ease-in-out_infinite_0.3s] h-4" />
-                    <span className="w-1 bg-purple-500 rounded-full animate-[pulse_0.7s_ease-in-out_infinite_0.15s] h-3" />
+                    <span className="w-1 bg-amber-400 rounded-full animate-[pulse_0.4s_ease-in-out_infinite_0.1s] h-4" />
+                    <span className="w-1 bg-fuchsia-400 rounded-full animate-[pulse_0.8s_ease-in-out_infinite_0.2s] h-2.5" />
+                    <span className="w-1 bg-emerald-400 rounded-full animate-[pulse_0.5s_ease-in-out_infinite_0.3s] h-4" />
+                    <span className="w-1 bg-cyan-400 rounded-full animate-[pulse_0.7s_ease-in-out_infinite_0.15s] h-3" />
                   </div>
 
                   <button
                     type="button"
                     onClick={handleDirectEnter}
-                    className="mt-3 text-[11px] text-rose-700 hover:text-rose-900 font-semibold underline inline-flex items-center gap-1 cursor-pointer"
+                    className={`mt-3 text-[11px] ${themeStyles.letterSignatureColor} font-semibold underline inline-flex items-center gap-1 cursor-pointer`}
                   >
                     <span>Enter Directly Now</span>
                     <FastForward className="w-3 h-3" />
@@ -377,7 +393,7 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
                   className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 cursor-pointer group focus:outline-none"
                 >
                   <div
-                    className={`relative w-18 h-18 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br ${shellStyles.sealBg} p-1 shadow-[0_10px_25px_rgba(225,29,72,0.55),0_0_20px_rgba(244,63,94,0.45)] border-2 flex items-center justify-center transition-all`}
+                    className={`relative w-18 h-18 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br ${shellStyles.sealBg} p-1 shadow-[0_10px_25px_rgba(0,0,0,0.45)] border-2 flex items-center justify-center transition-all`}
                   >
                     <div
                       className={`w-full h-full rounded-full border border-white/30 flex flex-col items-center justify-center bg-radial ${shellStyles.sealInner} shadow-inner`}
@@ -396,7 +412,7 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
                       </span>
                     </div>
 
-                    <span className="absolute -inset-1 rounded-full border-2 border-rose-300/60 animate-ping opacity-60 pointer-events-none" />
+                    <span className="absolute -inset-1 rounded-full border-2 border-white/40 animate-ping opacity-60 pointer-events-none" />
                   </div>
                 </motion.button>
               )}
@@ -408,7 +424,7 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
               id="envelope-open-button"
               onClick={handleOpenEnvelope}
               disabled={isOpening}
-              className={`inline-flex items-center gap-2.5 px-7 py-3.5 rounded-full bg-gradient-to-r ${themeStyles.accentBtnGradient} hover:brightness-110 text-white font-semibold text-sm sm:text-base shadow-[0_10px_25px_rgba(244,63,94,0.4)] transition-all hover:scale-105 active:scale-95 disabled:opacity-50 cursor-pointer min-h-[44px]`}
+              className={`inline-flex items-center gap-2.5 px-7 py-3.5 rounded-full bg-gradient-to-r ${themeStyles.accentBtnGradient} hover:brightness-110 text-white font-semibold text-sm sm:text-base shadow-xl transition-all hover:scale-105 active:scale-95 disabled:opacity-50 cursor-pointer min-h-[44px]`}
             >
               <Heart className="w-4 h-4 fill-white animate-pulse" />
               <span>
@@ -423,9 +439,9 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
               <button
                 type="button"
                 onClick={onOpenCustomizer}
-                className="px-4 py-2 text-xs font-medium text-rose-300 hover:text-white hover:bg-white/10 rounded-full border border-rose-400/30 transition-colors cursor-pointer min-h-[40px]"
+                className={`px-4 py-2 text-xs font-semibold rounded-full border transition-colors cursor-pointer min-h-[40px] ${themeStyles.badgeBg} ${themeStyles.badgeBorder} ${themeStyles.badgeText}`}
               >
-                ⚙️ Customization Studio
+                Customization Studio
               </button>
             )}
           </div>

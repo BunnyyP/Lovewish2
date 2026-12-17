@@ -13,7 +13,10 @@ export type TypographyTone =
   | 'rose-gold'
   | 'burgundy-gold'
   | 'champagne-gold'
-  | 'starlight-gold';
+  | 'starlight-gold'
+  | 'sunset-coral'
+  | 'emerald-gold'
+  | 'celestial-violet';
 
 interface BurstHeart {
   id: number;
@@ -24,17 +27,23 @@ interface BurstHeart {
 }
 
 const TONE_GRADIENTS: Record<TypographyTone, string> = {
-  'rose-gold': 'linear-gradient(115deg, #be185d 0%, #e11d48 32%, #d97706 62%, #be185d 100%)',
+  'rose-gold': 'linear-gradient(115deg, #db2777 0%, #f43f5e 32%, #f59e0b 65%, #e11d48 100%)',
   'burgundy-gold': 'linear-gradient(115deg, #881337 0%, #be123c 35%, #b45309 65%, #881337 100%)',
-  'champagne-gold': 'linear-gradient(115deg, #78350f 0%, #b45309 35%, #d97706 58%, #92400e 100%)',
-  'starlight-gold': 'linear-gradient(115deg, #fef08a 0%, #f59e0b 35%, #fde68a 65%, #f59e0b 100%)',
+  'champagne-gold': 'linear-gradient(115deg, #92400e 0%, #d97706 38%, #f59e0b 65%, #78350f 100%)',
+  'starlight-gold': 'linear-gradient(115deg, #fef08a 0%, #f2d29b 35%, #f9a8d4 68%, #c4b5fd 100%)',
+  'sunset-coral': 'linear-gradient(115deg, #ff2e63 0%, #f97316 36%, #f59e0b 68%, #ec4899 100%)',
+  'emerald-gold': 'linear-gradient(115deg, #065f46 0%, #0d9488 38%, #d97706 70%, #047857 100%)',
+  'celestial-violet': 'linear-gradient(115deg, #e879f9 0%, #a78bfa 38%, #fde047 72%, #38bdf8 100%)',
 };
 
 const TONE_SOLID: Record<TypographyTone, string> = {
-  'rose-gold': 'text-rose-700',
+  'rose-gold': 'text-rose-600',
   'burgundy-gold': 'text-rose-900',
-  'champagne-gold': 'text-amber-900',
-  'starlight-gold': 'text-amber-300',
+  'champagne-gold': 'text-amber-800',
+  'starlight-gold': 'text-amber-200',
+  'sunset-coral': 'text-orange-600',
+  'emerald-gold': 'text-emerald-800',
+  'celestial-violet': 'text-violet-300',
 };
 
 export interface AnimatedRecipientNameProps {
