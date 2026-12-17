@@ -1566,3 +1566,15 @@
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+.lw-hero-gradient-text {
+  background: linear-gradient(115deg, #fff8f0 0%, #ffd6de 45%, #f7cb7d 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}

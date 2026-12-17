@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   Heart,
   Check,
@@ -15,10 +16,39 @@ import {
   Lock,
 } from 'lucide-react';
 import { PublicNavbar } from '../components/PublicNavbar';
+import { OccasionLivePreview } from '../components/OccasionLivePreview';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { usePlatform } from '../context/PlatformContext';
-import { DEFAULT_MEDIA_ASSETS, getCategoryCoverImage } from '../utils/defaultAssets';
+import { DEFAULT_MEDIA_ASSETS } from '../utils/defaultAssets';
 import { getCanonicalSpec } from '../utils/catalogLock';
 import { navigateTo } from '../utils/router';
+
+const HERO_VIDEO_WORLDS = [
+  {
+    slug: 'valentine',
+    label: 'Valentine',
+    title: 'Eternal Love Letter',
+    videoSrc: '/videos/valentine-romance.mp4',
+  },
+  {
+    slug: 'birthday',
+    label: 'Birthday',
+    title: 'Blossom & Celebration',
+    videoSrc: '/videos/birthday-celebration.mp4',
+  },
+  {
+    slug: 'marriage-anniversary',
+    label: 'Anniversary',
+    title: 'Our Forever Story',
+    videoSrc: '/videos/anniversary-forever.mp4',
+  },
+  {
+    slug: 'proposal',
+    label: 'Proposal',
+    title: 'The Big Question',
+    videoSrc: '/videos/proposal-starlight.mp4',
+  },
+] as const;
 
 const HOW_IT_WORKS = [
   {
@@ -97,7 +127,8 @@ const FAQS = [
 export function LandingPage() {
   const { categories, packages, settings, bootstrapLoading } = usePlatform();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
-  const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({});
+  const [activeHeroWorld, setActiveHeroWorld] = useState<number>(0);
+  const reducedMotion = useReducedMotion();
 
   const brandName = settings?.brandName || 'LoveWish';
   const heroTitle =
@@ -106,31 +137,71 @@ export function LandingPage() {
     settings?.heroBannerSubtitle ||
     'Bespoke digital keepsakes tailored one-to-one for Birthdays, Valentine’s Day, Marriage Anniversaries, and Proposals—delivered in one private link.';
 
+  const currentHeroWorld = HERO_VIDEO_WORLDS[activeHeroWorld] || HERO_VIDEO_WORLDS[0];
+
   return (
-    <div className="min-h-screen bg-[#FFFDFB] text-stone-900 font-sans-clean">
+    <div className="min-h-screen bg-[#FCF7F4] text-[#261119] font-dm-sans antialiased">
       <PublicNavbar />
 
-      {/* HERO SECTION */}
-      <section className="relative overflow-hidden border-b border-stone-200/70 bg-gradient-to-b from-[#FFF8F6] via-[#FFFDFB] to-[#FFFDFB]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
-          <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
-            <p className="text-xs font-medium tracking-wider uppercase text-rose-700">
+      {/* LIVE BACKGROUND VIDEO HERO SECTION */}
+      <section className="relative overflow-hidden border-b border-rose-950/30 bg-[#14060C] text-white">
+        {/* Live Full-Bleed Background Video */}
+        {!reducedMotion ? (
+          <video
+            key={currentHeroWorld.videoSrc}
+            src={currentHeroWorld.videoSrc}
+            poster={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
+            autoPlay
+            loop
+            muted
+            playsInline
+            preload="metadata"
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover opacity-55 scale-[1.03] transition-opacity duration-700"
+          />
+        ) : (
+          <img
+            src={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover opacity-40"
+          />
+        )}
+
+        {/* Measured Velvet-Wine Scrim for Crisp Contrast */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-b from-[#14060C]/85 via-[#1C0811]/72 to-[#14060C]/92"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[radial-gradient(circle_at_22%_28%,rgba(225,29,72,0.22),transparent_55%),radial-gradient(circle_at_82%_70%,rgba(245,158,11,0.16),transparent_50%)]"
+        />
+
+        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
+          <motion.div
+            initial={reducedMotion ? false : { opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+            className="lg:col-span-6 flex flex-col justify-center space-y-6"
+          >
+            <p className="text-xs font-semibold tracking-[0.18em] uppercase text-amber-200/90">
               4 Occasions <span aria-hidden="true">·</span> 4 Exclusive Worlds <span aria-hidden="true">·</span> Zero Recipient Login
             </p>
 
-            <h1 className="font-serif-romantic text-4xl sm:text-5xl lg:text-[52px] font-bold tracking-tight leading-[1.12] text-stone-950 text-balance">
+            <h1 className="font-fraunces text-4xl sm:text-5xl lg:text-[52px] font-bold tracking-tight leading-[1.1] text-balance lw-hero-gradient-text">
               {heroTitle}
             </h1>
 
-            <p className="text-base sm:text-lg text-stone-600 leading-relaxed max-w-xl">
+            <p className="text-base sm:text-lg text-rose-100/85 leading-relaxed max-w-xl">
               {heroSubtitle}
             </p>
 
-            <div className="flex flex-wrap items-center gap-3.5 pt-1">
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => navigateTo('/order')}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-rose-600 via-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white text-sm font-semibold shadow-lg shadow-rose-950/50 transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.99]"
               >
                 <span>Create Your Surprise</span>
                 <ArrowRight className="w-4 h-4" />
@@ -140,151 +211,216 @@ export function LandingPage() {
                 onClick={() => {
                   document.getElementById('categories')?.scrollIntoView({ behavior: 'smooth' });
                 }}
-                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 backdrop-blur-md text-white text-sm font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Play className="w-4 h-4 text-rose-700 fill-rose-700" />
+                <Play className="w-4 h-4 text-amber-300 fill-amber-300" />
                 <span>Explore the 4 Themes</span>
               </button>
+              <PWAInstallButton variant="hero" />
             </div>
 
-            <div className="pt-5 grid grid-cols-3 gap-4 border-t border-stone-200/80 max-w-lg">
+            <div className="pt-5 grid grid-cols-3 gap-4 border-t border-white/15 max-w-lg">
               <div>
-                <div className="font-serif-romantic text-2xl font-bold text-stone-900 tabular-nums">4</div>
-                <div className="text-xs text-stone-500 mt-0.5">Core Categories</div>
+                <div className="font-fraunces text-2xl font-bold text-amber-200 tabular-nums">4</div>
+                <div className="text-xs text-rose-100/75 mt-0.5">Core Categories</div>
               </div>
               <div>
-                <div className="font-serif-romantic text-2xl font-bold text-stone-900 tabular-nums">4</div>
-                <div className="text-xs text-stone-500 mt-0.5">Unique Experiences</div>
+                <div className="font-fraunces text-2xl font-bold text-amber-200 tabular-nums">4</div>
+                <div className="text-xs text-rose-100/75 mt-0.5">Animated Worlds</div>
               </div>
               <div>
-                <div className="font-serif-romantic text-2xl font-bold text-stone-900 tabular-nums">100%</div>
-                <div className="text-xs text-stone-500 mt-0.5">Private Share Links</div>
+                <div className="font-fraunces text-2xl font-bold text-amber-200 tabular-nums">100%</div>
+                <div className="text-xs text-rose-100/75 mt-0.5">Private Share Links</div>
               </div>
             </div>
-          </div>
+          </motion.div>
 
-          <div className="lg:col-span-6 flex">
-            <div className="relative rounded-3xl overflow-hidden border border-stone-200 bg-white shadow-xl flex flex-col w-full">
-              <img
-                src={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
-                alt="Romantic personalized keepsake celebration"
-                referrerPolicy="no-referrer"
-                className="w-full h-[320px] sm:h-[380px] lg:flex-1 object-cover"
-              />
-              <div className="p-5 sm:p-6 bg-white border-t border-stone-100 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs text-stone-700">
+          {/* Right Column: Live Interactive Video Showcase Stage */}
+          <motion.div
+            initial={reducedMotion ? false : { opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.75, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+            className="lg:col-span-6 flex"
+          >
+            <div className="relative rounded-3xl overflow-hidden border border-white/15 bg-[#1B0A12]/80 backdrop-blur-xl shadow-2xl flex flex-col w-full">
+              {/* Live World Switcher Bar */}
+              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 overflow-x-auto">
+                <div className="flex items-center gap-1.5">
+                  {HERO_VIDEO_WORLDS.map((world, index) => {
+                    const active = index === activeHeroWorld;
+                    return (
+                      <button
+                        key={world.slug}
+                        type="button"
+                        onClick={() => setActiveHeroWorld(index)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-gradient-to-r from-rose-600 to-amber-600 text-white shadow-sm'
+                            : 'text-rose-100/75 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        {world.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigateTo(`/demo/${encodeURIComponent(currentHeroWorld.slug)}`)}
+                  className="text-xs font-semibold text-amber-200 hover:text-amber-100 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Open Demo →
+                </button>
+              </div>
+
+              {/* Synchronized Live Video Showcase */}
+              <div className="relative h-[280px] sm:h-[340px] lg:flex-1 overflow-hidden bg-black">
+                {!reducedMotion ? (
+                  <video
+                    key={`card-${currentHeroWorld.videoSrc}`}
+                    src={currentHeroWorld.videoSrc}
+                    poster={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    preload="metadata"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <img
+                    src={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
+                    alt={currentHeroWorld.title}
+                    className="w-full h-full object-cover"
+                  />
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-[#14060C]/90 via-transparent to-transparent" />
+                <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3">
+                  <div>
+                    <div className="text-[11px] font-medium uppercase tracking-wider text-amber-200/90">
+                      Live Theme Reel
+                    </div>
+                    <div className="font-fraunces text-xl sm:text-2xl font-bold text-white">
+                      {currentHeroWorld.title}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo(`/demo/${encodeURIComponent(currentHeroWorld.slug)}`)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/20 text-white text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-amber-200 text-amber-200" />
+                    <span>Preview</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Feature Strip */}
+              <div className="p-4 sm:p-5 bg-[#190810] border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs text-rose-100/85">
                 <div className="flex items-center gap-2 font-medium whitespace-nowrap">
-                  <Music className="w-4 h-4 text-rose-700 shrink-0" />
+                  <Music className="w-4 h-4 text-amber-300 shrink-0" />
                   <span>Custom Music</span>
                 </div>
                 <div className="flex items-center gap-2 font-medium whitespace-nowrap">
-                  <Camera className="w-4 h-4 text-rose-700 shrink-0" />
+                  <Camera className="w-4 h-4 text-amber-300 shrink-0" />
                   <span>Photo Booth</span>
                 </div>
                 <div className="flex items-center gap-2 font-medium whitespace-nowrap">
-                  <Gift className="w-4 h-4 text-rose-700 shrink-0" />
+                  <Gift className="w-4 h-4 text-amber-300 shrink-0" />
                   <span>Bespoke Reveals</span>
                 </div>
                 <div className="flex items-center gap-2 font-medium whitespace-nowrap">
-                  <Lock className="w-4 h-4 text-rose-700 shrink-0" />
+                  <Lock className="w-4 h-4 text-amber-300 shrink-0" />
                   <span>Private Access</span>
                 </div>
               </div>
             </div>
-          </div>
+          </motion.div>
         </div>
       </section>
 
-      {/* THE FOUR SIGNATURE SURPRISE EXPERIENCES */}
+      {/* THE FOUR SIGNATURE SURPRISE EXPERIENCES (ANIMATED CARDS) */}
       <section id="categories" className="max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20">
         <div className="max-w-2xl mb-10">
-          <p className="text-xs font-medium uppercase tracking-widest text-rose-700 mb-2">
-            Signature Collection <span aria-hidden="true">·</span> 4 Categories, 4 Worlds
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rose-800 mb-2">
+            Signature Collection <span aria-hidden="true">·</span> 4 Categories, 4 Animated Worlds
           </p>
-          <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-stone-950 text-balance">
+          <h2 className="font-fraunces text-3xl sm:text-4xl font-bold text-[#2B0D18] text-balance">
             Every occasion opens its own dedicated digital world
           </h2>
-          <p className="text-sm sm:text-base text-stone-600 mt-2">
-            Each category comes exclusively paired with one original experience engineered from the ground up for that milestone. Preview any world live below.
+          <p className="text-sm sm:text-base text-[#5C444D] mt-2 leading-relaxed">
+            Each category comes exclusively paired with one original animated experience engineered from the ground up for that milestone. Preview any world live below.
           </p>
         </div>
 
         {bootstrapLoading && categories.length === 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-96 rounded-2xl border border-stone-200 bg-white animate-pulse p-6" />
+              <div key={i} className="h-96 rounded-2xl border border-rose-200/70 bg-white animate-pulse p-6" />
             ))}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-7">
             {categories.map((cat, idx) => {
               const spec = getCanonicalSpec(cat.slug);
-              const coverSrc = getCategoryCoverImage(cat.slug);
-              const hasFailed = Boolean(failedCovers[cat.slug]);
 
               return (
-                <article
+                <motion.article
                   key={cat.id}
-                  className="rounded-2xl border border-stone-200 bg-white overflow-hidden flex flex-col justify-between hover:border-stone-300 hover:shadow-md transition-all"
+                  initial={reducedMotion ? false : { opacity: 0, y: 18 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.15 }}
+                  transition={{
+                    duration: 0.5,
+                    delay: idx * 0.06,
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  className="group rounded-2xl border border-rose-200/70 bg-white overflow-hidden flex flex-col justify-between shadow-sm hover:shadow-xl hover:border-rose-300 hover:-translate-y-1 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
                 >
                   <div>
-                    {/* 4:3 Cover Visual */}
-                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-stone-100">
-                      {!hasFailed ? (
-                        <img
-                          src={coverSrc}
-                          alt={`${cat.name} — ${spec.themeName}`}
-                          referrerPolicy="no-referrer"
-                          onError={() => setFailedCovers((prev) => ({ ...prev, [cat.slug]: true }))}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div
-                          className="w-full h-full flex items-center justify-center p-6 text-center"
-                          style={{
-                            background: `linear-gradient(135deg, ${spec.paletteSwatches[0]}, ${spec.paletteSwatches[1]})`,
-                          }}
-                        >
-                          <span className="font-serif-romantic text-2xl font-bold text-white">
-                            {spec.themeName}
-                          </span>
-                        </div>
-                      )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+                    {/* 4:3 Live Animated Scene (Replaces static image) */}
+                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#1A0810]">
+                      <div className="w-full h-full transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]">
+                        <OccasionLivePreview slug={cat.slug} />
+                      </div>
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent pointer-events-none" />
                       <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3 text-white">
                         <div>
-                          <div className="text-xs text-white/85 font-medium">
+                          <div className="text-xs text-amber-200/95 font-semibold tracking-wide">
                             0{idx + 1}. {cat.name}
                           </div>
-                          <h3 className="font-serif-romantic text-2xl font-bold leading-tight">
+                          <h3 className="font-fraunces text-2xl font-bold leading-tight text-white">
                             {spec.themeName}
                           </h3>
                         </div>
                         <div className="text-right shrink-0">
-                          <div className="text-[11px] text-white/80">From</div>
-                          <div className="text-lg font-bold tabular-nums">₹{cat.basePrice}</div>
+                          <div className="text-[11px] text-rose-100/80">From</div>
+                          <div className="text-lg font-bold text-amber-200 tabular-nums">
+                            ₹{cat.basePrice}
+                          </div>
                         </div>
                       </div>
                     </div>
 
                     {/* Details */}
                     <div className="p-6 space-y-4">
-                      <div className="flex items-center justify-between gap-3 text-xs text-stone-500">
-                        <span className="truncate">{spec.themeSubtitle}</span>
+                      <div className="flex items-center justify-between gap-3 text-xs text-[#6B5059]">
+                        <span className="truncate font-medium">{spec.themeSubtitle}</span>
                         <div className="flex items-center gap-1.5 shrink-0" aria-label="Theme color palette">
                           {spec.paletteSwatches.map((hex) => (
                             <span
                               key={hex}
-                              className="w-3.5 h-3.5 rounded-full border border-stone-300"
+                              className="w-3.5 h-3.5 rounded-full border border-stone-300 shadow-xs"
                               style={{ backgroundColor: hex }}
                             />
                           ))}
                         </div>
                       </div>
 
-                      <p className="text-sm text-stone-600 leading-relaxed">{cat.description}</p>
+                      <p className="text-sm text-[#4F3B42] leading-relaxed">{cat.description}</p>
 
                       {cat.features && cat.features.length > 0 && (
-                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-3 border-t border-stone-100 text-xs text-stone-700">
+                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-3 border-t border-rose-100 text-xs text-[#3C252D]">
                           {cat.features.slice(0, 4).map((feat) => (
                             <li key={feat} className="flex items-center gap-2">
                               <Check className="w-3.5 h-3.5 text-rose-700 shrink-0" />
@@ -296,24 +432,24 @@ export function LandingPage() {
                     </div>
                   </div>
 
-                  <div className="px-6 pb-6 pt-3 border-t border-stone-100 flex items-center gap-3">
+                  <div className="px-6 pb-6 pt-3 border-t border-rose-100/80 flex items-center gap-3">
                     <button
                       type="button"
                       onClick={() => navigateTo(`/order?category=${encodeURIComponent(cat.id)}`)}
-                      className="flex-1 py-2.5 px-4 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white text-xs font-semibold cursor-pointer transition-all duration-200 whitespace-nowrap shrink-0 shadow-xs"
                     >
                       Order Surprise
                     </button>
                     <button
                       type="button"
                       onClick={() => navigateTo(`/demo/${encodeURIComponent(cat.slug)}`)}
-                      className="py-2.5 px-4 rounded-xl border border-stone-200 hover:bg-stone-50 text-stone-800 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+                      className="py-2.5 px-4 rounded-xl border border-rose-200 hover:bg-rose-50 text-[#2B0D18] text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
                     >
                       <Play className="w-3.5 h-3.5 text-rose-700 fill-rose-700" />
                       <span>Preview Experience</span>
                     </button>
                   </div>
-                </article>
+                </motion.article>
               );
             })}
           </div>
@@ -321,16 +457,16 @@ export function LandingPage() {
       </section>
 
       {/* PRICING PACKAGES */}
-      <section id="pricing" className="bg-[#FFF8F6] border-y border-stone-200/80 py-16 sm:py-20">
+      <section id="pricing" className="bg-gradient-to-b from-[#F6ECE7] to-[#FCF7F4] border-y border-rose-200/70 py-16 sm:py-20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-2xl mx-auto mb-12">
-            <p className="text-xs font-medium uppercase tracking-widest text-rose-700 mb-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rose-800 mb-2">
               Transparent One-Time Pricing
             </p>
-            <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-stone-950 text-balance">
+            <h2 className="font-fraunces text-3xl sm:text-4xl font-bold text-[#2B0D18] text-balance">
               Choose the keepsake edition that fits your surprise
             </h2>
-            <p className="text-sm sm:text-base text-stone-600 mt-2">
+            <p className="text-sm sm:text-base text-[#5C444D] mt-2">
               Pay once via UPI. Every package includes full customization for your chosen occasion and your own private sharing link.
             </p>
           </div>
@@ -339,36 +475,36 @@ export function LandingPage() {
             {packages.map((pkg) => (
               <div
                 key={pkg.id}
-                className={`rounded-2xl p-7 flex flex-col justify-between bg-white transition-all ${
+                className={`rounded-2xl p-7 flex flex-col justify-between bg-white transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1 ${
                   pkg.isPopular
-                    ? 'border-2 border-rose-700 shadow-lg'
-                    : 'border border-stone-200'
+                    ? 'border-2 border-rose-700 shadow-xl shadow-rose-900/10'
+                    : 'border border-rose-200/80 shadow-sm hover:shadow-md'
                 }`}
               >
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-serif-romantic text-xl font-bold text-stone-950">
+                    <h3 className="font-fraunces text-xl font-bold text-[#2B0D18]">
                       {pkg.name}
                     </h3>
                     {pkg.isPopular && (
-                      <span className="text-xs font-semibold text-rose-700 whitespace-nowrap">
+                      <span className="text-xs font-semibold text-amber-800 whitespace-nowrap">
                         Most Chosen
                       </span>
                     )}
                   </div>
 
-                  <p className="text-sm text-stone-600 leading-relaxed">{pkg.description}</p>
+                  <p className="text-sm text-[#5C444D] leading-relaxed">{pkg.description}</p>
 
-                  <div className="pt-2 pb-4 border-b border-stone-100 flex items-baseline gap-1.5">
-                    <span className="font-serif-romantic text-4xl font-bold text-stone-950 tabular-nums">
+                  <div className="pt-2 pb-4 border-b border-rose-100 flex items-baseline gap-1.5">
+                    <span className="font-fraunces text-4xl font-bold text-[#2B0D18] tabular-nums">
                       ₹{pkg.price}
                     </span>
-                    <span className="text-xs text-stone-500 tabular-nums">
+                    <span className="text-xs text-[#6B5059] tabular-nums">
                       one-time · {pkg.validityDays} days hosting
                     </span>
                   </div>
 
-                  <ul className="space-y-2.5 text-sm text-stone-700">
+                  <ul className="space-y-2.5 text-sm text-[#3C252D]">
                     <li className="flex items-center gap-2.5">
                       <Check className="w-4 h-4 text-rose-700 shrink-0" />
                       <span className="tabular-nums">Up to {pkg.maxPhotos} memory photos</span>
@@ -397,10 +533,10 @@ export function LandingPage() {
                 <button
                   type="button"
                   onClick={() => navigateTo(`/order?package=${encodeURIComponent(pkg.id)}`)}
-                  className={`mt-7 w-full py-3 rounded-xl text-sm font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                  className={`mt-7 w-full py-3 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-200 whitespace-nowrap ${
                     pkg.isPopular
-                      ? 'bg-rose-700 hover:bg-rose-600 text-white'
-                      : 'bg-stone-900 hover:bg-stone-800 text-white'
+                      ? 'bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white shadow-sm'
+                      : 'bg-[#2B0D18] hover:bg-[#3F1324] text-white'
                   }`}
                 >
                   Select {pkg.name}
@@ -414,10 +550,10 @@ export function LandingPage() {
       {/* HOW IT WORKS */}
       <section id="how-it-works" className="max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20">
         <div className="max-w-2xl mb-12">
-          <p className="text-xs font-medium uppercase tracking-widest text-rose-700 mb-2">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rose-800 mb-2">
             Simple & Secure Process
           </p>
-          <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-stone-950 text-balance">
+          <h2 className="font-fraunces text-3xl sm:text-4xl font-bold text-[#2B0D18] text-balance">
             From order to surprise reveal in four clear steps
           </h2>
         </div>
@@ -426,28 +562,28 @@ export function LandingPage() {
           {HOW_IT_WORKS.map((item) => (
             <div
               key={item.step}
-              className="rounded-2xl border border-stone-200 bg-white p-6 space-y-3"
+              className="rounded-2xl border border-rose-200/70 bg-white p-6 space-y-3 hover:border-rose-300 hover:shadow-md transition-all duration-300"
             >
-              <div className="font-serif-romantic text-3xl font-bold text-rose-700 tabular-nums">
+              <div className="font-fraunces text-3xl font-bold text-rose-700 tabular-nums">
                 {item.step}
               </div>
-              <h3 className="font-serif-romantic text-lg font-bold text-stone-950">
+              <h3 className="font-fraunces text-lg font-bold text-[#2B0D18]">
                 {item.title}
               </h3>
-              <p className="text-sm text-stone-600 leading-relaxed">{item.description}</p>
+              <p className="text-sm text-[#5C444D] leading-relaxed">{item.description}</p>
             </div>
           ))}
         </div>
       </section>
 
       {/* TESTIMONIALS */}
-      <section className="bg-stone-950 text-stone-100 py-16 sm:py-20">
+      <section className="bg-[#180810] text-stone-100 py-16 sm:py-20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
           <div className="max-w-2xl mb-10">
-            <p className="text-xs font-medium uppercase tracking-widest text-rose-400 mb-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-300/90 mb-2">
               Real Celebrations
             </p>
-            <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-white text-balance">
+            <h2 className="font-fraunces text-3xl sm:text-4xl font-bold text-white text-balance">
               Crafted for couples and loved ones across India
             </h2>
           </div>
@@ -456,17 +592,17 @@ export function LandingPage() {
             {TESTIMONIALS.map((t) => (
               <div
                 key={t.name}
-                className="rounded-2xl border border-stone-800 bg-stone-900/70 p-6 flex flex-col justify-between space-y-5"
+                className="rounded-2xl border border-white/10 bg-white/5 p-6 flex flex-col justify-between space-y-5 hover:border-amber-200/30 transition-colors"
               >
-                <p className="text-sm text-stone-300 leading-relaxed font-serif-romantic italic">
-                  "{t.quote}"
+                <p className="text-sm text-rose-100/90 leading-relaxed font-serif-romantic italic">
+                  &ldquo;{t.quote}&rdquo;
                 </p>
-                <div className="pt-4 border-t border-stone-800 flex items-center justify-between text-xs gap-2">
+                <div className="pt-4 border-t border-white/10 flex items-center justify-between text-xs gap-2">
                   <div>
                     <div className="font-semibold text-white">{t.name}</div>
-                    <div className="text-stone-400">{t.city}</div>
+                    <div className="text-rose-200/70">{t.city}</div>
                   </div>
-                  <div className="text-rose-300 font-medium text-right">{t.occasion}</div>
+                  <div className="text-amber-200 font-medium text-right">{t.occasion}</div>
                 </div>
               </div>
             ))}
@@ -477,10 +613,10 @@ export function LandingPage() {
       {/* FAQ */}
       <section id="faq" className="max-w-4xl mx-auto px-4 sm:px-6 py-16 sm:py-20">
         <div className="text-center mb-10">
-          <p className="text-xs font-medium uppercase tracking-widest text-rose-700 mb-2">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rose-800 mb-2">
             Frequently Asked Questions
           </p>
-          <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-stone-950">
+          <h2 className="font-fraunces text-3xl sm:text-4xl font-bold text-[#2B0D18]">
             Everything you might want to know
           </h2>
         </div>
@@ -491,27 +627,37 @@ export function LandingPage() {
             return (
               <div
                 key={item.q}
-                className="rounded-2xl border border-stone-200 bg-white overflow-hidden"
+                className="rounded-2xl border border-rose-200/70 bg-white overflow-hidden"
               >
                 <button
                   type="button"
                   onClick={() => setOpenFaq(isOpen ? null : idx)}
-                  className="w-full px-6 py-4 text-left flex items-center justify-between gap-4 cursor-pointer hover:bg-stone-50 transition-colors"
+                  className="w-full px-6 py-4 text-left flex items-center justify-between gap-4 cursor-pointer hover:bg-rose-50/50 transition-colors"
                 >
-                  <span className="font-semibold text-sm sm:text-base text-stone-900">
+                  <span className="font-semibold text-sm sm:text-base text-[#2B0D18]">
                     {item.q}
                   </span>
                   <ChevronDown
-                    className={`w-4 h-4 text-stone-500 shrink-0 transition-transform ${
+                    className={`w-4 h-4 text-rose-700 shrink-0 transition-transform duration-200 ${
                       isOpen ? 'rotate-180' : ''
                     }`}
                   />
                 </button>
-                {isOpen && (
-                  <div className="px-6 pb-5 text-sm text-stone-600 leading-relaxed border-t border-stone-100 pt-3">
-                    {item.a}
-                  </div>
-                )}
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div
+                      initial={reducedMotion ? false : { opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={reducedMotion ? undefined : { opacity: 0, height: 0 }}
+                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <div className="px-6 pb-5 text-sm text-[#5C444D] leading-relaxed border-t border-rose-100 pt-3">
+                        {item.a}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             );
           })}
@@ -519,34 +665,37 @@ export function LandingPage() {
       </section>
 
       {/* FOOTER */}
-      <footer className="border-t border-stone-200 bg-[#FFF8F6]">
+      <footer className="border-t border-rose-200/80 bg-[#F6ECE7]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 md:grid-cols-3 gap-8">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-rose-700 text-white flex items-center justify-center">
-                <Heart className="w-4 h-4 fill-white" />
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-rose-700 to-rose-900 text-white flex items-center justify-center">
+                <Heart className="w-4 h-4 fill-amber-200 text-amber-200" />
               </div>
-              <span className="font-serif-romantic text-xl font-bold text-stone-950">
+              <span className="font-fraunces text-xl font-bold text-[#2B0D18]">
                 {brandName}
               </span>
             </div>
-            <p className="text-sm text-stone-600 leading-relaxed">
+            <p className="text-sm text-[#5C444D] leading-relaxed">
               {settings?.tagline || 'Personalized Digital Surprises Crafted With Love.'}
             </p>
+            <div className="pt-1">
+              <PWAInstallButton variant="compact" />
+            </div>
           </div>
 
           <div className="space-y-2.5 text-sm">
-            <div className="font-semibold text-stone-900">Customer Support</div>
-            <div className="flex items-center gap-2 text-stone-600">
+            <div className="font-semibold text-[#2B0D18]">Customer Support</div>
+            <div className="flex items-center gap-2 text-[#5C444D]">
               <Mail className="w-4 h-4 text-rose-700" />
               <span>{settings?.supportEmail || 'support@lovewish.in'}</span>
             </div>
-            <div className="flex items-center gap-2 text-stone-600">
+            <div className="flex items-center gap-2 text-[#5C444D]">
               <Phone className="w-4 h-4 text-rose-700" />
               <span className="tabular-nums">{settings?.supportPhone || '+91 98765 43210'}</span>
             </div>
             {settings?.whatsappNumber && (
-              <div className="flex items-center gap-2 text-stone-600">
+              <div className="flex items-center gap-2 text-[#5C444D]">
                 <MessageCircle className="w-4 h-4 text-emerald-700" />
                 <span className="tabular-nums">WhatsApp Support: +{settings.whatsappNumber}</span>
               </div>
@@ -554,26 +703,26 @@ export function LandingPage() {
           </div>
 
           <div className="space-y-2.5 text-sm">
-            <div className="font-semibold text-stone-900">Platform Access</div>
+            <div className="font-semibold text-[#2B0D18]">Platform Access</div>
             <div className="flex flex-col items-start gap-2">
               <button
                 type="button"
                 onClick={() => navigateTo('/order')}
-                className="text-stone-600 hover:text-rose-700 cursor-pointer"
+                className="text-[#5C444D] hover:text-rose-800 cursor-pointer transition-colors"
               >
                 Place a New Order
               </button>
               <button
                 type="button"
                 onClick={() => navigateTo('/login')}
-                className="text-stone-600 hover:text-rose-700 cursor-pointer"
+                className="text-[#5C444D] hover:text-rose-800 cursor-pointer transition-colors"
               >
                 Customer Login
               </button>
               <button
                 type="button"
                 onClick={() => navigateTo('/admin/login')}
-                className="inline-flex items-center gap-1.5 text-stone-500 hover:text-stone-900 cursor-pointer text-xs pt-1"
+                className="inline-flex items-center gap-1.5 text-stone-600 hover:text-[#2B0D18] cursor-pointer text-xs pt-1 transition-colors"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>Super Admin Portal</span>
@@ -582,7 +731,7 @@ export function LandingPage() {
           </div>
         </div>
 
-        <div className="border-t border-stone-200/80 py-4 px-4 text-center text-xs text-stone-500">
+        <div className="border-t border-rose-200/70 py-4 px-4 text-center text-xs text-[#6B5059]">
           © {new Date().getFullYear()} {brandName}. All personalized surprises remain private to their creators and recipients.
         </div>
       </footer>
