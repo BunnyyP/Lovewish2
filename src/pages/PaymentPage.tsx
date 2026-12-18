@@ -254,19 +254,20 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         ) : order && payment && settings ? (
           <div className="space-y-6">
             {/* Top Status Header */}
-            <div className="rounded-2xl border border-stone-200 bg-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
+            <div className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="min-w-0">
                 <div className="text-xs font-semibold uppercase tracking-wider text-stone-500">
                   Order Reference
                 </div>
-                <div className="flex items-center gap-2 mt-0.5">
-                  <h1 className="font-serif-romantic text-2xl sm:text-3xl font-bold text-stone-950 tabular-nums">
+                <div className="flex items-center gap-2 mt-0.5 min-w-0">
+                  <h1 className="font-serif-romantic text-2xl sm:text-3xl font-bold text-stone-950 tabular-nums truncate">
                     {order.orderCode}
                   </h1>
                   <button
                     type="button"
                     onClick={() => handleCopy(order.orderCode, 'order')}
-                    className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-100 cursor-pointer"
+                    aria-label="Copy Order ID"
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 cursor-pointer shrink-0"
                     title="Copy Order ID"
                   >
                     {copiedOrder ? (
@@ -336,9 +337,9 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
               {/* Left: UPI QR & Instructions */}
-              <div className="lg:col-span-6 rounded-2xl border border-stone-200 bg-white p-6 space-y-5">
-                <div className="flex items-center justify-between border-b border-stone-100 pb-4">
-                  <div>
+              <div className="lg:col-span-6 rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-5 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
+                  <div className="min-w-0">
                     <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
                       Scan & Pay via UPI
                     </h2>
@@ -346,7 +347,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                       Works with Google Pay, PhonePe, Paytm, BHIM, or any bank app
                     </p>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <div className="text-[11px] uppercase text-stone-500 font-semibold">Amount</div>
                     <div className="font-serif-romantic text-2xl font-bold text-rose-700 tabular-nums">
                       ₹{order.amount}
@@ -356,21 +357,21 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
 
                 {/* QR Box */}
                 <div className="flex flex-col items-center py-2">
-                  <div className="p-4 rounded-2xl border border-stone-200 bg-white shadow-xs">
+                  <div className="p-3 sm:p-4 rounded-2xl border border-stone-200 bg-white shadow-xs max-w-full">
                     {settings.upiQrUrl ? (
                       <img
                         src={settings.upiQrUrl}
                         alt="LoveWish UPI QR Code"
-                        className="w-56 h-56 object-contain"
+                        className="w-48 h-48 sm:w-56 sm:h-56 max-w-full object-contain"
                       />
                     ) : qrDataUrl ? (
                       <img
                         src={qrDataUrl}
                         alt="UPI Payment QR Code"
-                        className="w-56 h-56 object-contain"
+                        className="w-48 h-48 sm:w-56 sm:h-56 max-w-full object-contain"
                       />
                     ) : (
-                      <div className="w-56 h-56 bg-stone-100 animate-pulse rounded-xl" />
+                      <div className="w-48 h-48 sm:w-56 sm:h-56 bg-stone-100 animate-pulse rounded-xl" />
                     )}
                   </div>
                   <p className="text-xs text-stone-500 mt-3 text-center">
@@ -381,25 +382,25 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
 
                 {/* Account Holder & Copyable UPI ID */}
                 <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 text-xs border-b border-stone-200 pb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs border-b border-stone-200 pb-2">
                     <span className="text-stone-500 font-medium">Account Holder / Business</span>
-                    <span className="font-semibold text-stone-900">
+                    <span className="font-semibold text-stone-900 text-right break-words">
                       {settings.upiMerchantName || settings.brandName}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
                       <div className="text-[11px] uppercase tracking-wider font-semibold text-stone-500">
                         Direct UPI ID
                       </div>
-                      <div className="font-mono text-sm font-semibold text-stone-900 truncate">
+                      <div className="font-mono text-sm font-semibold text-stone-900 break-all">
                         {settings.upiId}
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => handleCopy(settings.upiId, 'upi')}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-stone-300 hover:bg-stone-100 text-xs font-semibold text-stone-800 cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg bg-white border border-stone-300 hover:bg-stone-100 text-xs font-semibold text-stone-800 cursor-pointer shrink-0"
                     >
                       {copiedUpi ? (
                         <>
@@ -421,15 +422,15 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                   <div className="flex flex-col sm:flex-row gap-2">
                     <a
                       href={upiPaymentLink}
-                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs sm:text-sm font-semibold transition-colors"
+                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs sm:text-sm font-semibold transition-colors"
                     >
-                      <Smartphone className="w-4 h-4" />
+                      <Smartphone className="w-4 h-4 shrink-0" />
                       <span>Pay ₹{order.amount} via UPI App</span>
                     </a>
                     <button
                       type="button"
                       onClick={() => handleCopy(upiPaymentLink, 'link')}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl border border-stone-300 hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-xl border border-stone-300 hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
                     >
                       {copiedLink ? (
                         <>
@@ -463,7 +464,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
               </div>
 
               {/* Right: Proof Submission Form */}
-              <div className="lg:col-span-6 rounded-2xl border border-stone-200 bg-white p-6 space-y-5">
+              <div className="lg:col-span-6 rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-5 min-w-0">
                 <div>
                   <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
                     Submit Payment Verification Proof
@@ -547,7 +548,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                     <button
                       type="submit"
                       disabled={submittingProof || uploadingProof}
-                      className="w-full py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer transition-colors"
+                      className="w-full min-h-[44px] py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer transition-colors"
                     >
                       {submittingProof
                         ? 'Submitting Verification Proof...'

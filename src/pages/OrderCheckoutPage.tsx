@@ -110,9 +110,9 @@ export function OrderCheckoutPage() {
 
         <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left Form Column */}
-          <div className="lg:col-span-7 space-y-6">
+          <div className="lg:col-span-7 space-y-6 min-w-0">
             {/* Step 1: Occasion & Package */}
-            <div className="rounded-2xl border border-stone-200 bg-white p-6 space-y-5">
+            <div className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-5">
               <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
                 1. Occasion & Package
               </h2>
@@ -169,14 +169,14 @@ export function OrderCheckoutPage() {
                         key={pkg.id}
                         type="button"
                         onClick={() => setPackageId(pkg.id)}
-                        className={`w-full p-4 rounded-xl border text-left cursor-pointer transition-all flex items-center justify-between gap-4 ${
+                        className={`w-full p-4 rounded-xl border text-left cursor-pointer transition-all flex items-center justify-between gap-4 min-w-0 ${
                           active
                             ? 'border-rose-700 bg-rose-50/60 ring-1 ring-rose-700'
                             : 'border-stone-200 hover:border-stone-300 bg-white'
                         }`}
                       >
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-2">
+                        <div className="space-y-0.5 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-semibold text-sm text-stone-950">{pkg.name}</span>
                             {pkg.isPopular && (
                               <span className="text-[11px] font-semibold text-rose-700">
@@ -199,13 +199,13 @@ export function OrderCheckoutPage() {
             </div>
 
             {/* Step 2: Your & Partner Details */}
-            <div className="rounded-2xl border border-stone-200 bg-white p-6 space-y-4">
+            <div className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-4">
               <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
                 2. Your & Partner Details
               </h2>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                     Your Full Name *
                   </label>
@@ -215,11 +215,11 @@ export function OrderCheckoutPage() {
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="e.g. Aarav Sharma"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                    className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
                   />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                     Mobile Number (WhatsApp / Login) *
                   </label>
@@ -229,11 +229,11 @@ export function OrderCheckoutPage() {
                     value={customerMobile}
                     onChange={(e) => setCustomerMobile(e.target.value)}
                     placeholder="e.g. 9876543210"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none tabular-nums"
+                    className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none tabular-nums"
                   />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                     Partner's Name (Recipient) *
                   </label>
@@ -243,11 +243,11 @@ export function OrderCheckoutPage() {
                     value={partnerName}
                     onChange={(e) => setPartnerName(e.target.value)}
                     placeholder="e.g. Ananya"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                    className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
                   />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                     Email Address (Optional, helpful for recovery)
                   </label>
@@ -256,26 +256,26 @@ export function OrderCheckoutPage() {
                     value={customerEmail}
                     onChange={(e) => setCustomerEmail(e.target.value)}
                     placeholder="you@example.com"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                    className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
                   />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                     Occasion Date
                   </label>
-                  <div className="relative">
+                  <div className="relative min-w-0">
                     <Calendar className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="date"
                       value={occasionDate}
                       onChange={(e) => setOccasionDate(e.target.value)}
-                      className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                      className="w-full min-w-0 max-w-full appearance-none pl-9 pr-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none bg-white"
                     />
                   </div>
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                     Relationship Details (Optional)
                   </label>
@@ -284,7 +284,7 @@ export function OrderCheckoutPage() {
                     value={relationshipNote}
                     onChange={(e) => setRelationshipNote(e.target.value)}
                     placeholder="e.g. Wife, Girlfriend, Best Friend"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                    className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -292,12 +292,12 @@ export function OrderCheckoutPage() {
           </div>
 
           {/* Right Order Summary */}
-          <div className="lg:col-span-5 lg:sticky lg:top-24 rounded-2xl border border-stone-200 bg-white p-6 space-y-5 shadow-sm">
+          <div className="lg:col-span-5 lg:sticky lg:top-24 rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-5 shadow-sm min-w-0">
             <div className="flex items-center gap-2.5 pb-4 border-b border-stone-100">
-              <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center">
+              <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center shrink-0">
                 <Heart className="w-4 h-4 fill-rose-700" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-serif-romantic text-lg font-bold text-stone-950">
                   Order Summary
                 </h3>
@@ -307,23 +307,23 @@ export function OrderCheckoutPage() {
 
             {selectedCategory && selectedPackage && (
               <div className="space-y-3 text-sm">
-                <div className="flex justify-between gap-2">
-                  <span className="text-stone-500">Occasion</span>
-                  <span className="font-semibold text-stone-900 text-right">{selectedCategory.name}</span>
+                <div className="flex justify-between gap-2 min-w-0">
+                  <span className="text-stone-500 shrink-0">Occasion</span>
+                  <span className="font-semibold text-stone-900 text-right min-w-0 break-words">{selectedCategory.name}</span>
                 </div>
                 {selectedSpec && (
-                  <div className="flex justify-between gap-2">
-                    <span className="text-stone-500">Exclusive Theme</span>
-                    <span className="font-semibold text-rose-700 text-right">{selectedSpec.themeName}</span>
+                  <div className="flex justify-between gap-2 min-w-0">
+                    <span className="text-stone-500 shrink-0">Exclusive Theme</span>
+                    <span className="font-semibold text-rose-700 text-right min-w-0 break-words">{selectedSpec.themeName}</span>
                   </div>
                 )}
-                <div className="flex justify-between gap-2">
-                  <span className="text-stone-500">Package</span>
-                  <span className="font-semibold text-stone-900 text-right">{selectedPackage.name}</span>
+                <div className="flex justify-between gap-2 min-w-0">
+                  <span className="text-stone-500 shrink-0">Package</span>
+                  <span className="font-semibold text-stone-900 text-right min-w-0 break-words">{selectedPackage.name}</span>
                 </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-stone-500">For Partner</span>
-                  <span className="font-semibold text-stone-900 text-right">
+                <div className="flex justify-between gap-2 min-w-0">
+                  <span className="text-stone-500 shrink-0">For Partner</span>
+                  <span className="font-semibold text-stone-900 text-right min-w-0 break-words">
                     {partnerName.trim() || '—'}
                   </span>
                 </div>
@@ -337,7 +337,7 @@ export function OrderCheckoutPage() {
                   ))}
                 </ul>
 
-                <div className="pt-4 border-t border-stone-200 flex items-baseline justify-between">
+                <div className="pt-4 border-t border-stone-200 flex flex-wrap items-baseline justify-between gap-2">
                   <span className="font-semibold text-stone-900">Total Payable Amount</span>
                   <span className="font-serif-romantic text-3xl font-bold text-rose-700 tabular-nums">
                     ₹{selectedPackage.price}
@@ -355,7 +355,7 @@ export function OrderCheckoutPage() {
             <button
               type="submit"
               disabled={submitting || !selectedCategory || !selectedPackage}
-              className="w-full py-3.5 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
+              className="w-full min-h-[44px] py-3.5 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
             >
               <span>{submitting ? 'Generating Order...' : 'Proceed to UPI Payment'}</span>
               <ArrowRight className="w-4 h-4" />

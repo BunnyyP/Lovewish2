@@ -157,10 +157,10 @@ export function GiftBoxReveal({ config, onOpenCustomizer, readOnlyRecipient = fa
             initial={{ scale: 0.7, opacity: 0, y: 30 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             transition={{ type: 'spring', damping: 14 }}
-            className={`w-full ${themeStyles.cardBg} rounded-3xl p-6 sm:p-10 border-2 ${themeStyles.cardBorder} shadow-2xl text-left relative overflow-hidden`}
+            className={`w-full ${themeStyles.cardBg} rounded-3xl p-4 sm:p-10 border-2 ${themeStyles.cardBorder} shadow-2xl text-left relative overflow-hidden`}
           >
             {/* Top Crown Ribbon */}
-            <div className={`flex items-center justify-between border-b ${themeStyles.isDark ? 'border-stone-800' : 'border-rose-100'} pb-4 mb-6`}>
+            <div className={`flex flex-wrap items-center justify-between gap-2 border-b ${themeStyles.isDark ? 'border-stone-800' : 'border-rose-100'} pb-4 mb-6`}>
               <div className="flex items-center gap-2">
                 <Award className="w-6 h-6 text-amber-400" />
                 <span className={`text-xs font-mono uppercase tracking-widest font-bold ${themeStyles.badgeText}`}>
@@ -325,7 +325,7 @@ export function GiftBoxReveal({ config, onOpenCustomizer, readOnlyRecipient = fa
             </div>
 
             {/* Signatures */}
-            <div className={`flex items-end justify-between border-t ${themeStyles.isDark ? 'border-stone-800' : 'border-rose-100'} pt-6`}>
+            <div className={`flex flex-wrap items-end justify-between gap-4 border-t ${themeStyles.isDark ? 'border-stone-800' : 'border-rose-100'} pt-6`}>
               <div>
                 <span className="text-[10px] text-stone-400 uppercase tracking-widest block">Recipient</span>
                 <span className={`font-handwriting text-2xl font-bold ${themeStyles.isDark ? 'text-stone-100' : 'text-stone-800'}`}>
@@ -392,7 +392,8 @@ export function GiftBoxReveal({ config, onOpenCustomizer, readOnlyRecipient = fa
             >
               <button
                 onClick={() => setIsPhotoZoomed(false)}
-                className="absolute -top-12 right-0 p-2 text-white/80 hover:text-white rounded-full bg-white/10 hover:bg-white/20 transition-all cursor-pointer"
+                aria-label="Close zoomed photo"
+                className="absolute top-2 right-2 sm:-top-12 sm:right-0 z-10 p-2 min-w-[40px] min-h-[40px] flex items-center justify-center text-white/90 hover:text-white rounded-full bg-black/60 sm:bg-white/10 hover:bg-black/80 sm:hover:bg-white/20 transition-all cursor-pointer"
               >
                 <X className="w-6 h-6" />
               </button>

@@ -164,12 +164,13 @@ export function CustomerLoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                  className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-stone-400 hover:text-stone-700 cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -185,7 +186,7 @@ export function CustomerLoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="w-full min-h-[44px] py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <span>{loading ? 'Signing In...' : 'Sign In to Dashboard'}</span>
               <ArrowRight className="w-4 h-4" />
@@ -205,7 +206,7 @@ export function CustomerLoginPage() {
             type="button"
             disabled={googleLoading}
             onClick={handleGoogleSignIn}
-            className="w-full py-2.5 px-4 rounded-xl border border-stone-300 hover:bg-stone-50 text-stone-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-stone-300 hover:bg-stone-50 text-stone-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             <Mail className="w-4 h-4 text-rose-700" />
             <span>{googleLoading ? 'Connecting Google...' : 'Sign in with Google'}</span>
@@ -237,7 +238,7 @@ export function CustomerLoginPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-sm w-full bg-white rounded-2xl border border-stone-200 p-6 space-y-4 shadow-xl"
+            className="max-w-sm w-full max-h-[90dvh] overflow-y-auto bg-white rounded-2xl border border-stone-200 p-5 sm:p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-center gap-2">
               <KeyRound className="w-5 h-5 text-rose-700" />
@@ -266,14 +267,14 @@ export function CustomerLoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowResetModal(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 cursor-pointer"
+                  className="flex-1 min-h-[42px] py-2.5 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 cursor-pointer"
                 >
                   Close
                 </button>
                 <button
                   type="submit"
                   disabled={resetSubmitting}
-                  className="flex-1 py-2.5 rounded-xl bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                  className="flex-1 min-h-[42px] py-2.5 rounded-xl bg-rose-700 text-white text-xs font-semibold cursor-pointer"
                 >
                   {resetSubmitting ? 'Sending...' : 'Request Reset'}
                 </button>
@@ -399,11 +400,11 @@ export function SetupPasswordPage() {
               <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 text-xs space-y-1 text-stone-700">
                 <div>
                   <span className="text-stone-500">Login Mobile: </span>
-                  <span className="font-mono font-semibold">{info.mobile || '—'}</span>
+                  <span className="font-mono font-semibold break-all">{info.mobile || '—'}</span>
                 </div>
                 <div>
                   <span className="text-stone-500">Login Email: </span>
-                  <span className="font-mono font-semibold">{info.email}</span>
+                  <span className="font-mono font-semibold break-all">{info.email}</span>
                 </div>
               </div>
 

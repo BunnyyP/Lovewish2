@@ -391,7 +391,7 @@ export function SurpriseExperienceViewer({
       (hydratedConfig.experience?.overlays || []).some((layer) => layer.enabled);
 
     return (
-      <div className={`min-h-screen overflow-x-hidden relative ${exclusiveSurfaceClass}`}>
+      <div className={`min-h-screen overflow-x-clip relative ${exclusiveSurfaceClass}`}>
         {showOverlayEngine && (
           <OverlayEngine
             theme={hydratedConfig.theme}
@@ -402,13 +402,13 @@ export function SurpriseExperienceViewer({
         )}
 
         {topBannerLabel && (
-          <div className="bg-stone-900 text-white px-4 py-2 text-xs flex items-center justify-between gap-3 relative z-50 border-b border-stone-800 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="bg-stone-900 text-white px-3 sm:px-4 py-2 text-xs flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 relative z-50 border-b border-stone-800 shrink-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               {onBackToStudio && (
                 <button
                   type="button"
                   onClick={onBackToStudio}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer transition-colors min-h-[32px] shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer transition-colors min-h-[34px] shrink-0"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>{backButtonLabel}</span>
@@ -420,15 +420,16 @@ export function SurpriseExperienceViewer({
               <button
                 type="button"
                 onClick={onOpenCustomizer}
-                className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer shrink-0 min-h-[32px]"
+                className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer shrink-0 min-h-[34px]"
               >
-                Open Customizer
+                <span className="sm:hidden">Customize</span>
+                <span className="hidden sm:inline">Open Customizer</span>
               </button>
             ) : onOrderDemo ? (
               <button
                 type="button"
                 onClick={onOrderDemo}
-                className="px-3 py-1 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white font-semibold cursor-pointer shrink-0 min-h-[32px]"
+                className="px-3 py-1 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white font-semibold cursor-pointer shrink-0 min-h-[34px]"
               >
                 Order &amp; Customize
               </button>
@@ -509,15 +510,16 @@ export function SurpriseExperienceViewer({
           !readOnlyRecipient &&
           onOpenCustomizer &&
           (!hydratedConfig.siteLockEnabled || isSiteUnlocked) && (
-            <div className="fixed bottom-4 left-4 z-40">
+            <div className="fixed bottom-3 left-3 sm:bottom-4 sm:left-4 z-40">
               <button
                 type="button"
                 onClick={onOpenCustomizer}
                 title="Open Customizer & Love Letter Studio"
-                className="group flex items-center gap-2 px-4 py-2.5 rounded-full bg-gradient-to-r from-[#881337] via-[#9F1239] to-[#B45309] text-white font-semibold text-xs shadow-lg border border-white/25 hover:scale-105 active:scale-95 transition-all cursor-pointer min-h-[40px]"
+                className="group flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full bg-gradient-to-r from-[#881337] via-[#9F1239] to-[#B45309] text-white font-semibold text-xs shadow-lg border border-white/25 hover:scale-105 active:scale-95 transition-all cursor-pointer min-h-[40px]"
               >
-                <Wand2 className="w-3.5 h-3.5" />
-                <span>Customize Letter Studio</span>
+                <Wand2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">Customize</span>
+                <span className="hidden sm:inline">Customize Letter Studio</span>
               </button>
             </div>
           )}
@@ -527,7 +529,7 @@ export function SurpriseExperienceViewer({
 
   return (
     <div
-      className={`min-h-screen relative ${themeStyles.bodyFontClass} overflow-x-hidden transition-colors duration-700 ${themeStyles.canvasBg} ${
+      className={`min-h-screen relative ${themeStyles.bodyFontClass} overflow-x-clip transition-colors duration-700 ${themeStyles.canvasBg} ${
         themeStyles.isDark ? 'dark text-stone-100' : 'text-stone-850'
       }`}
     >
@@ -557,13 +559,13 @@ export function SurpriseExperienceViewer({
 
       {/* Optional owner preview / studio bar */}
       {topBannerLabel && (
-        <div className="bg-stone-900 text-white px-4 py-2 text-xs flex items-center justify-between gap-3 relative z-50 border-b border-stone-800">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="bg-stone-900 text-white px-3 sm:px-4 py-2 text-xs flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 relative z-50 border-b border-stone-800">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             {onBackToStudio && (
               <button
                 type="button"
                 onClick={onBackToStudio}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer transition-colors shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer transition-colors shrink-0 min-h-[34px]"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>{backButtonLabel}</span>
@@ -575,15 +577,16 @@ export function SurpriseExperienceViewer({
             <button
               type="button"
               onClick={onOpenCustomizer}
-              className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer shrink-0"
+              className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer shrink-0 min-h-[34px]"
             >
-              Open Customizer
+              <span className="sm:hidden">Customize</span>
+              <span className="hidden sm:inline">Open Customizer</span>
             </button>
           ) : onOrderDemo ? (
             <button
               type="button"
               onClick={onOrderDemo}
-              className="px-3 py-1 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white font-semibold cursor-pointer shrink-0"
+              className="px-3 py-1 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white font-semibold cursor-pointer shrink-0 min-h-[34px]"
             >
               Order &amp; Customize
             </button>
@@ -748,15 +751,16 @@ export function SurpriseExperienceViewer({
 
       {/* Floating Quick Customize Studio Trigger (Only when owner/demo, never shown to recipient) */}
       {!readOnlyRecipient && onOpenCustomizer && (!hydratedConfig.siteLockEnabled || isSiteUnlocked) && (
-        <div className="fixed bottom-5 left-5 z-40 flex flex-col items-start gap-2">
+        <div className="fixed bottom-3 left-3 sm:bottom-5 sm:left-5 z-40 flex flex-col items-start gap-2">
           <button
             type="button"
             onClick={onOpenCustomizer}
             title="Open Customizer & Settings Studio"
-            className="group flex items-center gap-2 px-4 py-2.5 rounded-full bg-gradient-to-r from-rose-600 via-pink-600 to-amber-600 text-white font-semibold text-xs sm:text-sm shadow-[0_8px_25px_rgba(225,29,72,0.5)] hover:shadow-[0_10px_30px_rgba(225,29,72,0.8)] border border-white/20 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+            className="group flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 min-h-[40px] rounded-full bg-gradient-to-r from-rose-600 via-pink-600 to-amber-600 text-white font-semibold text-xs sm:text-sm shadow-[0_8px_25px_rgba(225,29,72,0.5)] hover:shadow-[0_10px_30px_rgba(225,29,72,0.8)] border border-white/20 hover:scale-105 active:scale-95 transition-all cursor-pointer"
           >
-            <Wand2 className="w-4 h-4 animate-spin-slow" />
-            <span>Customize Surprise ⚙️</span>
+            <Wand2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin-slow shrink-0" />
+            <span className="sm:hidden">Customize</span>
+            <span className="hidden sm:inline">Customize Surprise ⚙️</span>
           </button>
         </div>
       )}

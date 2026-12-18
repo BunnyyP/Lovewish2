@@ -15,10 +15,10 @@ export default defineConfig(() => {
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
-          name: 'LoveWish — Digital Surprises',
-          short_name: 'LoveWish',
+          name: 'Lovewish | Make Every Wish Special',
+          short_name: 'Lovewish',
           description:
-            'Craft unforgettable interactive surprises for Birthday, Valentine’s Day, Marriage Anniversary, and Proposal.',
+            "Craft personalized interactive digital surprises for Birthdays, Valentine's Day, Anniversaries, and Proposals with Lovewish — make every wish special.",
           theme_color: '#881337',
           background_color: '#14080E',
           display: 'standalone',

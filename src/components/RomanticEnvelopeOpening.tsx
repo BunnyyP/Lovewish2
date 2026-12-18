@@ -287,7 +287,7 @@ export function RomanticEnvelopeOpening({
 
   return (
     <div
-      className={`min-h-screen relative flex items-center justify-center px-4 py-12 overflow-hidden ${palette.bg}`}
+      className={`min-h-screen relative flex items-center justify-center px-4 py-10 sm:py-12 overflow-x-hidden overflow-y-auto ${palette.bg}`}
     >
       <CinematicVideoBackdrop
         category={category}
@@ -358,7 +358,7 @@ export function RomanticEnvelopeOpening({
               : undefined
           }
           aria-label={stage === 'sealed' ? 'Click closed envelope to open your surprise' : undefined}
-          className={`relative mx-auto w-full max-w-[400px] h-[272px] sm:h-[296px] select-none ${
+          className={`relative mx-auto w-full max-w-[400px] h-[248px] sm:h-[296px] select-none ${
             stage === 'sealed' ? 'cursor-pointer' : ''
           }`}
           style={{ perspective: '1400px' }}

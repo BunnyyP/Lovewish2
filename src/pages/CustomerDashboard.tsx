@@ -241,31 +241,32 @@ export function CustomerDashboard() {
   return (
     <div className="min-h-screen bg-[#F7F4F0] text-stone-900 font-sans-clean flex flex-col">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-white border-b border-stone-200 px-4 sm:px-6 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <header className="sticky top-0 z-30 bg-white border-b border-stone-200 px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={() => navigateTo('/')}
-            className="flex items-center gap-2 cursor-pointer"
+            className="flex items-center gap-2 cursor-pointer shrink-0"
           >
-            <div className="w-8 h-8 rounded-xl bg-rose-700 text-white flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-rose-700 text-white flex items-center justify-center shrink-0">
               <Heart className="w-4 h-4 fill-white" />
             </div>
-            <span className="font-serif-romantic text-lg font-bold text-stone-950">LoveWish</span>
+            <span className="font-serif-romantic text-base sm:text-lg font-bold text-stone-950 whitespace-nowrap">LoveWish</span>
           </button>
           <span className="text-stone-300 hidden sm:inline">/</span>
-          <span className="text-sm font-semibold text-stone-700 hidden sm:inline">
+          <span className="text-sm font-semibold text-stone-700 hidden sm:inline truncate">
             Customer Studio
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button
             type="button"
             onClick={() => navigateTo('/order')}
-            className="px-3.5 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold cursor-pointer transition-colors"
+            className="px-3 sm:px-3.5 py-2 min-h-[40px] rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
           >
-            New Surprise Order
+            <span className="sm:hidden">+ Order</span>
+            <span className="hidden sm:inline">New Surprise Order</span>
           </button>
           <button
             type="button"
@@ -273,7 +274,8 @@ export function CustomerDashboard() {
               await logoutCustomer();
               navigateTo('/');
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
+            aria-label="Logout"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-stone-200 hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Logout</span>
@@ -281,10 +283,10 @@ export function CustomerDashboard() {
         </div>
       </header>
 
-      <div className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-8 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
         {/* Sidebar Nav */}
-        <aside className="lg:col-span-3 space-y-4">
-          <div className="rounded-2xl border border-stone-200 bg-white p-5 space-y-1">
+        <aside className="lg:col-span-3 space-y-3 sm:space-y-4 min-w-0">
+          <div className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 space-y-1">
             <div className="text-xs font-semibold uppercase tracking-wider text-stone-400">
               Account
             </div>
@@ -294,7 +296,7 @@ export function CustomerDashboard() {
             <div className="text-xs text-stone-500 truncate">{customerUser?.email}</div>
           </div>
 
-          <nav className="rounded-2xl border border-stone-200 bg-white p-2 space-y-1">
+          <nav className="rounded-2xl border border-stone-200 bg-white p-2 flex lg:flex-col overflow-x-auto no-scrollbar gap-1.5 lg:gap-1">
             {[
               { id: 'projects' as DashTab, label: 'My Surprise Projects', icon: Sparkles, count: projects.length },
               { id: 'orders' as DashTab, label: 'My Orders', icon: ShoppingBag, count: orders.length },
@@ -308,14 +310,14 @@ export function CustomerDashboard() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium cursor-pointer transition-colors ${
+                  className={`shrink-0 lg:w-full flex items-center justify-between gap-2 px-3.5 py-2.5 min-h-[40px] rounded-xl text-xs sm:text-sm font-medium cursor-pointer transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-rose-700 text-white'
                       : 'text-stone-700 hover:bg-stone-50'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="w-4 h-4" />
+                  <span className="flex items-center gap-2">
+                    <Icon className="w-4 h-4 shrink-0" />
                     <span>{item.label}</span>
                   </span>
                   {item.count !== undefined && (
@@ -334,7 +336,7 @@ export function CustomerDashboard() {
         </aside>
 
         {/* Main Panel */}
-        <section className="lg:col-span-9 space-y-6">
+        <section className="lg:col-span-9 space-y-6 min-w-0">
           {error && (
             <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800">
               {error}
@@ -407,10 +409,10 @@ export function CustomerDashboard() {
                         return (
                           <div
                             key={project.id}
-                            className="rounded-2xl border border-stone-200 bg-white p-6 space-y-5"
+                            className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-5"
                           >
                             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                              <div className="space-y-1">
+                              <div className="space-y-1 min-w-0">
                                 <div className="flex items-center gap-2.5 flex-wrap">
                                   <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
                                     {project.title}
@@ -434,11 +436,11 @@ export function CustomerDashboard() {
                                 </p>
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
                                 <button
                                   type="button"
                                   onClick={() => navigateTo(`/customize/${encodeURIComponent(project.id)}`)}
-                                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold cursor-pointer transition-colors"
+                                  className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[40px] rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold cursor-pointer transition-colors"
                                 >
                                   <Wand2 className="w-3.5 h-3.5" />
                                   <span>Customize Surprise</span>
@@ -446,7 +448,7 @@ export function CustomerDashboard() {
                                 <button
                                   type="button"
                                   onClick={() => navigateTo(`/s/${encodeURIComponent(project.shareId)}`)}
-                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 hover:bg-stone-50 text-stone-800 text-xs font-semibold cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[40px] rounded-xl border border-stone-200 hover:bg-stone-50 text-stone-800 text-xs font-semibold cursor-pointer"
                                 >
                                   <Eye className="w-3.5 h-3.5" />
                                   <span>Preview</span>
@@ -469,7 +471,7 @@ export function CustomerDashboard() {
                                 <button
                                   type="button"
                                   onClick={() => handleCopyShareLink(project)}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-stone-300 hover:bg-stone-100 text-xs font-semibold text-stone-800 cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg bg-white border border-stone-300 hover:bg-stone-100 text-xs font-semibold text-stone-800 cursor-pointer"
                                 >
                                   {copiedId === project.id ? (
                                     <>
@@ -487,7 +489,7 @@ export function CustomerDashboard() {
                                 <button
                                   type="button"
                                   onClick={() => handleWhatsAppShare(project)}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
                                 >
                                   <Share2 className="w-3.5 h-3.5" />
                                   <span>WhatsApp</span>
@@ -497,12 +499,12 @@ export function CustomerDashboard() {
 
                             {/* Link Management Controls */}
                             <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
-                              <div className="flex items-center gap-3">
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                                 <button
                                   type="button"
                                   onClick={() => handleTogglePublic(project)}
                                   disabled={!project.isActive}
-                                  className="inline-flex items-center gap-1.5 text-stone-600 hover:text-stone-950 font-semibold cursor-pointer disabled:opacity-50"
+                                  className="inline-flex items-center gap-1.5 py-1 text-stone-600 hover:text-stone-950 font-semibold cursor-pointer disabled:opacity-50"
                                 >
                                   <Power className="w-3.5 h-3.5" />
                                   <span>{project.isPublic ? 'Pause / Deactivate Link' : 'Activate Sharing Link'}</span>
@@ -511,7 +513,7 @@ export function CustomerDashboard() {
                                 <button
                                   type="button"
                                   onClick={() => handleRegenerateShare(project)}
-                                  className="inline-flex items-center gap-1.5 text-stone-600 hover:text-rose-700 font-semibold cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 py-1 text-stone-600 hover:text-rose-700 font-semibold cursor-pointer"
                                 >
                                   <RefreshCw className="w-3.5 h-3.5" />
                                   <span>Regenerate Link ID</span>
@@ -540,7 +542,7 @@ export function CustomerDashboard() {
                     </div>
                   ) : (
                     <div className="rounded-2xl border border-stone-200 bg-white overflow-x-auto">
-                      <table className="w-full text-left text-sm">
+                      <table className="w-full min-w-[580px] text-left text-sm">
                         <thead className="border-b border-stone-200 text-xs uppercase text-stone-500">
                           <tr>
                             <th className="py-3.5 px-4">Order ID</th>
@@ -607,7 +609,7 @@ export function CustomerDashboard() {
                     </div>
                   ) : (
                     <div className="rounded-2xl border border-stone-200 bg-white overflow-x-auto">
-                      <table className="w-full text-left text-sm">
+                      <table className="w-full min-w-[560px] text-left text-sm">
                         <thead className="border-b border-stone-200 text-xs uppercase text-stone-500">
                           <tr>
                             <th className="py-3.5 px-4">Order</th>
@@ -650,7 +652,7 @@ export function CustomerDashboard() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <form
                     onSubmit={handleProfileSave}
-                    className="rounded-2xl border border-stone-200 bg-white p-6 space-y-4"
+                    className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-4"
                   >
                     <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
                       My Profile
@@ -697,7 +699,7 @@ export function CustomerDashboard() {
                     <button
                       type="submit"
                       disabled={profileSaving}
-                      className="w-full py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-sm font-semibold cursor-pointer"
+                      className="w-full min-h-[44px] py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-sm font-semibold cursor-pointer"
                     >
                       {profileSaving ? 'Saving...' : 'Update Profile'}
                     </button>
@@ -705,7 +707,7 @@ export function CustomerDashboard() {
 
                   <form
                     onSubmit={handlePasswordChange}
-                    className="rounded-2xl border border-stone-200 bg-white p-6 space-y-4"
+                    className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-4"
                   >
                     <div className="flex items-center gap-2">
                       <Lock className="w-4 h-4 text-rose-700" />

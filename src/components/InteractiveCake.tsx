@@ -501,7 +501,7 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
         <div className="relative flex flex-col items-center animate-cake-glow">
           {/* Top Cake Tier */}
           <div
-            className={`w-52 sm:w-60 h-20 bg-gradient-to-r ${flavor.topTierBg} rounded-t-2xl shadow-lg border-t-4 ${flavor.frostingBorder} relative flex flex-col items-center justify-between overflow-visible`}
+            className={`w-52 max-w-full sm:w-60 h-20 bg-gradient-to-r ${flavor.topTierBg} rounded-t-2xl shadow-lg border-t-4 ${flavor.frostingBorder} relative flex flex-col items-center justify-between overflow-visible`}
           >
             {/* Scalloped Ganache / Cream Drip SVG */}
             <svg
@@ -563,7 +563,7 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
 
           {/* Middle Cake Tier */}
           <div
-            className={`w-68 sm:w-80 h-24 bg-gradient-to-r ${flavor.midTierBg} rounded-t-xl shadow-xl border-t-4 ${flavor.frostingBorder} relative flex flex-col items-center justify-between overflow-visible`}
+            className={`w-68 max-w-full sm:w-80 h-24 bg-gradient-to-r ${flavor.midTierBg} rounded-t-xl shadow-xl border-t-4 ${flavor.frostingBorder} relative flex flex-col items-center justify-between overflow-visible`}
           >
             {/* Scalloped Buttercream Drip Layer */}
             <svg
@@ -616,7 +616,7 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
           </div>
 
           {/* Luxury Gold & Crystal Cake Pedestal Platter */}
-          <div className="relative w-80 sm:w-96 flex flex-col items-center">
+          <div className="relative w-80 max-w-full sm:w-96 flex flex-col items-center">
             {/* Platter Rim */}
             <div className="w-full h-7 bg-gradient-to-r from-amber-200 via-yellow-100 to-amber-300 rounded-full shadow-2xl border-2 border-amber-300 flex items-center justify-center relative overflow-hidden">
               <div className="w-4/5 h-1.5 bg-gradient-to-r from-amber-400/80 via-white to-amber-400/80 rounded-full blur-[0.5px]" />
@@ -745,35 +745,35 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
           </div>
 
           {!wishSaved ? (
-            <form onSubmit={handleSaveWish} className="flex gap-2">
+            <form onSubmit={handleSaveWish} className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 value={wishText}
                 onChange={(e) => setWishText(e.target.value)}
                 placeholder={config.secretWishPrompt || 'Type your secret wish here before blowing...'}
-                className={`flex-1 px-4 py-2.5 rounded-xl ${themeStyles.cardHighlightBg} border ${themeStyles.cardBorder} text-sm focus:outline-none focus:ring-2 focus:ring-rose-400 ${themeStyles.isDark ? 'text-stone-100 placeholder-stone-400' : 'text-stone-900 placeholder-stone-500'}`}
+                className={`flex-1 min-w-0 px-4 py-2.5 rounded-xl ${themeStyles.cardHighlightBg} border ${themeStyles.cardBorder} text-sm focus:outline-none focus:ring-2 focus:ring-rose-400 ${themeStyles.isDark ? 'text-stone-100 placeholder-stone-400' : 'text-stone-900 placeholder-stone-500'}`}
               />
               <button
                 type="submit"
-                className={`px-5 py-2.5 rounded-xl bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-xs sm:text-sm font-semibold transition-all cursor-pointer shrink-0 hover:scale-105 shadow-md`}
+                className={`px-5 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-xs sm:text-sm font-semibold transition-all cursor-pointer shrink-0 hover:scale-105 shadow-md`}
               >
                 Seal Wish ✨
               </button>
             </form>
           ) : (
             <div
-              className={`p-3.5 rounded-xl ${themeStyles.cardHighlightBg} border ${themeStyles.cardBorder} flex items-center justify-between gap-2.5 text-xs sm:text-sm ${themeStyles.isDark ? 'text-emerald-300' : 'text-emerald-800'}`}
+              className={`p-3.5 rounded-xl ${themeStyles.cardHighlightBg} border ${themeStyles.cardBorder} flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 text-xs sm:text-sm ${themeStyles.isDark ? 'text-emerald-300' : 'text-emerald-800'}`}
             >
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>
+                <span className="break-words">
                   Your secret wish: <strong className="italic">"{wishText}"</strong> is sealed with love! 🌟
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setWishSaved(false)}
-                className="text-xs font-semibold underline text-rose-600 dark:text-rose-400 hover:text-rose-700 cursor-pointer shrink-0 ml-2"
+                className="text-xs font-semibold underline text-rose-600 dark:text-rose-400 hover:text-rose-700 cursor-pointer shrink-0"
               >
                 Change Wish ✏️
               </button>

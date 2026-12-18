@@ -942,21 +942,21 @@ export function CustomizerModal({
           initial={{ opacity: 0, scale: 0.96, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96 }}
-          className="relative max-w-5xl w-full h-[92vh] sm:h-auto sm:max-h-[90vh] bg-white dark:bg-stone-900 rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-200 dark:border-stone-800 flex flex-col overflow-hidden"
+          className="relative max-w-5xl w-full h-[94dvh] sm:h-auto sm:max-h-[90dvh] bg-white dark:bg-stone-900 rounded-2xl sm:rounded-3xl shadow-2xl border border-rose-200 dark:border-stone-800 flex flex-col overflow-hidden"
         >
           {/* STICKY TOP HEADER */}
-          <div className="p-3.5 sm:p-5 border-b border-rose-100 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 bg-rose-50/90 dark:bg-stone-850/90 backdrop-blur-md shrink-0">
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="p-3 sm:p-5 border-b border-rose-100 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 bg-rose-50/90 dark:bg-stone-850/90 backdrop-blur-md shrink-0">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
               <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-xs shrink-0">
                 <Heart className="w-4 h-4 fill-white" />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <h3 className="font-serif-romantic text-base sm:text-xl font-bold text-stone-900 dark:text-stone-100 truncate">
                     LoveWish Experience Studio
                   </h3>
                   <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold flex items-center gap-0.5 shrink-0">
-                    <ShieldCheck className="w-3 h-3" /> Unlocked
+                    <ShieldCheck className="w-3 h-3" /> <span className="hidden sm:inline">Unlocked</span>
                   </span>
                 </div>
                 <p className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 font-sans-clean hidden sm:block truncate">
@@ -1100,7 +1100,7 @@ export function CustomizerModal({
                     setActiveTab(tab.id);
                     sound.playPop();
                   }}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer transition-all shrink-0 ${
+                  className={`flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer transition-all shrink-0 ${
                     isActive
                       ? 'bg-rose-500 text-white shadow-sm ring-1 ring-rose-400'
                       : 'bg-white/80 dark:bg-stone-800/80 text-stone-600 dark:text-stone-300 hover:bg-stone-200/70 border border-stone-200/60 dark:border-stone-700/60'
@@ -4670,10 +4670,11 @@ export function CustomizerModal({
               <button
                 type="button"
                 onClick={handleResetDefaults}
-                className="flex items-center gap-1 px-2.5 py-2 rounded-xl border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300 text-xs font-medium hover:bg-rose-50 dark:hover:bg-stone-800 hover:text-rose-600 cursor-pointer"
+                aria-label="Reset to defaults"
+                className="flex items-center gap-1 px-2.5 py-2 min-h-[38px] rounded-xl border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300 text-xs font-medium hover:bg-rose-50 dark:hover:bg-stone-800 hover:text-rose-600 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden xs:inline">Reset</span>
+                <span className="hidden sm:inline">Reset</span>
               </button>
 
               {/* Tab Navigation Arrows */}
@@ -4681,7 +4682,7 @@ export function CustomizerModal({
                 type="button"
                 onClick={goToPrevTab}
                 disabled={currentTabIndex === 0}
-                className={`p-2 rounded-xl border text-xs font-medium flex items-center gap-1 transition-all ${
+                className={`p-2 min-h-[38px] min-w-[38px] rounded-xl border text-xs font-medium flex items-center justify-center gap-1 transition-all ${
                   currentTabIndex === 0
                     ? 'opacity-40 cursor-not-allowed border-stone-200 dark:border-stone-800 text-stone-400'
                     : 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer active:scale-95'
@@ -4695,7 +4696,7 @@ export function CustomizerModal({
                 type="button"
                 onClick={goToNextTab}
                 disabled={currentTabIndex === TABS.length - 1}
-                className={`p-2 rounded-xl border text-xs font-medium flex items-center gap-1 transition-all ${
+                className={`p-2 min-h-[38px] min-w-[38px] rounded-xl border text-xs font-medium flex items-center justify-center gap-1 transition-all ${
                   currentTabIndex === TABS.length - 1
                     ? 'opacity-40 cursor-not-allowed border-stone-200 dark:border-stone-800 text-stone-400'
                     : 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer active:scale-95'
@@ -4711,7 +4712,7 @@ export function CustomizerModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 text-xs sm:text-sm font-medium hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+                className="px-3 py-2 min-h-[38px] rounded-xl border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 text-xs sm:text-sm font-medium hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
               >
                 Cancel
               </button>
@@ -4719,19 +4720,20 @@ export function CustomizerModal({
                 type="button"
                 onClick={() => handleSave()}
                 disabled={isSaving || activeUploadsCount > 0}
-                className={`flex items-center gap-1.5 px-4 sm:px-6 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white text-xs sm:text-sm font-semibold shadow-md cursor-pointer hover:scale-105 active:scale-95 transition-all ${
+                className={`flex items-center gap-1.5 px-3.5 sm:px-6 py-2 min-h-[38px] rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white text-xs sm:text-sm font-semibold shadow-md cursor-pointer hover:scale-105 active:scale-95 transition-all ${
                   isSaving || activeUploadsCount > 0 ? 'opacity-70 cursor-wait' : ''
                 }`}
               >
                 {isSaving || activeUploadsCount > 0 ? (
                   <>
                     <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>{activeUploadsCount > 0 ? 'Uploading Media...' : 'Syncing Cloud...'}</span>
+                    <span>{activeUploadsCount > 0 ? 'Uploading...' : 'Syncing...'}</span>
                   </>
                 ) : (
                   <>
                     <Save className="w-3.5 h-3.5" />
-                    <span>Save & Sync All Devices</span>
+                    <span className="sm:hidden">Save &amp; Sync</span>
+                    <span className="hidden sm:inline">Save &amp; Sync All Devices</span>
                   </>
                 )}
               </button>

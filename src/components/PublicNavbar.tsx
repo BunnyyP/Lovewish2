@@ -23,7 +23,7 @@ export function PublicNavbar() {
 
   return (
     <header className="sticky top-0 z-40 bg-[#FFF9F6]/90 backdrop-blur-xl border-b border-rose-200/60 transition-colors">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-4">
         {/* Left: Wordmark */}
         <button
           type="button"
@@ -39,7 +39,7 @@ export function PublicNavbar() {
         </button>
 
         {/* Center: Clean nav links (max 4) */}
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-stone-700">
+        <nav className="hidden lg:flex items-center gap-7 text-sm font-medium text-stone-700">
           <button
             type="button"
             onClick={() => scrollToSection('categories')}
@@ -71,7 +71,7 @@ export function PublicNavbar() {
         </nav>
 
         {/* Right: Auth / Install / Primary Action */}
-        <div className="hidden md:flex items-center gap-2.5 shrink-0">
+        <div className="hidden lg:flex items-center gap-2.5 shrink-0">
           <PWAInstallButton variant="compact" />
           {customerUser ? (
             <button
@@ -101,38 +101,38 @@ export function PublicNavbar() {
           )}
         </div>
 
-        {/* Mobile actions: Install App + Menu button */}
-        <div className="md:hidden flex items-center gap-2 shrink-0">
+        {/* Mobile & Tablet actions: Install App + Menu button */}
+        <div className="lg:hidden flex items-center gap-2 shrink-0">
           <PWAInstallButton variant="compact" />
           <button
             type="button"
             onClick={() => setMobileOpen((prev) => !prev)}
             aria-label="Toggle Menu"
-            className="p-2 rounded-xl text-stone-700 hover:bg-rose-50 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-stone-700 hover:bg-rose-50 cursor-pointer"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
       </div>
 
-      {/* Mobile Dropdown */}
+      {/* Mobile & Tablet Dropdown */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-rose-200/70 bg-[#FFFDFB] px-4 py-4 space-y-3 shadow-lg">
+        <div className="lg:hidden border-t border-rose-200/70 bg-[#FFFDFB] px-4 py-4 space-y-3 shadow-lg">
           <div className="grid grid-cols-2 gap-2 text-sm font-medium text-stone-700">
-            <button type="button" onClick={() => scrollToSection('categories')} className="text-left py-2 px-3 rounded-lg hover:bg-rose-50 cursor-pointer">
+            <button type="button" onClick={() => scrollToSection('categories')} className="text-left min-h-[44px] flex items-center py-2 px-3 rounded-lg hover:bg-rose-50 cursor-pointer">
               Categories
             </button>
-            <button type="button" onClick={() => scrollToSection('pricing')} className="text-left py-2 px-3 rounded-lg hover:bg-rose-50 cursor-pointer">
+            <button type="button" onClick={() => scrollToSection('pricing')} className="text-left min-h-[44px] flex items-center py-2 px-3 rounded-lg hover:bg-rose-50 cursor-pointer">
               Pricing
             </button>
-            <button type="button" onClick={() => scrollToSection('how-it-works')} className="text-left py-2 px-3 rounded-lg hover:bg-rose-50 cursor-pointer">
+            <button type="button" onClick={() => scrollToSection('how-it-works')} className="text-left min-h-[44px] flex items-center py-2 px-3 rounded-lg hover:bg-rose-50 cursor-pointer">
               How It Works
             </button>
-            <button type="button" onClick={() => scrollToSection('faq')} className="text-left py-2 px-3 rounded-lg hover:bg-rose-50 cursor-pointer">
+            <button type="button" onClick={() => scrollToSection('faq')} className="text-left min-h-[44px] flex items-center py-2 px-3 rounded-lg hover:bg-rose-50 cursor-pointer">
               FAQ
             </button>
           </div>
-          <div className="pt-2 border-t border-rose-100 flex flex-col gap-2">
+          <div className="pt-2 border-t border-rose-100 flex flex-col sm:flex-row gap-2">
             {customerUser ? (
               <button
                 type="button"
@@ -140,7 +140,7 @@ export function PublicNavbar() {
                   setMobileOpen(false);
                   navigateTo('/dashboard');
                 }}
-                className="w-full py-2.5 rounded-xl bg-[#2B0D18] text-white text-sm font-semibold cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 rounded-xl bg-[#2B0D18] text-white text-sm font-semibold cursor-pointer"
               >
                 My Dashboard
               </button>
@@ -152,7 +152,7 @@ export function PublicNavbar() {
                     setMobileOpen(false);
                     navigateTo('/login');
                   }}
-                  className="w-full py-2.5 rounded-xl border border-rose-200 text-stone-800 text-sm font-semibold cursor-pointer"
+                  className="w-full sm:flex-1 min-h-[44px] py-2.5 rounded-xl border border-rose-200 text-stone-800 text-sm font-semibold cursor-pointer"
                 >
                   Customer Login
                 </button>
@@ -162,7 +162,7 @@ export function PublicNavbar() {
                     setMobileOpen(false);
                     navigateTo('/order');
                   }}
-                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-rose-700 to-rose-600 text-white text-sm font-semibold cursor-pointer"
+                  className="w-full sm:flex-1 min-h-[44px] py-2.5 rounded-xl bg-gradient-to-r from-rose-700 to-rose-600 text-white text-sm font-semibold cursor-pointer"
                 >
                   Create a Surprise
                 </button>

@@ -282,7 +282,7 @@ export function TheBigQuestionExperience({
   }
 
   return (
-    <div className="min-h-screen relative overflow-x-hidden bg-gradient-to-b from-[#04071A] via-[#110D33] to-[#07051C] text-[#F4F6FF] font-sans-clean pb-24">
+    <div className="min-h-screen relative overflow-x-clip bg-gradient-to-b from-[#04071A] via-[#110D33] to-[#07051C] text-[#F4F6FF] font-sans-clean pb-24">
       {/* Layer 1 + Layer 2: Midnight Starlight Aurora Video Backdrop */}
       <CinematicVideoBackdrop
         category="proposal"
@@ -314,8 +314,8 @@ export function TheBigQuestionExperience({
 
       {/* 2. STICKY MINIMAL CHAPTER HEADER */}
       <header className="sticky top-0 z-30 bg-[#080720]/90 backdrop-blur-md border-b border-[#C4B5FD]/20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <span className="font-serif-romantic text-lg font-bold text-[#F2D29B] whitespace-nowrap shrink-0">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <span className="font-serif-romantic text-base sm:text-lg font-bold text-[#F2D29B] truncate max-w-[175px] sm:max-w-none">
             {config.senderName} &amp; {config.recipientName}
           </span>
 
@@ -351,10 +351,11 @@ export function TheBigQuestionExperience({
             <button
               type="button"
               onClick={() => setHasEntered(false)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#F2D29B]/35 text-xs font-semibold text-[#F2D29B] hover:bg-white/5 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full border border-[#F2D29B]/35 text-xs font-semibold text-[#F2D29B] hover:bg-white/5 cursor-pointer whitespace-nowrap"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Replay Envelope</span>
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Replay</span>
+              <span className="hidden sm:inline">Replay Envelope</span>
             </button>
           </div>
         </div>
@@ -642,7 +643,7 @@ export function TheBigQuestionExperience({
             {config.loveLetterBody}
           </p>
 
-          <div className="pt-5 border-t border-indigo-300/15 flex items-center justify-between">
+          <div className="pt-5 border-t border-indigo-300/15 flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs uppercase tracking-widest text-[#A5B4FC]">With All My Love</span>
             <span className="font-serif-romantic italic text-3xl font-bold text-[#F2D29B]">
               {config.senderName}
@@ -989,14 +990,15 @@ export function TheBigQuestionExperience({
 
       {/* Owner Studio Trigger */}
       {!readOnlyRecipient && onOpenCustomizer && (
-        <div className="fixed bottom-5 left-5 z-40">
+        <div className="fixed bottom-3 left-3 sm:bottom-5 sm:left-5 z-40">
           <button
             type="button"
             onClick={onOpenCustomizer}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#C4B5FD] text-[#090822] text-xs font-bold shadow-lg cursor-pointer min-h-[44px]"
+            className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#C4B5FD] text-[#090822] text-xs font-bold shadow-lg cursor-pointer min-h-[40px] sm:min-h-[44px]"
           >
-            <Wand2 className="w-4 h-4" />
-            <span>Customize Proposal</span>
+            <Wand2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="sm:hidden">Customize</span>
+            <span className="hidden sm:inline">Customize Proposal</span>
           </button>
         </div>
       )}

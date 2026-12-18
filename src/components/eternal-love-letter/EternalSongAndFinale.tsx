@@ -235,8 +235,8 @@ export function EternalSongMiniPlayer({
     'Our Song';
 
   return (
-    <div className="fixed bottom-4 right-4 z-40 flex items-center gap-2">
-      <div className="flex items-center gap-2.5 pl-2.5 pr-3.5 py-2 rounded-full bg-[#3E0D1D]/95 text-[#FFFDF9] border border-[#D4AF37]/45 shadow-[0_12px_30px_rgba(44,11,22,0.38)] backdrop-blur-md">
+    <div className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-40 flex items-center gap-2 max-w-[calc(100vw-8.5rem)] sm:max-w-none">
+      <div className="flex items-center gap-2 sm:gap-2.5 pl-2 sm:pl-2.5 pr-2.5 sm:pr-3.5 py-1.5 sm:py-2 rounded-full bg-[#3E0D1D]/95 text-[#FFFDF9] border border-[#D4AF37]/45 shadow-[0_12px_30px_rgba(44,11,22,0.38)] backdrop-blur-md">
         <button
           type="button"
           onClick={audio.togglePlay}
@@ -249,7 +249,7 @@ export function EternalSongMiniPlayer({
         <button
           type="button"
           onClick={onJumpToSongSection}
-          className="text-left min-w-0 max-w-[140px] sm:max-w-[190px] cursor-pointer"
+          className="text-left min-w-0 max-w-[110px] sm:max-w-[190px] cursor-pointer"
         >
           <p className="text-[11px] font-semibold text-[#FFFDF9] truncate">{songTitle}</p>
           <p className="text-[10px] text-[#FDE68A]/85 truncate">
@@ -265,7 +265,7 @@ export function EternalSongMiniPlayer({
           type="button"
           onClick={audio.toggleMute}
           aria-label={audio.isMuted ? 'Unmute' : 'Mute'}
-          className="p-1.5 rounded-full text-rose-100/80 hover:text-white cursor-pointer"
+          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full text-rose-100/80 hover:text-white cursor-pointer shrink-0"
         >
           {audio.isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
         </button>

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PlatformProvider } from './context/PlatformContext';
 import { useAppRoute } from './utils/router';
@@ -12,8 +13,20 @@ import { AdminLoginPage } from './pages/AdminLoginPage';
 import { SuperAdminDashboard } from './pages/SuperAdminDashboard';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
+const DEFAULT_BRAND_TITLE = 'Lovewish | Make Every Wish Special';
+
 function AppRouter() {
   const { pathname } = useAppRoute();
+
+  useEffect(() => {
+    const isDynamicExperienceRoute =
+      pathname.startsWith('/s/') ||
+      pathname.startsWith('/demo/') ||
+      pathname.startsWith('/customize/');
+    if (!isDynamicExperienceRoute) {
+      document.title = DEFAULT_BRAND_TITLE;
+    }
+  }, [pathname]);
 
   if (pathname === '/order') {
     return <OrderCheckoutPage />;

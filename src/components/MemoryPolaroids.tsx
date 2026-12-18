@@ -214,11 +214,12 @@ export function MemoryPolaroids({
       {/* MODE 2: 3D CAROUSEL */}
       {photoMode === 'carousel-3d' && photos.length > 0 && (
         <div className="max-w-4xl mx-auto space-y-6">
-          <div className="relative flex items-center justify-center gap-3 sm:gap-6 min-h-[380px]">
+          <div className="relative flex items-center justify-center gap-2 sm:gap-6 min-h-[320px] sm:min-h-[380px]">
             <button
               type="button"
+              aria-label="Previous memory"
               onClick={() => setSlideIdx((p) => (p - 1 + photos.length) % photos.length)}
-              className={`p-3 rounded-full border ${themeStyles.cardBorder} ${themeStyles.cardBg} cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center`}
+              className={`p-2 sm:p-3 rounded-full border ${themeStyles.cardBorder} ${themeStyles.cardBg} cursor-pointer min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center shrink-0`}
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -231,15 +232,15 @@ export function MemoryPolaroids({
                 exit={{ opacity: 0, scale: 0.88, rotateY: -18 }}
                 transition={{ duration: 0.4 }}
                 onClick={() => handleOpenPhoto(photos[slideIdx % photos.length])}
-                className={`${themeStyles.photoFrameClass} max-w-md w-full cursor-pointer`}
+                className={`${themeStyles.photoFrameClass} flex-1 min-w-0 max-w-md w-full cursor-pointer`}
               >
                 <img
                   src={resolveAssetUrl(photos[slideIdx % photos.length].url, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                   alt={photos[slideIdx % photos.length].caption}
-                  className="w-full h-72 object-cover rounded-lg"
+                  className="w-full h-56 sm:h-72 object-cover rounded-lg"
                 />
-                <div className="pt-4 text-center space-y-1">
-                  <p className={`font-casual text-xl font-bold ${themeStyles.cardTitleColor}`}>
+                <div className="pt-3 sm:pt-4 text-center space-y-1">
+                  <p className={`font-casual text-lg sm:text-xl font-bold ${themeStyles.cardTitleColor}`}>
                     {photos[slideIdx % photos.length].caption}
                   </p>
                   {photos[slideIdx % photos.length].noteOnBack && (
@@ -253,8 +254,9 @@ export function MemoryPolaroids({
 
             <button
               type="button"
+              aria-label="Next memory"
               onClick={() => setSlideIdx((p) => (p + 1) % photos.length)}
-              className={`p-3 rounded-full border ${themeStyles.cardBorder} ${themeStyles.cardBg} cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center`}
+              className={`p-2 sm:p-3 rounded-full border ${themeStyles.cardBorder} ${themeStyles.cardBg} cursor-pointer min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center shrink-0`}
             >
               <ChevronRight className="w-5 h-5" />
             </button>
@@ -334,7 +336,7 @@ export function MemoryPolaroids({
       {/* MODE 5: KEN BURNS CINEMATIC SLIDESHOW */}
       {photoMode === 'ken-burns-slideshow' && photos.length > 0 && (
         <div className="max-w-4xl mx-auto space-y-4">
-          <div className="relative h-[340px] sm:h-[460px] rounded-3xl overflow-hidden shadow-2xl border border-amber-400/30 bg-black">
+          <div className="relative h-[260px] sm:h-[460px] rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl border border-amber-400/30 bg-black">
             <AnimatePresence mode="wait">
               <motion.img
                 key={photos[slideIdx % photos.length].id}
@@ -347,12 +349,12 @@ export function MemoryPolaroids({
                 className="w-full h-full object-cover"
               />
             </AnimatePresence>
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex flex-col justify-end p-6 sm:p-8 text-left">
-              <p className="font-serif-romantic text-2xl sm:text-3xl font-bold text-white">
+            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex flex-col justify-end p-4 sm:p-8 text-left">
+              <p className="font-serif-romantic text-xl sm:text-3xl font-bold text-white">
                 {photos[slideIdx % photos.length].caption}
               </p>
               {photos[slideIdx % photos.length].noteOnBack && (
-                <p className="text-sm text-rose-100/90 mt-1">
+                <p className="text-xs sm:text-sm text-rose-100/90 mt-1">
                   "{photos[slideIdx % photos.length].noteOnBack}"
                 </p>
               )}
@@ -381,7 +383,7 @@ export function MemoryPolaroids({
 
       {/* MODE 6: FLOATING BUBBLES */}
       {photoMode === 'floating-bubbles' && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6 max-w-5xl mx-auto">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6 max-w-5xl mx-auto">
           {photos.map((photo, idx) => (
             <motion.button
               key={photo.id}
@@ -389,16 +391,16 @@ export function MemoryPolaroids({
               onClick={() => handleOpenPhoto(photo)}
               animate={{ y: [0, -10, 0] }}
               transition={{ duration: 3.4 + idx * 0.35, repeat: Infinity, ease: 'easeInOut' }}
-              className="flex flex-col items-center gap-3 cursor-pointer group"
+              className="flex flex-col items-center gap-2.5 sm:gap-3 cursor-pointer group min-w-0"
             >
-              <div className="w-40 h-40 sm:w-48 sm:h-48 rounded-full p-2 bg-gradient-to-tr from-rose-400/50 via-white/40 to-amber-300/50 border-2 border-white/60 shadow-2xl overflow-hidden group-hover:scale-105 transition-transform">
+              <div className="w-32 h-32 sm:w-44 sm:h-44 lg:w-48 lg:h-48 max-w-full aspect-square rounded-full p-1.5 sm:p-2 bg-gradient-to-tr from-rose-400/50 via-white/40 to-amber-300/50 border-2 border-white/60 shadow-2xl overflow-hidden group-hover:scale-105 transition-transform">
                 <img
                   src={resolveAssetUrl(photo.url, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                   alt={photo.caption}
                   className="w-full h-full object-cover rounded-full"
                 />
               </div>
-              <span className={`font-casual text-lg font-bold ${themeStyles.cardTitleColor}`}>
+              <span className={`font-casual text-base sm:text-lg font-bold ${themeStyles.cardTitleColor} truncate max-w-full`}>
                 {photo.caption}
               </span>
             </motion.button>

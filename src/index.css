@@ -1,6 +1,20 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+html,
+body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 @layer utilities {
   .font-serif-romantic {
     font-family: 'Playfair Display', serif;
@@ -1211,6 +1225,47 @@
 }
 .bday-film-root .film-explore:hover {
   filter: brightness(1.06);
+}
+
+@media (max-width: 640px) {
+  .bday-film-root {
+    min-height: 520px;
+  }
+  .bday-film-root .wish {
+    left: 5%;
+    right: 5%;
+    max-width: none;
+    bottom: 118px;
+  }
+  .bday-film-root .wish__hero {
+    font-size: clamp(32px, 10vw, 52px);
+  }
+  .bday-film-root .film-skip {
+    top: 12px;
+    right: 12px;
+    padding: 7px 12px;
+    min-height: 36px;
+  }
+  .bday-film-root .film-explore {
+    right: 12px;
+    bottom: 62px;
+    padding: 10px 15px;
+    font-size: 12.5px;
+  }
+  .bday-film-root .replay {
+    right: 12px;
+    bottom: 14px;
+    min-height: 36px;
+  }
+}
+
+@media (max-height: 620px) {
+  .bday-film-root {
+    min-height: 460px;
+  }
+  .bday-film-root .wish {
+    bottom: 84px;
+  }
 }
 
 /* THE LENS — grain + vignette over every act */

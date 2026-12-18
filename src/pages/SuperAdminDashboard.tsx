@@ -677,24 +677,27 @@ export function SuperAdminDashboard() {
   return (
     <div className="min-h-screen bg-[#F5F2EE] text-stone-900 font-sans-clean flex flex-col">
       {/* Admin Header */}
-      <header className="sticky top-0 z-30 bg-[#181416] text-white border-b border-stone-800 px-4 sm:px-6 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-xl bg-rose-700 flex items-center justify-center">
+      <header className="sticky top-0 z-30 bg-[#181416] text-white border-b border-stone-800 px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-rose-700 flex items-center justify-center shrink-0">
             <Heart className="w-4 h-4 fill-white text-white" />
           </div>
-          <div>
-            <span className="font-serif-romantic text-lg font-bold">LoveWish Super Admin</span>
-            <span className="hidden sm:inline text-xs text-stone-400 ml-2.5">
+          <div className="min-w-0">
+            <span className="font-serif-romantic text-base sm:text-lg font-bold truncate block sm:inline">
+              LoveWish Admin
+            </span>
+            <span className="hidden md:inline text-xs text-stone-400 ml-2.5">
               Operations & Verification Console
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           <button
             type="button"
             onClick={fetchOverview}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-xs font-semibold cursor-pointer"
+            aria-label="Refresh"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[38px] rounded-lg bg-stone-800 hover:bg-stone-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Refresh</span>
@@ -702,9 +705,10 @@ export function SuperAdminDashboard() {
           <button
             type="button"
             onClick={() => navigateTo('/')}
-            className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-xs font-semibold cursor-pointer"
+            className="px-2.5 sm:px-3 py-1.5 min-h-[38px] rounded-lg bg-stone-800 hover:bg-stone-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
-            Public Site
+            <span className="sm:hidden">Site</span>
+            <span className="hidden sm:inline">Public Site</span>
           </button>
           <button
             type="button"
@@ -712,10 +716,11 @@ export function SuperAdminDashboard() {
               await logoutAdmin();
               navigateTo('/admin/login');
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-semibold cursor-pointer"
+            aria-label="Logout"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[38px] rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Logout</span>
+            <span className="hidden sm:inline">Logout</span>
           </button>
         </div>
       </header>
@@ -751,9 +756,9 @@ export function SuperAdminDashboard() {
         </div>
       )}
 
-      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-7 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 py-5 sm:py-7 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
         {/* Left Navigation */}
-        <aside className="lg:col-span-3 rounded-2xl border border-stone-200 bg-white p-2 space-y-1">
+        <aside className="lg:col-span-3 rounded-2xl border border-stone-200 bg-white p-2 flex lg:flex-col overflow-x-auto no-scrollbar gap-1.5 lg:gap-1 min-w-0">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -762,12 +767,12 @@ export function SuperAdminDashboard() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium cursor-pointer transition-colors ${
+                className={`shrink-0 lg:w-full flex items-center justify-between gap-2 px-3.5 py-2.5 min-h-[40px] rounded-xl text-xs sm:text-sm font-medium cursor-pointer transition-colors whitespace-nowrap ${
                   active ? 'bg-stone-900 text-white' : 'text-stone-700 hover:bg-stone-100'
                 }`}
               >
-                <span className="flex items-center gap-2.5">
-                  <Icon className="w-4 h-4" />
+                <span className="flex items-center gap-2">
+                  <Icon className="w-4 h-4 shrink-0" />
                   <span>{item.label}</span>
                 </span>
                 {item.badge !== undefined && item.badge > 0 && (
@@ -785,7 +790,7 @@ export function SuperAdminDashboard() {
         </aside>
 
         {/* Main Workspace */}
-        <main className="lg:col-span-9 space-y-6">
+        <main className="lg:col-span-9 space-y-6 min-w-0">
           {loading ? (
             <div className="h-72 rounded-2xl border border-stone-200 bg-white animate-pulse" />
           ) : (
@@ -840,7 +845,7 @@ export function SuperAdminDashboard() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
                     {[
                       { label: 'Total Revenue', value: `₹${kpis.totalRevenue}` },
                       { label: 'Pending Payments', value: kpis.pendingPayments },
@@ -853,10 +858,10 @@ export function SuperAdminDashboard() {
                     ].map((stat) => (
                       <div
                         key={stat.label}
-                        className="rounded-2xl border border-stone-200 bg-white p-5 space-y-1"
+                        className="rounded-2xl border border-stone-200 bg-white p-3.5 sm:p-5 space-y-1 min-w-0"
                       >
-                        <div className="text-xs text-stone-500 font-medium">{stat.label}</div>
-                        <div className="font-serif-romantic text-2xl sm:text-3xl font-bold text-stone-950 tabular-nums">
+                        <div className="text-[11px] sm:text-xs text-stone-500 font-medium leading-snug">{stat.label}</div>
+                        <div className="font-serif-romantic text-xl sm:text-3xl font-bold text-stone-950 tabular-nums">
                           {stat.value}
                         </div>
                       </div>
@@ -864,7 +869,7 @@ export function SuperAdminDashboard() {
                   </div>
 
                   {/* Quick Pending Payments Queue */}
-                  <div className="rounded-2xl border border-stone-200 bg-white p-6 space-y-4">
+                  <div className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-4">
                     <div className="flex items-center justify-between">
                       <h2 className="font-serif-romantic text-lg font-bold text-stone-950">
                         Payments Awaiting Verification
@@ -1085,14 +1090,14 @@ export function SuperAdminDashboard() {
                       Order Management
                     </h1>
                     <div className="flex flex-wrap items-center gap-2">
-                      <div className="relative">
+                      <div className="relative flex-1 sm:flex-initial">
                         <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
                           value={orderSearch}
                           onChange={(e) => setOrderSearch(e.target.value)}
                           placeholder="Search code, customer, partner..."
-                          className="pl-8 pr-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                          className="pl-8 pr-3 py-2 rounded-xl border border-stone-300 bg-white text-xs w-full sm:w-56"
                         />
                       </div>
                       <select
@@ -1111,7 +1116,7 @@ export function SuperAdminDashboard() {
                   </div>
 
                   <div className="rounded-2xl border border-stone-200 bg-white overflow-x-auto">
-                    <table className="w-full text-left text-xs sm:text-sm">
+                    <table className="w-full min-w-[680px] text-left text-xs sm:text-sm">
                       <thead className="border-b border-stone-200 text-[11px] uppercase text-stone-500">
                         <tr>
                           <th className="py-3 px-4">Order</th>
@@ -1186,14 +1191,14 @@ export function SuperAdminDashboard() {
                     <h1 className="font-serif-romantic text-2xl font-bold text-stone-950">
                       Customer Management
                     </h1>
-                    <div className="relative">
+                    <div className="relative w-full sm:w-auto">
                       <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={customerSearch}
                         onChange={(e) => setCustomerSearch(e.target.value)}
                         placeholder="Search customer name, phone, email..."
-                        className="pl-8 pr-3 py-2 rounded-xl border border-stone-300 bg-white text-xs w-64"
+                        className="pl-8 pr-3 py-2 rounded-xl border border-stone-300 bg-white text-xs w-full sm:w-64"
                       />
                     </div>
                   </div>
@@ -1210,7 +1215,7 @@ export function SuperAdminDashboard() {
                         return (
                           <div
                             key={cust.uid}
-                            className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3"
+                            className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 space-y-3"
                           >
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                               <div>
@@ -1280,12 +1285,12 @@ export function SuperAdminDashboard() {
                                 {custOrders.map((o) => (
                                   <div
                                     key={o.id}
-                                    className="flex items-center justify-between p-2.5 rounded-lg bg-stone-50"
+                                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 p-2.5 rounded-lg bg-stone-50"
                                   >
-                                    <span>
+                                    <span className="break-words">
                                       <strong className="font-mono">{o.orderCode}</strong> — {o.categoryName} ({o.packageName}) for {o.partnerName}
                                     </span>
-                                    <span className="font-semibold tabular-nums">
+                                    <span className="font-semibold tabular-nums shrink-0">
                                       ₹{o.amount} • {o.paymentStatus}
                                     </span>
                                   </div>
@@ -1511,7 +1516,7 @@ export function SuperAdminDashboard() {
               {/* F. PACKAGES & TEMPLATES */}
               {activeTab === 'packages' && (
                 <div className="space-y-6">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <h1 className="font-serif-romantic text-2xl font-bold text-stone-950">
                       Pricing Packages & Surprise Templates
                     </h1>
@@ -1531,7 +1536,7 @@ export function SuperAdminDashboard() {
                           features: ['Custom love letter & photo clothesline', 'Private sharing link'],
                         })
                       }
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-xs font-semibold cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
                       <span>Add Package</span>
@@ -1541,7 +1546,7 @@ export function SuperAdminDashboard() {
                   {pkgForm && (
                     <form
                       onSubmit={handleSavePackage}
-                      className="rounded-2xl border border-stone-300 bg-white p-6 space-y-4"
+                      className="rounded-2xl border border-stone-300 bg-white p-4 sm:p-6 space-y-4"
                     >
                       <h2 className="font-serif-romantic text-lg font-bold">
                         {pkgForm.id ? 'Edit Package' : 'Create Package'}
@@ -1653,7 +1658,7 @@ export function SuperAdminDashboard() {
                               className="w-full px-3 py-1.5 rounded-lg border border-stone-300 bg-white"
                             />
                           </div>
-                          <label className="flex items-center gap-2 font-medium cursor-pointer pt-4">
+                          <label className="flex items-center gap-2 font-medium cursor-pointer pt-1 sm:pt-4">
                             <input
                               type="checkbox"
                               checked={pkgForm.enable3DScenes !== false}
@@ -1663,7 +1668,7 @@ export function SuperAdminDashboard() {
                             />
                             <span>Enable 3D Heart & Starlight Scenes</span>
                           </label>
-                          <label className="flex items-center gap-2 font-medium cursor-pointer pt-4">
+                          <label className="flex items-center gap-2 font-medium cursor-pointer pt-1 sm:pt-4">
                             <input
                               type="checkbox"
                               checked={pkgForm.enableVoiceNotes !== false}
@@ -1792,7 +1797,7 @@ export function SuperAdminDashboard() {
               {activeTab === 'settings' && settingsDraft && (
                 <form
                   onSubmit={handleSaveSettings}
-                  className="rounded-2xl border border-stone-200 bg-white p-6 space-y-6"
+                  className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-6"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
@@ -2052,7 +2057,7 @@ export function SuperAdminDashboard() {
                       </div>
                     ) : (
                       <div className="rounded-2xl border border-stone-200 bg-white overflow-x-auto">
-                        <table className="w-full text-left text-xs">
+                        <table className="w-full min-w-[600px] text-left text-xs">
                           <thead className="border-b border-stone-200 uppercase text-stone-500">
                             <tr>
                               <th className="py-3 px-4">Project</th>
@@ -2119,18 +2124,18 @@ export function SuperAdminDashboard() {
                   </div>
 
                   {/* Immutable Activity Logs */}
-                  <div className="rounded-2xl border border-stone-200 bg-white p-6 space-y-3">
+                  <div className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-3">
                     <h2 className="font-serif-romantic text-lg font-bold text-stone-950">
                       Platform Activity Logs ({activityLogs.length})
                     </h2>
                     <div className="max-h-96 overflow-y-auto divide-y divide-stone-100 text-xs">
                       {activityLogs.map((log) => (
-                        <div key={log.id} className="py-2.5 flex items-start justify-between gap-4">
-                          <div>
-                            <span className="font-mono font-bold text-stone-800">{log.action}</span>
+                        <div key={log.id} className="py-2.5 flex flex-col sm:flex-row sm:items-start justify-between gap-1 sm:gap-4">
+                          <div className="min-w-0">
+                            <span className="font-mono font-bold text-stone-800 break-words">{log.action}</span>
                             <span className="text-stone-500 ml-2">({log.actorRole})</span>
                             {log.details && (
-                              <p className="text-stone-600 mt-0.5">{log.details}</p>
+                              <p className="text-stone-600 mt-0.5 break-words">{log.details}</p>
                             )}
                           </div>
                           <span className="text-stone-400 tabular-nums shrink-0">
@@ -2155,14 +2160,15 @@ export function SuperAdminDashboard() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-lg w-full bg-white rounded-2xl p-4 space-y-3"
+            className="max-w-lg w-full max-h-[90dvh] overflow-y-auto bg-white rounded-2xl p-4 space-y-3"
           >
             <div className="flex items-center justify-between">
               <span className="text-sm font-bold">Uploaded Payment Screenshot</span>
               <button
                 type="button"
+                aria-label="Close payment screenshot"
                 onClick={() => setPreviewProofUrl(null)}
-                className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2184,7 +2190,7 @@ export function SuperAdminDashboard() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-lg w-full bg-white rounded-2xl border border-stone-200 p-6 space-y-4 shadow-xl"
+            className="max-w-lg w-full max-h-[90dvh] overflow-y-auto bg-white rounded-2xl border border-stone-200 p-5 sm:p-6 space-y-4 shadow-xl"
           >
             <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
               {issuedLinkModal.title}

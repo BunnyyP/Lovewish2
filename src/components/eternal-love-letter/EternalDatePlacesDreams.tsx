@@ -177,7 +177,7 @@ export function EternalDateCounterSection({ config }: EternalDateCounterSectionP
             </div>
 
             <div className="p-4 rounded-2xl bg-[#FBF4E8] border border-[#E6D7C3] space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold text-[#5B0E24]">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs font-semibold text-[#5B0E24]">
                 <span>Year {stats.nextAnniversaryNumber} Anniversary Countdown</span>
                 <span className="tabular-nums text-[#881337]">
                   {stats.daysUntilNextAnniversary === 0
@@ -296,16 +296,16 @@ export function EternalMemoryMapSection({ config }: EternalMemoryMapSectionProps
           {/* Interactive SVG Heirloom Map */}
           <div className="lg:col-span-7 rounded-3xl bg-[#F4E9D6] border border-[#D4B88C] shadow-[0_20px_50px_rgba(74,14,34,0.1)] p-3 sm:p-4 flex flex-col justify-between relative overflow-hidden">
             {/* Map Zoom Controls */}
-            <div className="flex items-center justify-between gap-2 mb-2 px-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
               <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#6B4E42]">
                 Interactive Atlas • {places.length} Memory Pins
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.max(1, Number((z - 0.35).toFixed(2))))}
                   aria-label="Zoom out map"
-                  className="p-2 rounded-lg bg-[#FFFDF9] border border-[#DFC9A6] text-[#5B0E24] hover:bg-[#FAF2E6] cursor-pointer"
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-[#FFFDF9] border border-[#DFC9A6] text-[#5B0E24] hover:bg-[#FAF2E6] cursor-pointer"
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
@@ -313,7 +313,7 @@ export function EternalMemoryMapSection({ config }: EternalMemoryMapSectionProps
                   type="button"
                   onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.35).toFixed(2))))}
                   aria-label="Zoom in map"
-                  className="p-2 rounded-lg bg-[#FFFDF9] border border-[#DFC9A6] text-[#5B0E24] hover:bg-[#FAF2E6] cursor-pointer"
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-[#FFFDF9] border border-[#DFC9A6] text-[#5B0E24] hover:bg-[#FAF2E6] cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -324,7 +324,7 @@ export function EternalMemoryMapSection({ config }: EternalMemoryMapSectionProps
                     setPan({ x: 0, y: 0 });
                   }}
                   aria-label="Reset map view"
-                  className="p-2 rounded-lg bg-[#FFFDF9] border border-[#DFC9A6] text-[#5B0E24] hover:bg-[#FAF2E6] cursor-pointer"
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-[#FFFDF9] border border-[#DFC9A6] text-[#5B0E24] hover:bg-[#FAF2E6] cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </button>

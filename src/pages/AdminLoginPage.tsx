@@ -99,7 +99,7 @@ export function AdminLoginPage() {
           <span>Return to LoveWish Website</span>
         </button>
 
-        <div className="rounded-2xl border border-stone-800 bg-[#1C181A] p-7 sm:p-8 shadow-2xl space-y-6">
+        <div className="rounded-2xl border border-stone-800 bg-[#1C181A] p-5 sm:p-8 shadow-2xl space-y-6">
           <div className="text-center space-y-2">
             <div className="w-12 h-12 rounded-2xl bg-rose-900/50 border border-rose-700/60 text-rose-300 flex items-center justify-center mx-auto">
               <ShieldCheck className="w-6 h-6" />
@@ -162,7 +162,7 @@ export function AdminLoginPage() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  className="w-full min-h-[44px] py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <Lock className="w-4 h-4" />
                   <span>
@@ -189,7 +189,7 @@ export function AdminLoginPage() {
                 type="button"
                 disabled={googleLoading}
                 onClick={handleGoogleAdminSignIn}
-                className="w-full py-2.5 px-4 rounded-xl border border-stone-700 hover:bg-stone-800 text-stone-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-stone-700 hover:bg-stone-800 text-stone-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 <Mail className="w-4 h-4 text-rose-400" />
                 <span>

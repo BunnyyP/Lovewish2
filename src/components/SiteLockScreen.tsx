@@ -80,7 +80,7 @@ export function SiteLockScreen({
   return (
     <div
       id="site-lock-screen"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gradient-to-br from-rose-950 via-stone-900 to-purple-950 text-stone-100 overflow-hidden select-none"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gradient-to-br from-rose-950 via-stone-900 to-purple-950 text-stone-100 overflow-x-hidden overflow-y-auto select-none"
     >
       {/* Ambient background glowing circles */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
@@ -192,8 +192,9 @@ export function SiteLockScreen({
               />
               <button
                 type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-stone-400 hover:text-stone-200 transition-colors cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-stone-400 hover:text-stone-200 transition-colors cursor-pointer"
                 title={showPassword ? 'Hide password' : 'Show password'}
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4 text-stone-400" />}

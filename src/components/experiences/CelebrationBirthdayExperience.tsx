@@ -2436,14 +2436,14 @@ export function CelebrationBirthdayExperience({
 
           {/* Sticky 3-Zone Celebration Top Bar */}
           <header className="sticky top-0 z-30 bg-[#FFF8F0]/92 backdrop-blur-md border-b border-[#F97316]/20">
-            <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+            <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-8">
               <a
                 href="#bday-film"
                 onClick={(e) => {
                   e.preventDefault();
                   scrollToSection('bday-film');
                 }}
-                className="font-handwriting text-2xl sm:text-3xl text-[#C2410C] whitespace-nowrap shrink-0"
+                className="font-handwriting text-xl sm:text-3xl text-[#C2410C] truncate max-w-[175px] sm:max-w-none"
               >
                 Happy Birthday, {personalized.recipient}
               </a>
@@ -2474,7 +2474,7 @@ export function CelebrationBirthdayExperience({
                     sound.playCelebrationPop();
                     fireFireworks();
                   }}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] hover:opacity-95 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 shadow-sm min-h-[38px]"
+                  className="px-3 sm:px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] hover:opacity-95 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 shadow-sm min-h-[38px]"
                 >
                   Launch Fireworks
                 </button>
@@ -2613,7 +2613,7 @@ export function CelebrationBirthdayExperience({
 
                   {/* Tier 1 */}
                   <div
-                    className={`w-52 sm:w-64 h-16 rounded-t-2xl bg-gradient-to-r ${flavorMeta.frosting} border-t-4 border-white shadow-md relative flex items-center justify-center`}
+                    className={`w-52 max-w-full sm:w-64 h-16 rounded-t-2xl bg-gradient-to-r ${flavorMeta.frosting} border-t-4 border-white shadow-md relative flex items-center justify-center`}
                   >
                     <svg
                       className="absolute -top-1 left-0 right-0 w-full h-5"
@@ -2633,7 +2633,7 @@ export function CelebrationBirthdayExperience({
 
                   {/* Tier 2 */}
                   <div
-                    className={`w-64 sm:w-80 h-20 rounded-t-xl bg-gradient-to-r ${flavorMeta.frosting} border-t-2 border-white shadow-lg flex items-center justify-center`}
+                    className={`w-64 max-w-full sm:w-80 h-20 rounded-t-xl bg-gradient-to-r ${flavorMeta.frosting} border-t-2 border-white shadow-lg flex items-center justify-center`}
                   >
                     <span
                       className="text-sm font-bold text-[#3D0A24] bg-white/85 px-4 py-1 rounded-xl"
@@ -2644,7 +2644,7 @@ export function CelebrationBirthdayExperience({
                   </div>
 
                   {/* Gold Pedestal */}
-                  <div className="w-72 sm:w-96 h-4 rounded-full bg-gradient-to-r from-[#E8A23D] via-[#FFECBA] to-[#E8A23D] border border-[#D4912A] shadow-md" />
+                  <div className="w-72 max-w-full sm:w-96 h-4 rounded-full bg-gradient-to-r from-[#E8A23D] via-[#FFECBA] to-[#E8A23D] border border-[#D4912A] shadow-md" />
                   <div className="w-24 h-4 bg-gradient-to-b from-[#E8A23D] to-[#C88424] rounded-b-lg border-x border-b border-[#B5741B]" />
                 </div>
 
@@ -2804,7 +2804,7 @@ export function CelebrationBirthdayExperience({
                   fireHeartConfetti();
                   setTimeout(() => fireFireworks(), 300);
                 }}
-                className="mx-auto w-72 rounded-3xl bg-gradient-to-br from-[#FF2E63] via-[#F97316] to-[#F59E0B] p-8 text-white shadow-2xl cursor-pointer hover:scale-[1.02] transition-transform flex flex-col items-center gap-4 border border-[#FCD34D]/50"
+                className="mx-auto w-72 max-w-full rounded-3xl bg-gradient-to-br from-[#FF2E63] via-[#F97316] to-[#F59E0B] p-8 text-white shadow-2xl cursor-pointer hover:scale-[1.02] transition-transform flex flex-col items-center gap-4 border border-[#FCD34D]/50"
               >
                 <div className="w-16 h-16 rounded-2xl bg-white/20 flex items-center justify-center">
                   <Gift className="w-9 h-9" />
@@ -2821,9 +2821,9 @@ export function CelebrationBirthdayExperience({
               <motion.div
                 initial={{ opacity: 0, scale: 0.94 }}
                 animate={{ opacity: 1, scale: 1 }}
-                className="rounded-3xl bg-[#FFFCF9] border-2 border-[#E8A23D]/45 shadow-xl p-6 sm:p-8 text-left space-y-5"
+                className="rounded-3xl bg-[#FFFCF9] border-2 border-[#E8A23D]/45 shadow-xl p-5 sm:p-8 text-left space-y-5"
               >
-                <div className="flex items-center justify-between gap-2 border-b border-[#D4235C]/15 pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4235C]/15 pb-3">
                   <span
                     className="text-xl font-bold text-[#A80F43]"
                     style={{ fontFamily: '"Fraunces", Georgia, serif' }}
@@ -2833,7 +2833,7 @@ export function CelebrationBirthdayExperience({
                   <button
                     type="button"
                     onClick={() => setGiftOpened(false)}
-                    className="text-xs font-semibold text-[#7A4A55] hover:text-[#3A1422] cursor-pointer"
+                    className="text-xs font-semibold text-[#7A4A55] hover:text-[#3A1422] cursor-pointer min-h-[36px] shrink-0"
                   >
                     Wrap Again
                   </button>
@@ -2914,7 +2914,7 @@ export function CelebrationBirthdayExperience({
                 {config.loveLetterBody}
               </p>
 
-              <div className="pt-4 border-t border-[#D4235C]/15 flex items-center justify-between text-sm">
+              <div className="pt-4 border-t border-[#D4235C]/15 flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="text-[#7A4A55]">With birthday warmth,</span>
                 <span className="font-handwriting text-3xl text-[#A80F43]">
                   {personalized.sender || 'With Love'}
@@ -2943,14 +2943,14 @@ export function CelebrationBirthdayExperience({
                     </button>
                   </form>
                 ) : (
-                  <div className="p-3.5 rounded-xl bg-[#FFF3EB] border border-[#D4235C]/20 flex items-center justify-between gap-3 text-sm text-[#3A1422]">
-                    <span>
+                  <div className="p-3.5 rounded-xl bg-[#FFF3EB] border border-[#D4235C]/20 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 text-sm text-[#3A1422]">
+                    <span className="break-words min-w-0">
                       Wish sealed: <strong className="italic">“{wishInput}”</strong>
                     </span>
                     <button
                       type="button"
                       onClick={() => setWishSaved(false)}
-                      className="text-xs font-semibold underline text-[#A80F43] cursor-pointer"
+                      className="text-xs font-semibold underline text-[#A80F43] cursor-pointer shrink-0"
                     >
                       Edit
                     </button>
@@ -3231,14 +3231,15 @@ export function CelebrationBirthdayExperience({
 
           {/* Owner Studio Trigger */}
           {!readOnlyRecipient && onOpenCustomizer && (
-            <div className="fixed bottom-5 left-5 z-40">
+            <div className="fixed bottom-3 left-3 sm:bottom-5 sm:left-5 z-40">
               <button
                 type="button"
                 onClick={onOpenCustomizer}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-gradient-to-r from-[#D4235C] to-[#A80F43] text-white text-xs font-semibold shadow-lg cursor-pointer min-h-[44px]"
+                className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full bg-gradient-to-r from-[#D4235C] to-[#A80F43] text-white text-xs font-semibold shadow-lg cursor-pointer min-h-[40px] sm:min-h-[44px]"
               >
-                <Wand2 className="w-4 h-4" />
-                <span>Customize Celebration</span>
+                <Wand2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="sm:hidden">Customize</span>
+                <span className="hidden sm:inline">Customize Celebration</span>
               </button>
             </div>
           )}

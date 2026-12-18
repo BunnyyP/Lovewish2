@@ -208,8 +208,8 @@ export function OurForeverStoryExperience({
       />
       {/* Editorial Top Bar */}
       <header className="sticky top-0 z-30 bg-[#F4FBF7]/92 backdrop-blur-md border-b border-[#059669]/20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <span className="font-cormorant text-lg font-bold text-[#065F46] whitespace-nowrap shrink-0">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <span className="font-cormorant text-base sm:text-lg font-bold text-[#065F46] truncate max-w-[175px] sm:max-w-none">
             {monogram} · Our Forever Story
           </span>
           <nav className="hidden md:flex items-center gap-6 text-xs uppercase tracking-[0.16em] text-[#0F5132] font-semibold">
@@ -222,10 +222,11 @@ export function OurForeverStoryExperience({
           <button
             type="button"
             onClick={() => setHasEntered(false)}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#065F46] hover:text-[#B45309] cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#065F46] hover:text-[#B45309] cursor-pointer whitespace-nowrap shrink-0 min-h-[38px]"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Replay Envelope</span>
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+            <span className="sm:hidden">Replay</span>
+            <span className="hidden sm:inline">Replay Envelope</span>
           </button>
         </div>
       </header>
@@ -350,12 +351,12 @@ export function OurForeverStoryExperience({
                   </p>
                 </div>
 
-                <div className="pt-4 border-t border-[#A7F3D0] flex items-center justify-between text-xs">
+                <div className="pt-4 border-t border-[#A7F3D0] flex flex-wrap items-center justify-between gap-2 text-xs">
                   <button
                     type="button"
                     disabled={activeStageIdx === 0}
                     onClick={() => setActiveStageIdx((p) => Math.max(0, p - 1))}
-                    className="font-semibold text-[#065F46] hover:text-[#043927] disabled:opacity-40 cursor-pointer"
+                    className="min-h-[40px] flex items-center font-semibold text-[#065F46] hover:text-[#043927] disabled:opacity-40 cursor-pointer"
                   >
                     Previous Milestone
                   </button>
@@ -366,7 +367,7 @@ export function OurForeverStoryExperience({
                     type="button"
                     disabled={activeStageIdx === timeline.length - 1}
                     onClick={() => setActiveStageIdx((p) => Math.min(timeline.length - 1, p + 1))}
-                    className="font-semibold text-[#B45309] hover:text-[#043927] disabled:opacity-40 cursor-pointer"
+                    className="min-h-[40px] flex items-center font-semibold text-[#B45309] hover:text-[#043927] disabled:opacity-40 cursor-pointer"
                   >
                     Next Milestone
                   </button>
@@ -481,7 +482,7 @@ export function OurForeverStoryExperience({
             {config.loveLetterBody}
           </p>
 
-          <div className="pt-5 border-t border-[#D1FAE5] flex items-center justify-between">
+          <div className="pt-5 border-t border-[#D1FAE5] flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs uppercase tracking-widest text-[#047857]">Forever Yours</span>
             <span className="font-cormorant italic text-3xl font-bold text-[#B45309]">
               {config.senderName}
@@ -689,14 +690,15 @@ export function OurForeverStoryExperience({
 
       {/* Owner Studio Trigger */}
       {!readOnlyRecipient && onOpenCustomizer && (
-        <div className="fixed bottom-5 left-5 z-40">
+        <div className="fixed bottom-3 left-3 sm:bottom-5 sm:left-5 z-40">
           <button
             type="button"
             onClick={onOpenCustomizer}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-gradient-to-r from-[#064E3B] to-[#047857] text-[#FDE68A] border border-[#D4AF37]/50 text-xs font-semibold shadow-lg cursor-pointer min-h-[44px]"
+            className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full bg-gradient-to-r from-[#064E3B] to-[#047857] text-[#FDE68A] border border-[#D4AF37]/50 text-xs font-semibold shadow-lg cursor-pointer min-h-[40px] sm:min-h-[44px]"
           >
-            <Wand2 className="w-4 h-4" />
-            <span>Customize Story Book</span>
+            <Wand2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="sm:hidden">Customize</span>
+            <span className="hidden sm:inline">Customize Story Book</span>
           </button>
         </div>
       )}

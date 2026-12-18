@@ -197,11 +197,11 @@ export function LandingPage() {
               {heroSubtitle}
             </p>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => navigateTo('/order')}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-gradient-to-r from-rose-600 via-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white text-sm font-semibold shadow-lg shadow-rose-950/50 transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.99]"
+                className="inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-3.5 rounded-xl bg-gradient-to-r from-rose-600 via-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white text-sm font-semibold shadow-lg shadow-rose-950/50 transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.99] w-full sm:w-auto min-h-[44px]"
               >
                 <span>Create Your Surprise</span>
                 <ArrowRight className="w-4 h-4" />
@@ -211,7 +211,7 @@ export function LandingPage() {
                 onClick={() => {
                   document.getElementById('categories')?.scrollIntoView({ behavior: 'smooth' });
                 }}
-                className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 backdrop-blur-md text-white text-sm font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 backdrop-blur-md text-white text-sm font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 flex-1 sm:flex-none min-h-[44px]"
               >
                 <Play className="w-4 h-4 text-amber-300 fill-amber-300" />
                 <span>Explore the 4 Themes</span>
@@ -219,18 +219,18 @@ export function LandingPage() {
               <PWAInstallButton variant="hero" />
             </div>
 
-            <div className="pt-5 grid grid-cols-3 gap-4 border-t border-white/15 max-w-lg">
-              <div>
-                <div className="font-fraunces text-2xl font-bold text-amber-200 tabular-nums">4</div>
-                <div className="text-xs text-rose-100/75 mt-0.5">Core Categories</div>
+            <div className="pt-5 grid grid-cols-3 gap-2.5 sm:gap-4 border-t border-white/15 max-w-lg">
+              <div className="min-w-0">
+                <div className="font-fraunces text-xl sm:text-2xl font-bold text-amber-200 tabular-nums">4</div>
+                <div className="text-[11px] sm:text-xs text-rose-100/75 mt-0.5">Core Categories</div>
               </div>
-              <div>
-                <div className="font-fraunces text-2xl font-bold text-amber-200 tabular-nums">4</div>
-                <div className="text-xs text-rose-100/75 mt-0.5">Animated Worlds</div>
+              <div className="min-w-0">
+                <div className="font-fraunces text-xl sm:text-2xl font-bold text-amber-200 tabular-nums">4</div>
+                <div className="text-[11px] sm:text-xs text-rose-100/75 mt-0.5">Animated Worlds</div>
               </div>
-              <div>
-                <div className="font-fraunces text-2xl font-bold text-amber-200 tabular-nums">100%</div>
-                <div className="text-xs text-rose-100/75 mt-0.5">Private Share Links</div>
+              <div className="min-w-0">
+                <div className="font-fraunces text-xl sm:text-2xl font-bold text-amber-200 tabular-nums">100%</div>
+                <div className="text-[11px] sm:text-xs text-rose-100/75 mt-0.5">Private Share Links</div>
               </div>
             </div>
           </motion.div>
@@ -244,8 +244,8 @@ export function LandingPage() {
           >
             <div className="relative rounded-3xl overflow-hidden border border-white/15 bg-[#1B0A12]/80 backdrop-blur-xl shadow-2xl flex flex-col w-full">
               {/* Live World Switcher Bar */}
-              <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 overflow-x-auto">
-                <div className="flex items-center gap-1.5">
+              <div className="px-3.5 sm:px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar max-w-full">
                   {HERO_VIDEO_WORLDS.map((world, index) => {
                     const active = index === activeHeroWorld;
                     return (
@@ -253,7 +253,7 @@ export function LandingPage() {
                         key={world.slug}
                         type="button"
                         onClick={() => setActiveHeroWorld(index)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
+                        className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 min-h-[34px] ${
                           active
                             ? 'bg-gradient-to-r from-rose-600 to-amber-600 text-white shadow-sm'
                             : 'text-rose-100/75 hover:text-white hover:bg-white/10'
@@ -267,7 +267,7 @@ export function LandingPage() {
                 <button
                   type="button"
                   onClick={() => navigateTo(`/demo/${encodeURIComponent(currentHeroWorld.slug)}`)}
-                  className="text-xs font-semibold text-amber-200 hover:text-amber-100 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="text-xs font-semibold text-amber-200 hover:text-amber-100 whitespace-nowrap shrink-0 cursor-pointer ml-auto"
                 >
                   Open Demo →
                 </button>
@@ -316,22 +316,22 @@ export function LandingPage() {
               </div>
 
               {/* Feature Strip */}
-              <div className="p-4 sm:p-5 bg-[#190810] border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs text-rose-100/85">
-                <div className="flex items-center gap-2 font-medium whitespace-nowrap">
+              <div className="p-3.5 sm:p-5 bg-[#190810] border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 text-[11px] sm:text-xs text-rose-100/85">
+                <div className="flex items-center gap-2 font-medium min-w-0">
                   <Music className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span>Custom Music</span>
+                  <span className="truncate">Custom Music</span>
                 </div>
-                <div className="flex items-center gap-2 font-medium whitespace-nowrap">
+                <div className="flex items-center gap-2 font-medium min-w-0">
                   <Camera className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span>Photo Booth</span>
+                  <span className="truncate">Photo Booth</span>
                 </div>
-                <div className="flex items-center gap-2 font-medium whitespace-nowrap">
+                <div className="flex items-center gap-2 font-medium min-w-0">
                   <Gift className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span>Bespoke Reveals</span>
+                  <span className="truncate">Bespoke Reveals</span>
                 </div>
-                <div className="flex items-center gap-2 font-medium whitespace-nowrap">
+                <div className="flex items-center gap-2 font-medium min-w-0">
                   <Lock className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span>Private Access</span>
+                  <span className="truncate">Private Access</span>
                 </div>
               </div>
             </div>
@@ -403,9 +403,9 @@ export function LandingPage() {
                     </div>
 
                     {/* Details */}
-                    <div className="p-6 space-y-4">
-                      <div className="flex items-center justify-between gap-3 text-xs text-[#6B5059]">
-                        <span className="truncate font-medium">{spec.themeSubtitle}</span>
+                    <div className="p-5 sm:p-6 space-y-4">
+                      <div className="flex items-center justify-between gap-3 text-xs text-[#6B5059] min-w-0">
+                        <span className="truncate min-w-0 font-medium">{spec.themeSubtitle}</span>
                         <div className="flex items-center gap-1.5 shrink-0" aria-label="Theme color palette">
                           {spec.paletteSwatches.map((hex) => (
                             <span
@@ -422,7 +422,7 @@ export function LandingPage() {
                       {cat.features && cat.features.length > 0 && (
                         <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-3 border-t border-rose-100 text-xs text-[#3C252D]">
                           {cat.features.slice(0, 4).map((feat) => (
-                            <li key={feat} className="flex items-center gap-2">
+                            <li key={feat} className="flex items-center gap-2 min-w-0">
                               <Check className="w-3.5 h-3.5 text-rose-700 shrink-0" />
                               <span className="truncate">{feat}</span>
                             </li>
@@ -432,18 +432,18 @@ export function LandingPage() {
                     </div>
                   </div>
 
-                  <div className="px-6 pb-6 pt-3 border-t border-rose-100/80 flex items-center gap-3">
+                  <div className="px-5 sm:px-6 pb-5 sm:pb-6 pt-3 border-t border-rose-100/80 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3">
                     <button
                       type="button"
                       onClick={() => navigateTo(`/order?category=${encodeURIComponent(cat.id)}`)}
-                      className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white text-xs font-semibold cursor-pointer transition-all duration-200 whitespace-nowrap shrink-0 shadow-xs"
+                      className="w-full sm:flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white text-xs font-semibold cursor-pointer transition-all duration-200 shadow-xs text-center"
                     >
                       Order Surprise
                     </button>
                     <button
                       type="button"
                       onClick={() => navigateTo(`/demo/${encodeURIComponent(cat.slug)}`)}
-                      className="py-2.5 px-4 rounded-xl border border-rose-200 hover:bg-rose-50 text-[#2B0D18] text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+                      className="w-full sm:w-auto min-h-[44px] py-2.5 px-4 rounded-xl border border-rose-200 hover:bg-rose-50 text-[#2B0D18] text-xs font-semibold cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5"
                     >
                       <Play className="w-3.5 h-3.5 text-rose-700 fill-rose-700" />
                       <span>Preview Experience</span>
@@ -495,7 +495,7 @@ export function LandingPage() {
 
                   <p className="text-sm text-[#5C444D] leading-relaxed">{pkg.description}</p>
 
-                  <div className="pt-2 pb-4 border-b border-rose-100 flex items-baseline gap-1.5">
+                  <div className="pt-2 pb-4 border-b border-rose-100 flex flex-wrap items-baseline gap-1.5">
                     <span className="font-fraunces text-4xl font-bold text-[#2B0D18] tabular-nums">
                       ₹{pkg.price}
                     </span>
@@ -533,7 +533,7 @@ export function LandingPage() {
                 <button
                   type="button"
                   onClick={() => navigateTo(`/order?package=${encodeURIComponent(pkg.id)}`)}
-                  className={`mt-7 w-full py-3 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-200 whitespace-nowrap ${
+                  className={`mt-7 w-full min-h-[44px] py-3 px-4 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-200 ${
                     pkg.isPopular
                       ? 'bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white shadow-sm'
                       : 'bg-[#2B0D18] hover:bg-[#3F1324] text-white'
@@ -684,20 +684,20 @@ export function LandingPage() {
             </div>
           </div>
 
-          <div className="space-y-2.5 text-sm">
+          <div className="space-y-2.5 text-sm min-w-0">
             <div className="font-semibold text-[#2B0D18]">Customer Support</div>
-            <div className="flex items-center gap-2 text-[#5C444D]">
-              <Mail className="w-4 h-4 text-rose-700" />
-              <span>{settings?.supportEmail || 'support@lovewish.in'}</span>
+            <div className="flex items-center gap-2 text-[#5C444D] min-w-0">
+              <Mail className="w-4 h-4 text-rose-700 shrink-0" />
+              <span className="break-all">{settings?.supportEmail || 'support@lovewish.in'}</span>
             </div>
-            <div className="flex items-center gap-2 text-[#5C444D]">
-              <Phone className="w-4 h-4 text-rose-700" />
-              <span className="tabular-nums">{settings?.supportPhone || '+91 98765 43210'}</span>
+            <div className="flex items-center gap-2 text-[#5C444D] min-w-0">
+              <Phone className="w-4 h-4 text-rose-700 shrink-0" />
+              <span className="tabular-nums break-words">{settings?.supportPhone || '+91 98765 43210'}</span>
             </div>
             {settings?.whatsappNumber && (
-              <div className="flex items-center gap-2 text-[#5C444D]">
-                <MessageCircle className="w-4 h-4 text-emerald-700" />
-                <span className="tabular-nums">WhatsApp Support: +{settings.whatsappNumber}</span>
+              <div className="flex items-center gap-2 text-[#5C444D] min-w-0">
+                <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span className="tabular-nums break-words">WhatsApp Support: +{settings.whatsappNumber}</span>
               </div>
             )}
           </div>

@@ -146,7 +146,7 @@ export function AudioController({ config }: AudioControllerProps) {
   };
 
   return (
-    <div className="fixed bottom-5 right-5 z-40 flex items-center gap-2">
+    <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 flex items-center gap-1.5 sm:gap-2">
       {/* Background YouTube Audio Player with active dimensions so browsers don't throttle audio */}
       {isYouTube && youtubeId && (
         <div className="fixed -bottom-96 -right-96 w-64 h-36 opacity-0 pointer-events-none z-[-50] overflow-hidden">
@@ -167,7 +167,7 @@ export function AudioController({ config }: AudioControllerProps) {
         type="button"
         onClick={toggleMusic}
         title={isPlaying ? 'Pause music' : 'Play music'}
-        className={`group flex items-center gap-2.5 px-4 py-2.5 rounded-full backdrop-blur-md shadow-lg border transition-all duration-300 cursor-pointer ${
+        className={`group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-4 sm:py-2.5 min-h-[40px] rounded-full backdrop-blur-md shadow-lg border transition-all duration-300 cursor-pointer ${
           isPlaying
             ? 'bg-rose-900/85 text-rose-100 border-rose-400/40 shadow-rose-500/20'
             : 'bg-stone-900/85 text-stone-300 border-stone-700/50 hover:bg-stone-800'
@@ -190,12 +190,12 @@ export function AudioController({ config }: AudioControllerProps) {
             <Music className="w-3.5 h-3.5 text-rose-400 shrink-0" />
           )}
           <span className="hidden sm:inline truncate">{getMusicLabel()}</span>
-          <span className="sm:hidden">{isPlaying ? 'Music On' : 'Music Off'}</span>
+          <span className="sm:hidden">{isPlaying ? 'Music' : 'Muted'}</span>
         </div>
 
         {/* Animated Sound Waves */}
         {isPlaying && (
-          <div className="flex items-end gap-0.5 h-3.5 ml-1 shrink-0">
+          <div className="flex items-end gap-0.5 h-3.5 ml-0.5 sm:ml-1 shrink-0">
             <span className="w-0.5 bg-rose-300 rounded-full animate-[flameFlicker_0.8s_infinite]" style={{ height: '70%' }} />
             <span className="w-0.5 bg-rose-400 rounded-full animate-[flameFlicker_1.1s_infinite_0.2s]" style={{ height: '100%' }} />
             <span className="w-0.5 bg-rose-300 rounded-full animate-[flameFlicker_0.9s_infinite_0.4s]" style={{ height: '50%' }} />
@@ -209,7 +209,8 @@ export function AudioController({ config }: AudioControllerProps) {
         type="button"
         onClick={() => sound.playSparkleChime()}
         title="Play Sparkle Chime"
-        className="p-2.5 rounded-full bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/30 backdrop-blur-md shadow-md transition-transform hover:scale-110 active:scale-95 cursor-pointer"
+        aria-label="Play Sparkle Chime"
+        className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/30 backdrop-blur-md shadow-md transition-transform hover:scale-110 active:scale-95 cursor-pointer"
       >
         <Sparkles className="w-4 h-4" />
       </button>
