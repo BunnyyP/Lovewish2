@@ -61,7 +61,10 @@ export function SiteLockScreen({
       sound.playSparkleChime();
       fireHeartConfetti();
       try {
-        sessionStorage.setItem('romantic_site_unlocked', 'true');
+        sessionStorage.setItem(
+          shareId ? `lovewish_unlocked_${shareId}` : 'romantic_site_unlocked',
+          'true'
+        );
       } catch {}
       setTimeout(() => {
         setIsSubmitting(false);

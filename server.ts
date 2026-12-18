@@ -5,13 +5,17 @@ import fs from "fs";
 import crypto from "crypto";
 import { createServer as createViteServer } from "vite";
 
-// Load Firebase client config (non-secret public config used for Identity Toolkit token lookup)
+// Load Firebase client config (non-secret public config used for Identity Toolkit & public Firestore REST reads)
 const FIREBASE_CONFIG_PATH = path.join(process.cwd(), "firebase-applet-config.json");
 let FIREBASE_API_KEY = "";
+let FIREBASE_PROJECT_ID = "";
+let FIREBASE_DATABASE_ID = "(default)";
 if (fs.existsSync(FIREBASE_CONFIG_PATH)) {
   try {
     const parsed = JSON.parse(fs.readFileSync(FIREBASE_CONFIG_PATH, "utf-8"));
     FIREBASE_API_KEY = parsed.apiKey || "";
+    FIREBASE_PROJECT_ID = parsed.projectId || "";
+    FIREBASE_DATABASE_ID = parsed.firestoreDatabaseId || "(default)";
   } catch {
     // Ignore parse error
   }
@@ -19,6 +23,21 @@ if (fs.existsSync(FIREBASE_CONFIG_PATH)) {
 
 const ADMIN_OWNER_EMAIL = "cboydehradun@gmail.com";
 const ADMIN_OWNER_EMAILS = ["cboydehradun@gmail.com", "technochilde@gmail.com"];
+const SEED_BASELINE_ISO = "2025-01-01T00:00:00.000Z";
+
+function toEpochMs(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function sha256Hex(value: string): string {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
 
 // =========================================================================
 // CRYPTOGRAPHY & SESSION HELPERS (Zero hardcoded secrets, scrypt + HMAC)
@@ -124,6 +143,98 @@ async function verifyFirebaseIdTokenWithGoogle(idToken: string): Promise<{
       emailVerified: Boolean(user.emailVerified),
       displayName: user.displayName,
     };
+  } catch {
+    return null;
+  }
+}
+
+function parseFirestoreValue(val: any): any {
+  if (!val || typeof val !== "object") return undefined;
+  if ("nullValue" in val) return null;
+  if ("booleanValue" in val) return Boolean(val.booleanValue);
+  if ("integerValue" in val) return Number(val.integerValue);
+  if ("doubleValue" in val) return Number(val.doubleValue);
+  if ("timestampValue" in val) return String(val.timestampValue);
+  if ("stringValue" in val) return String(val.stringValue);
+  if ("arrayValue" in val) {
+    const values = Array.isArray(val.arrayValue?.values) ? val.arrayValue.values : [];
+    return values.map(parseFirestoreValue).filter((item: any) => item !== undefined);
+  }
+  if ("mapValue" in val) {
+    const fields = val.mapValue?.fields || {};
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(fields)) {
+      const parsed = parseFirestoreValue(v);
+      if (parsed !== undefined) out[k] = parsed;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function parseFirestoreDocument(docJson: any): Record<string, any> | null {
+  if (!docJson || typeof docJson !== "object" || !docJson.fields) return null;
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(docJson.fields)) {
+    const parsed = parseFirestoreValue(v);
+    if (parsed !== undefined) out[k] = parsed;
+  }
+  if (!out.updatedAt && docJson.updateTime) {
+    out.updatedAt = String(docJson.updateTime);
+  }
+  if (!out.createdAt && docJson.createTime) {
+    out.createdAt = String(docJson.createTime);
+  }
+  return out;
+}
+
+async function fetchPublicFirestoreDoc(
+  collectionPath: string,
+  docId: string
+): Promise<{ status: number; data: Record<string, any> | null }> {
+  if (!FIREBASE_PROJECT_ID || !FIREBASE_API_KEY) {
+    return { status: 0, data: null };
+  }
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      FIREBASE_PROJECT_ID
+    )}/databases/${encodeURIComponent(FIREBASE_DATABASE_ID)}/documents/${collectionPath}/${encodeURIComponent(
+      docId
+    )}?key=${encodeURIComponent(FIREBASE_API_KEY)}`;
+    const resp = await fetch(url, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) {
+      return { status: resp.status, data: null };
+    }
+    const json = await resp.json();
+    return { status: 200, data: parseFirestoreDocument(json) };
+  } catch {
+    return { status: 0, data: null };
+  }
+}
+
+async function fetchPublicFirestoreCollection(
+  collectionPath: string
+): Promise<Record<string, any>[] | null> {
+  if (!FIREBASE_PROJECT_ID || !FIREBASE_API_KEY) return null;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      FIREBASE_PROJECT_ID
+    )}/databases/${encodeURIComponent(
+      FIREBASE_DATABASE_ID
+    )}/documents/${collectionPath}?pageSize=50&key=${encodeURIComponent(FIREBASE_API_KEY)}`;
+    const resp = await fetch(url, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as any;
+    const docs = Array.isArray(json?.documents) ? json.documents : [];
+    return docs
+      .map(parseFirestoreDocument)
+      .filter((d: Record<string, any> | null): d is Record<string, any> => Boolean(d));
   } catch {
     return null;
   }
@@ -632,7 +743,22 @@ function buildInitialServerConfig(params: {
     sealedWishesHistory: [],
     mediaLibrary: [],
     experience: buildServerExperienceDefaults(normalizedSlug, recipient, sender, occasionDate),
+    customizationVersion: 1,
   };
+}
+
+function getConfigCustomizationVersion(cfg: any): number {
+  const v = Number(cfg?.customizationVersion);
+  return Number.isFinite(v) && v >= 1 ? Math.floor(v) : 1;
+}
+
+function isIncomingProjectNewer(existing: any, incoming: any): boolean {
+  const existingVer = getConfigCustomizationVersion(existing?.config);
+  const incomingVer = getConfigCustomizationVersion(incoming?.config);
+  if (incomingVer !== existingVer) {
+    return incomingVer > existingVer;
+  }
+  return toEpochMs(incoming?.updatedAt) > toEpochMs(existing?.updatedAt);
 }
 
 // =========================================================================
@@ -666,7 +792,7 @@ interface StoreData {
 }
 
 function createInitialSeedStore(): StoreData {
-  const now = new Date().toISOString();
+  const baseline = SEED_BASELINE_ISO;
   return {
     adminPasscodeHash: null,
     admins: [
@@ -675,14 +801,14 @@ function createInitialSeedStore(): StoreData {
         email: "cboydehradun@gmail.com",
         name: "Platform Owner",
         role: "super_admin",
-        createdAt: now,
+        createdAt: baseline,
       },
       {
         uid: "admin_technochilde",
         email: "technochilde@gmail.com",
         name: "Platform Owner",
         role: "super_admin",
-        createdAt: now,
+        createdAt: baseline,
       },
     ],
     users: [],
@@ -704,7 +830,7 @@ function createInitialSeedStore(): StoreData {
           "Poppable Wish Balloons, Gift Box & Personal Birthday Letter",
           "Photo Gallery, Photo Booth Strips, Voice Note & Vouchers",
         ],
-        updatedAt: now,
+        updatedAt: baseline,
       },
       {
         id: "cat_valentine",
@@ -723,7 +849,7 @@ function createInitialSeedStore(): StoreData {
           "Our Story Memory Book & Polaroid Gallery",
           "Our Places, Dreams & Vinyl Music Player",
         ],
-        updatedAt: now,
+        updatedAt: baseline,
       },
       {
         id: "cat_marriage_anniv",
@@ -742,7 +868,7 @@ function createInitialSeedStore(): StoreData {
           "Heirloom Wedding Album & First Meeting Story",
           "Anniversary Letter, Music & Future Vision",
         ],
-        updatedAt: now,
+        updatedAt: baseline,
       },
       {
         id: "cat_proposal",
@@ -761,7 +887,7 @@ function createInitialSeedStore(): StoreData {
           "Special Memories & Romantic Countdown",
           'Interactive "Will You Marry Me?" Finale',
         ],
-        updatedAt: now,
+        updatedAt: baseline,
       },
     ],
     packages: [
@@ -784,7 +910,7 @@ function createInitialSeedStore(): StoreData {
           "Tailored Exclusive Category Experience",
           "6 Months Active Cloud Hosting",
         ],
-        updatedAt: now,
+        updatedAt: baseline,
       },
       {
         id: "pkg_gold",
@@ -805,7 +931,7 @@ function createInitialSeedStore(): StoreData {
           "Media Folder Vault (MP3, MP4, Photos)",
           "1 Year Active Cloud Hosting + Priority Support",
         ],
-        updatedAt: now,
+        updatedAt: baseline,
       },
       {
         id: "pkg_royal",
@@ -826,7 +952,7 @@ function createInitialSeedStore(): StoreData {
           "Optional Partner Passcode Lock",
           "Lifetime Cloud Keepsake Preservation",
         ],
-        updatedAt: now,
+        updatedAt: baseline,
       },
     ],
     orders: [],
@@ -846,7 +972,7 @@ function createInitialSeedStore(): StoreData {
       heroBannerTitle: "Turn Your Favorite Memories Into A Living Love Story",
       heroBannerSubtitle:
         "Design an interactive, music-filled digital surprise for Birthdays, Valentine's Day, Anniversaries, and Proposals — delivered in one private sharing link.",
-      updatedAt: now,
+      updatedAt: baseline,
     },
     activityLogs: [],
     setupTokens: {},
@@ -958,6 +1084,99 @@ async function startServer() {
     }
   })();
 
+  let lastPublicCloudHydrateMs = 0;
+  let publicCloudHydrateInFlight: Promise<void> | null = null;
+
+  async function syncPublicCatalogFromFirestoreIfStale(force = false) {
+    const nowMs = Date.now();
+    if (!force && nowMs - lastPublicCloudHydrateMs < 20_000) return;
+    if (publicCloudHydrateInFlight) {
+      return publicCloudHydrateInFlight;
+    }
+
+    publicCloudHydrateInFlight = (async () => {
+      try {
+        lastPublicCloudHydrateMs = Date.now();
+        const [fsCats, fsPkgs, fsSettingsRes] = await Promise.all([
+          fetchPublicFirestoreCollection("categories"),
+          fetchPublicFirestoreCollection("packages"),
+          fetchPublicFirestoreDoc("platformSettings", "public"),
+        ]);
+
+        let changed = false;
+
+        if (Array.isArray(fsCats)) {
+          for (const fsCat of fsCats) {
+            if (!fsCat?.slug || !(CANONICAL_SLUGS as readonly string[]).includes(fsCat.slug)) continue;
+            const idx = store.categories.findIndex(
+              (c) => c.id === fsCat.id || c.slug === fsCat.slug
+            );
+            const lockedTheme = CANONICAL_THEME_BY_SLUG[fsCat.slug as CanonicalSlug];
+            if (idx >= 0) {
+              if (toEpochMs(fsCat.updatedAt) > toEpochMs(store.categories[idx].updatedAt)) {
+                store.categories[idx] = {
+                  ...store.categories[idx],
+                  ...fsCat,
+                  defaultTheme: lockedTheme,
+                };
+                changed = true;
+              }
+            }
+          }
+        }
+
+        if (Array.isArray(fsPkgs)) {
+          for (const fsPkg of fsPkgs) {
+            if (!fsPkg?.id || !fsPkg.name) continue;
+            const idx = store.packages.findIndex((p) => p.id === fsPkg.id);
+            if (idx >= 0) {
+              if (toEpochMs(fsPkg.updatedAt) > toEpochMs(store.packages[idx].updatedAt)) {
+                store.packages[idx] = {
+                  ...store.packages[idx],
+                  ...fsPkg,
+                };
+                changed = true;
+              }
+            } else if (fsPkg.isActive) {
+              store.packages.push(fsPkg);
+              changed = true;
+            }
+          }
+        }
+
+        if (fsSettingsRes.status === 200 && fsSettingsRes.data) {
+          const fsSet = fsSettingsRes.data;
+          if (toEpochMs(fsSet.updatedAt) > toEpochMs(store.platformSettings?.updatedAt)) {
+            const incomingQr = typeof fsSet.upiQrUrl === "string" ? sanitizeSafeUrl(fsSet.upiQrUrl) : "";
+            store.platformSettings = {
+              ...store.platformSettings,
+              ...fsSet,
+              upiQrUrl:
+                incomingQr ||
+                (store.platformSettings?.upiQrUrl?.startsWith("data:")
+                  ? store.platformSettings.upiQrUrl
+                  : ""),
+            };
+            changed = true;
+          }
+        }
+
+        if (changed) {
+          persistStore();
+        }
+      } catch {
+        // Non-fatal: keep local store cleanly
+      } finally {
+        publicCloudHydrateInFlight = null;
+      }
+    })();
+
+    return publicCloudHydrateInFlight;
+  }
+
+  // Hydrate latest public catalog & settings from Firestore on boot (non-blocking)
+  syncPublicCatalogFromFirestoreIfStale(true).catch(() => {});
+
   function logActivity(params: {
     actorUid: string;
     actorEmail?: string;
@@ -1051,6 +1270,17 @@ async function startServer() {
     });
     return true;
   }
+
+  // Never cache dynamic JSON / API responses across mobile/desktop browsers or CDNs
+  app.use("/api", (req, res, next) => {
+    if (!req.path.startsWith("/media/")) {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
+      res.setHeader("Surrogate-Control", "no-store");
+    }
+    next();
+  });
 
   // CSRF check for cookie-authenticated mutating API calls
   app.use("/api", (req, res, next) => {
@@ -1397,7 +1627,8 @@ async function startServer() {
   // =========================================================================
   // PUBLIC CATALOG, ORDERING & UPI PAYMENT ROUTES
   // =========================================================================
-  app.get("/api/public/bootstrap", (_req, res) => {
+  app.get("/api/public/bootstrap", async (_req, res) => {
+    await syncPublicCatalogFromFirestoreIfStale();
     const activeCategories = store.categories
       .filter((c) => c.isActive && (CANONICAL_SLUGS as readonly string[]).includes(c.slug))
       .map((c) => ({
@@ -1405,6 +1636,13 @@ async function startServer() {
         defaultTheme: CANONICAL_THEME_BY_SLUG[c.slug as CanonicalSlug],
       }))
       .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    const categoryMeta = store.categories
+      .filter((c) => (CANONICAL_SLUGS as readonly string[]).includes(c.slug))
+      .map((c) => ({
+        slug: c.slug,
+        isActive: Boolean(c.isActive),
+        updatedAt: c.updatedAt || SEED_BASELINE_ISO,
+      }));
     const activePackages = store.packages
       .filter((p) => p.isActive)
       .sort((a, b) => a.price - b.price);
@@ -1412,12 +1650,14 @@ async function startServer() {
     return res.json({
       success: true,
       categories: activeCategories,
+      categoryMeta,
       packages: activePackages,
       settings: store.platformSettings,
     });
   });
 
-  app.post("/api/public/orders", (req, res) => {
+  app.post("/api/public/orders", async (req, res) => {
+    await syncPublicCatalogFromFirestoreIfStale();
     const customerName = sanitizeText(req.body.customerName, 120);
     const customerMobile = sanitizeText(req.body.customerMobile, 30);
     const customerEmail = sanitizeText(req.body.customerEmail, 200).toLowerCase();
@@ -1634,14 +1874,64 @@ async function startServer() {
   // =========================================================================
   // PUBLIC UNIQUE SURPRISE SHARING ROUTE (/s/:shareId) — ZERO PII, NO LOGIN
   // =========================================================================
-  app.get("/api/public/surprises/:shareId", (req, res) => {
+  app.get("/api/public/surprises/:shareId", async (req, res) => {
     const shareId = sanitizeText(req.params.shareId, 128);
-    const project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
+    let project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
+
+    // Check public Firestore share to serve newest edits or recover after server restart
+    const fsShare = await fetchPublicFirestoreDoc("publicShares", shareId);
+    if (fsShare.status === 200 && fsShare.data) {
+      const cloudDoc = fsShare.data;
+      if (!project) {
+        if (!cloudDoc.isActive || !cloudDoc.isPublic) {
+          return res.status(403).json({
+            success: false,
+            error: "This surprise link is currently deactivated or awaiting activation.",
+          });
+        }
+        const hydratedProject = {
+          id: cloudDoc.projectId || cloudDoc.id || shareId,
+          shareId: cloudDoc.shareId || shareId,
+          ownerUid: "",
+          orderId: "",
+          categoryId: cloudDoc.categoryId || "",
+          categorySlug: cloudDoc.categorySlug,
+          title: cloudDoc.title || "LoveWish Surprise",
+          isPublic: Boolean(cloudDoc.isPublic),
+          isActive: Boolean(cloudDoc.isActive),
+          siteLockPasswordHash: cloudDoc.siteLockPasswordHash || "",
+          config: cloudDoc.config,
+          viewCount: Number(cloudDoc.viewCount || 0),
+          createdAt: cloudDoc.updatedAt || new Date().toISOString(),
+          updatedAt: cloudDoc.updatedAt || new Date().toISOString(),
+        };
+        store.surpriseProjects.unshift(hydratedProject);
+        project = hydratedProject;
+      } else if (isIncomingProjectNewer(project, cloudDoc)) {
+        project.title = cloudDoc.title || project.title;
+        project.isPublic = Boolean(cloudDoc.isPublic);
+        project.isActive = Boolean(cloudDoc.isActive);
+        project.siteLockPasswordHash =
+          cloudDoc.siteLockPasswordHash || project.siteLockPasswordHash || "";
+        project.config = {
+          ...(project.config || {}),
+          ...(cloudDoc.config || {}),
+          experience: {
+            ...(project.config?.experience || {}),
+            ...(cloudDoc.config?.experience || {}),
+          },
+        };
+        project.updatedAt = cloudDoc.updatedAt || project.updatedAt;
+      }
+    }
+
     if (!project) {
       return res.status(404).json({ success: false, error: "Surprise link not found" });
     }
 
-    const owner = store.users.find((u) => u.uid === project.ownerUid);
+    const owner = project.ownerUid
+      ? store.users.find((u) => u.uid === project!.ownerUid)
+      : undefined;
     if (!project.isActive || !project.isPublic || (owner && owner.status !== "active")) {
       return res.status(403).json({
         success: false,
@@ -1654,6 +1944,11 @@ async function startServer() {
 
     // Strip siteLockPassword, customizationPassword & mediaLibrary metadata before sending to recipient
     const safeConfig = sanitizeProjectConfigForRecipient(project.config);
+    const effectiveSiteLockHash =
+      project.config?.siteLockEnabled
+        ? project.siteLockPasswordHash ||
+          sha256Hex(String(project.config?.siteLockPassword || "Merijaan").trim().toLowerCase())
+        : "";
 
     return res.json({
       success: true,
@@ -1666,32 +1961,104 @@ async function startServer() {
         isPublic: project.isPublic,
         isActive: project.isActive,
         viewCount: project.viewCount,
+        updatedAt: project.updatedAt,
         config: safeConfig,
       },
+      siteLockPasswordHash: effectiveSiteLockHash,
     });
   });
 
-  app.post("/api/public/surprises/:shareId/unlock", (req, res) => {
+  app.post("/api/public/surprises/:shareId/unlock", async (req, res) => {
     const shareId = sanitizeText(req.params.shareId, 128);
     const entered = typeof req.body.password === "string" ? req.body.password.trim() : "";
-    const project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
-    if (!project || !project.isActive || !project.isPublic) {
+    let project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
+
+    if (!project) {
+      const fsShare = await fetchPublicFirestoreDoc("publicShares", shareId);
+      if (fsShare.status === 200 && fsShare.data) {
+        const cloudDoc = fsShare.data;
+        if (cloudDoc.isActive && cloudDoc.isPublic) {
+          project = {
+            id: cloudDoc.projectId || cloudDoc.id || shareId,
+            shareId: cloudDoc.shareId || shareId,
+            ownerUid: "",
+            orderId: "",
+            categoryId: cloudDoc.categoryId || "",
+            categorySlug: cloudDoc.categorySlug,
+            title: cloudDoc.title || "LoveWish Surprise",
+            isPublic: Boolean(cloudDoc.isPublic),
+            isActive: Boolean(cloudDoc.isActive),
+            siteLockPasswordHash: cloudDoc.siteLockPasswordHash || "",
+            config: cloudDoc.config,
+            viewCount: Number(cloudDoc.viewCount || 0),
+            createdAt: cloudDoc.updatedAt || new Date().toISOString(),
+            updatedAt: cloudDoc.updatedAt || new Date().toISOString(),
+          };
+          store.surpriseProjects.unshift(project);
+        }
+      }
+    }
+
+    const owner = project?.ownerUid
+      ? store.users.find((u) => u.uid === project!.ownerUid)
+      : undefined;
+    if (!project || !project.isActive || !project.isPublic || (owner && owner.status !== "active")) {
       return res.status(404).json({ success: false, error: "Surprise link is inactive or not found" });
     }
-    const expected = String(project.config?.siteLockPassword || "Merijaan").trim();
-    const valid =
-      timingSafeStringEqual(entered, expected) ||
-      timingSafeStringEqual(entered.toLowerCase(), expected.toLowerCase());
+    const expected = String(project.config?.siteLockPassword || "").trim();
+    const expectedHash = String(project.siteLockPasswordHash || "").trim();
+    let valid = false;
+    if (expected) {
+      valid =
+        timingSafeStringEqual(entered, expected) ||
+        timingSafeStringEqual(entered.toLowerCase(), expected.toLowerCase());
+    } else if (expectedHash) {
+      valid = timingSafeStringEqual(sha256Hex(entered.toLowerCase()), expectedHash);
+    } else {
+      valid =
+        timingSafeStringEqual(entered, "Merijaan") ||
+        timingSafeStringEqual(entered.toLowerCase(), "merijaan");
+    }
     if (!valid) {
       return res.status(401).json({ success: false, error: "Incorrect password." });
     }
     return res.json({ success: true });
   });
 
-  app.post("/api/public/surprises/:shareId/interact", (req, res) => {
+  app.post("/api/public/surprises/:shareId/interact", async (req, res) => {
     const shareId = sanitizeText(req.params.shareId, 128);
-    const project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
-    if (!project || !project.isActive || !project.isPublic) {
+    let project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
+
+    if (!project) {
+      const fsShare = await fetchPublicFirestoreDoc("publicShares", shareId);
+      if (fsShare.status === 200 && fsShare.data) {
+        const cloudDoc = fsShare.data;
+        if (cloudDoc.isActive && cloudDoc.isPublic) {
+          project = {
+            id: cloudDoc.projectId || cloudDoc.id || shareId,
+            shareId: cloudDoc.shareId || shareId,
+            ownerUid: "",
+            orderId: "",
+            categoryId: cloudDoc.categoryId || "",
+            categorySlug: cloudDoc.categorySlug,
+            title: cloudDoc.title || "LoveWish Surprise",
+            isPublic: Boolean(cloudDoc.isPublic),
+            isActive: Boolean(cloudDoc.isActive),
+            siteLockPasswordHash: cloudDoc.siteLockPasswordHash || "",
+            config: cloudDoc.config,
+            viewCount: Number(cloudDoc.viewCount || 0),
+            createdAt: cloudDoc.updatedAt || new Date().toISOString(),
+            updatedAt: cloudDoc.updatedAt || new Date().toISOString(),
+          };
+          store.surpriseProjects.unshift(project);
+        }
+      }
+    }
+
+    const owner = project?.ownerUid
+      ? store.users.find((u) => u.uid === project!.ownerUid)
+      : undefined;
+    if (!project || !project.isActive || !project.isPublic || (owner && owner.status !== "active")) {
       return res.status(404).json({ success: false, error: "Surprise link is inactive or not found" });
     }
 
@@ -1742,6 +2109,7 @@ async function startServer() {
       };
     }
 
+    project.config.customizationVersion = getConfigCustomizationVersion(project.config) + 1;
     project.updatedAt = new Date().toISOString();
     persistStore();
 
@@ -2170,9 +2538,16 @@ async function startServer() {
         ? store.packages.find((p) => p.id === linkedOrder.packageId)
         : undefined;
 
-      const nextConfig = {
+      const nextConfig: any = {
         ...project.config,
         ...config,
+        experience:
+          config.experience && typeof config.experience === "object"
+            ? {
+                ...(project.config?.experience || {}),
+                ...config.experience,
+              }
+            : project.config?.experience,
       };
 
       const projectSlug = project.categorySlug || linkedOrder?.categorySlug;
@@ -2222,7 +2597,16 @@ async function startServer() {
         }
       }
 
+      nextConfig.customizationVersion =
+        Math.max(
+          getConfigCustomizationVersion(project.config),
+          getConfigCustomizationVersion(config)
+        ) + 1;
+
       project.config = nextConfig;
+      project.siteLockPasswordHash = nextConfig.siteLockEnabled
+        ? sha256Hex(String(nextConfig.siteLockPassword || "Merijaan").trim().toLowerCase())
+        : "";
     }
     project.updatedAt = new Date().toISOString();
     persistStore();
@@ -2836,6 +3220,229 @@ async function startServer() {
     return res.json({ success: true, project });
   });
 
+  app.post("/api/admin/hydrate-from-cloud", requireAdmin, (req, res) => {
+    const {
+      categories: cloudCats,
+      packages: cloudPkgs,
+      settings: cloudSettings,
+      customers: cloudCustomers,
+      orders: cloudOrders,
+      payments: cloudPayments,
+      projects: cloudProjects,
+    } = req.body || {};
+
+    const mergedCounts = {
+      categories: 0,
+      packages: 0,
+      settings: 0,
+      customers: 0,
+      orders: 0,
+      payments: 0,
+      projects: 0,
+    };
+
+    if (Array.isArray(cloudCats)) {
+      for (const c of cloudCats.slice(0, 50)) {
+        if (!c || typeof c !== "object" || !(CANONICAL_SLUGS as readonly string[]).includes(c.slug)) {
+          continue;
+        }
+        const lockedTheme = CANONICAL_THEME_BY_SLUG[c.slug as CanonicalSlug];
+        const idx = store.categories.findIndex((x) => x.id === c.id || x.slug === c.slug);
+        if (idx >= 0) {
+          if (toEpochMs(c.updatedAt) > toEpochMs(store.categories[idx].updatedAt)) {
+            store.categories[idx] = {
+              ...store.categories[idx],
+              name: sanitizeText(c.name, 120) || store.categories[idx].name,
+              tagline: sanitizeText(c.tagline, 200),
+              description: sanitizeText(c.description, 1000),
+              icon: sanitizeText(c.icon, 40) || store.categories[idx].icon,
+              basePrice: Number(c.basePrice ?? store.categories[idx].basePrice),
+              defaultTheme: lockedTheme,
+              isActive: typeof c.isActive === "boolean" ? c.isActive : store.categories[idx].isActive,
+              sortOrder: Number(c.sortOrder ?? store.categories[idx].sortOrder),
+              features: Array.isArray(c.features) ? c.features.slice(0, 20) : store.categories[idx].features,
+              updatedAt: c.updatedAt || store.categories[idx].updatedAt,
+            };
+            mergedCounts.categories += 1;
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(cloudPkgs)) {
+      for (const p of cloudPkgs.slice(0, 50)) {
+        if (!p || typeof p !== "object" || !p.id || !p.name) continue;
+        const idx = store.packages.findIndex((x) => x.id === p.id);
+        if (idx >= 0) {
+          if (toEpochMs(p.updatedAt) > toEpochMs(store.packages[idx].updatedAt)) {
+            store.packages[idx] = {
+              ...store.packages[idx],
+              ...p,
+              name: sanitizeText(p.name, 120),
+              description: sanitizeText(p.description, 500),
+              price: Number(p.price ?? store.packages[idx].price),
+            };
+            mergedCounts.packages += 1;
+          }
+        } else {
+          store.packages.push({
+            ...p,
+            id: sanitizeText(p.id, 128),
+            name: sanitizeText(p.name, 120),
+            description: sanitizeText(p.description, 500),
+            price: Number(p.price || 0),
+          });
+          mergedCounts.packages += 1;
+        }
+      }
+    }
+
+    if (cloudSettings && typeof cloudSettings === "object") {
+      if (toEpochMs(cloudSettings.updatedAt) > toEpochMs(store.platformSettings?.updatedAt)) {
+        const incomingQr =
+          typeof cloudSettings.upiQrUrl === "string" ? sanitizeSafeUrl(cloudSettings.upiQrUrl) : "";
+        store.platformSettings = {
+          ...store.platformSettings,
+          brandName: sanitizeText(cloudSettings.brandName, 100) || store.platformSettings.brandName,
+          tagline: sanitizeText(cloudSettings.tagline, 200),
+          upiId: sanitizeText(cloudSettings.upiId, 120) || store.platformSettings.upiId,
+          upiMerchantName:
+            sanitizeText(cloudSettings.upiMerchantName, 120) ||
+            store.platformSettings.upiMerchantName,
+          upiQrUrl:
+            incomingQr ||
+            (store.platformSettings?.upiQrUrl?.startsWith("data:")
+              ? store.platformSettings.upiQrUrl
+              : ""),
+          paymentInstructions:
+            typeof cloudSettings.paymentInstructions === "string"
+              ? sanitizeText(cloudSettings.paymentInstructions, 2000)
+              : store.platformSettings.paymentInstructions,
+          supportEmail: sanitizeText(cloudSettings.supportEmail, 150),
+          supportPhone: sanitizeText(cloudSettings.supportPhone, 40),
+          whatsappNumber: sanitizeText(cloudSettings.whatsappNumber, 40),
+          heroBannerTitle: sanitizeText(cloudSettings.heroBannerTitle, 200),
+          heroBannerSubtitle: sanitizeText(cloudSettings.heroBannerSubtitle, 400),
+          disabledThemes: Array.isArray(cloudSettings.disabledThemes)
+            ? cloudSettings.disabledThemes
+                .map((t: unknown) => sanitizeText(t, 60))
+                .filter(Boolean)
+                .slice(0, 35)
+            : store.platformSettings.disabledThemes || [],
+          enableNewExperienceEngine:
+            typeof cloudSettings.enableNewExperienceEngine === "boolean"
+              ? cloudSettings.enableNewExperienceEngine
+              : store.platformSettings.enableNewExperienceEngine !== false,
+          updatedAt: cloudSettings.updatedAt || new Date().toISOString(),
+        };
+        mergedCounts.settings = 1;
+      }
+    }
+
+    if (Array.isArray(cloudCustomers)) {
+      for (const u of cloudCustomers.slice(0, 100)) {
+        if (!u || typeof u !== "object" || !u.uid) continue;
+        const idx = store.users.findIndex((x) => x.uid === u.uid);
+        const safeStatus = ["pending", "active", "suspended", "deactivated"].includes(u.status)
+          ? u.status
+          : "pending";
+        if (idx >= 0) {
+          if (toEpochMs(u.updatedAt) > toEpochMs(store.users[idx].updatedAt)) {
+            store.users[idx] = {
+              ...store.users[idx],
+              email: sanitizeText(u.email, 200) || store.users[idx].email,
+              fullName: sanitizeText(u.fullName, 120) || store.users[idx].fullName,
+              mobile: sanitizeText(u.mobile, 30) || store.users[idx].mobile,
+              status: safeStatus,
+              updatedAt: u.updatedAt || store.users[idx].updatedAt,
+            };
+            mergedCounts.customers += 1;
+          }
+        } else {
+          store.users.push({
+            uid: sanitizeText(u.uid, 128),
+            email: sanitizeText(u.email, 200) || "",
+            fullName: sanitizeText(u.fullName, 120) || "Customer",
+            mobile: sanitizeText(u.mobile, 30) || "",
+            role: "customer",
+            status: safeStatus,
+            createdAt: u.createdAt || new Date().toISOString(),
+            updatedAt: u.updatedAt || new Date().toISOString(),
+          });
+          mergedCounts.customers += 1;
+        }
+      }
+    }
+
+    if (Array.isArray(cloudOrders)) {
+      for (const o of cloudOrders.slice(0, 100)) {
+        if (!o || typeof o !== "object" || !o.id) continue;
+        const idx = store.orders.findIndex((x) => x.id === o.id);
+        if (idx >= 0) {
+          if (toEpochMs(o.updatedAt) > toEpochMs(store.orders[idx].updatedAt)) {
+            store.orders[idx] = {
+              ...o,
+              orderAccessToken: store.orders[idx].orderAccessToken,
+            };
+            mergedCounts.orders += 1;
+          }
+        } else {
+          store.orders.push({
+            ...o,
+            orderAccessToken: crypto.randomBytes(24).toString("hex"),
+          });
+          mergedCounts.orders += 1;
+        }
+      }
+    }
+
+    if (Array.isArray(cloudPayments)) {
+      for (const pay of cloudPayments.slice(0, 100)) {
+        if (!pay || typeof pay !== "object" || !pay.id) continue;
+        const idx = store.payments.findIndex((x) => x.id === pay.id);
+        if (idx >= 0) {
+          if (toEpochMs(pay.updatedAt) > toEpochMs(store.payments[idx].updatedAt)) {
+            store.payments[idx] = {
+              ...store.payments[idx],
+              ...pay,
+              setupToken: store.payments[idx].setupToken,
+            };
+            mergedCounts.payments += 1;
+          }
+        } else {
+          store.payments.push(pay);
+          mergedCounts.payments += 1;
+        }
+      }
+    }
+
+    if (Array.isArray(cloudProjects)) {
+      for (const proj of cloudProjects.slice(0, 100)) {
+        if (!proj || typeof proj !== "object" || !proj.id) continue;
+        const idx = store.surpriseProjects.findIndex((x) => x.id === proj.id);
+        if (idx >= 0) {
+          if (isIncomingProjectNewer(store.surpriseProjects[idx], proj)) {
+            store.surpriseProjects[idx] = {
+              ...store.surpriseProjects[idx],
+              ...proj,
+            };
+            mergedCounts.projects += 1;
+          }
+        } else {
+          store.surpriseProjects.push(proj);
+          mergedCounts.projects += 1;
+        }
+      }
+    }
+
+    const totalMerged = Object.values(mergedCounts).reduce((a, b) => a + b, 0);
+    if (totalMerged > 0) {
+      persistStore();
+    }
+
+    return res.json({ success: true, mergedCounts });
+  });
+
   const httpServer = http.createServer(app);
 
   // =========================================================================
@@ -2854,8 +3461,20 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (base === "index.html" || base === "sw.js" || base === "manifest.webmanifest") {
+            res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            res.setHeader("Pragma", "no-cache");
+          }
+        },
+      })
+    );
     app.get("*", (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      res.setHeader("Pragma", "no-cache");
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

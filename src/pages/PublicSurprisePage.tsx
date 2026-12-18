@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Heart, Lock } from 'lucide-react';
-import { api } from '../services/apiClient';
-import { fetchPublicShareFromFirestore } from '../services/firestoreService';
+import { api, ApiError } from '../services/apiClient';
+import {
+  fetchPublicShareFromFirestore,
+  pickFresherProject,
+} from '../services/firestoreService';
 import {
   CanonicalOccasionSlug,
   LoveCoupon,
@@ -56,33 +59,72 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
     }
 
     if (shareId) {
-      api
-        .getPublicSurprise(shareId)
-        .then((res) => {
-          setProject({
-            ...res.project,
-            config: hydrateSurpriseConfig(res.project.config),
-          });
-        })
-        .catch(async (err) => {
-          try {
-            const fsShare = await fetchPublicShareFromFirestore(shareId);
-            if (fsShare && fsShare.project.isPublic && fsShare.project.isActive) {
-              setFirestorePasswordHash(fsShare.siteLockPasswordHash || '');
-              setProject({
-                ...fsShare.project,
-                config: hydrateSurpriseConfig(fsShare.project.config),
-              });
-              return;
-            }
-          } catch {
-            // Fall through to unavailable state
+      let cancelled = false;
+      Promise.allSettled([
+        api.getPublicSurprise(shareId),
+        fetchPublicShareFromFirestore(shareId),
+      ])
+        .then(([serverRes, fsRes]) => {
+          if (cancelled) return;
+
+          // Respect explicit server 403 (Admin/Customer paused or deactivated the link)
+          if (
+            serverRes.status === 'rejected' &&
+            serverRes.reason instanceof ApiError &&
+            serverRes.reason.status === 403
+          ) {
+            setError(
+              serverRes.reason.message ||
+                'This surprise link is currently deactivated or awaiting activation.'
+            );
+            return;
           }
+
+          const serverProj =
+            serverRes.status === 'fulfilled' ? serverRes.value.project : null;
+          const fsShare =
+            fsRes.status === 'fulfilled' &&
+            fsRes.value &&
+            fsRes.value.project.isPublic &&
+            fsRes.value.project.isActive
+              ? fsRes.value
+              : null;
+
+          const chosen = pickFresherProject(serverProj, fsShare?.project || null);
+          if (chosen) {
+            const serverHash =
+              serverRes.status === 'fulfilled'
+                ? serverRes.value.siteLockPasswordHash || ''
+                : '';
+            const fsHash = fsShare?.siteLockPasswordHash || '';
+            const passwordHash =
+              chosen === fsShare?.project
+                ? fsHash || serverHash
+                : serverHash || fsHash;
+            setFirestorePasswordHash(chosen.config?.siteLockEnabled ? passwordHash : '');
+            setProject({
+              ...chosen,
+              config: hydrateSurpriseConfig(chosen.config),
+            });
+            return;
+          }
+
+          const errMessage =
+            serverRes.status === 'rejected'
+              ? serverRes.reason?.message
+              : undefined;
           setError(
-            err?.message || 'This surprise link is unavailable or has been paused by its creator.'
+            errMessage ||
+              'This surprise link is unavailable or has been paused by its creator.'
           );
         })
-        .finally(() => setLoading(false));
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
     }
   }, [shareId, demoSlug]);
 

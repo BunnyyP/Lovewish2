@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef } from 'react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { AuthSessionUser, CategoryItem, PackagePlan, PlatformSettings } from '../types';
 import { api, setAdminToken, setCustomerToken } from '../services/apiClient';
@@ -10,7 +10,10 @@ import {
 import {
   fetchCategoriesFromFirestore,
   fetchPackagesFromFirestore,
+  fetchPlatformSettingsFromFirestore,
+  pickFresherTimestamped,
   subscribePlatformSettingsFromFirestore,
+  toEpochMs,
 } from '../services/firestoreService';
 import { filterAndNormalizeCanonicalCategories } from '../utils/catalogLock';
 
@@ -34,6 +37,52 @@ interface PlatformContextValue {
 
 const PlatformContext = createContext<PlatformContextValue | null>(null);
 
+function mergeCategoriesByFreshness(
+  apiCats: CategoryItem[],
+  fsCats: CategoryItem[],
+  apiCategoryMeta?: Array<{ slug: string; isActive: boolean; updatedAt: string }>
+): CategoryItem[] {
+  const bySlug = new Map<string, CategoryItem>();
+  apiCats.forEach((c) => {
+    if (c?.slug) bySlug.set(c.slug, c);
+  });
+  const metaBySlug = new Map<string, { isActive: boolean; updatedAt: string }>();
+  (apiCategoryMeta || []).forEach((m) => {
+    if (m?.slug) metaBySlug.set(m.slug, m);
+  });
+
+  fsCats.forEach((fsCat) => {
+    if (!fsCat?.slug) return;
+    const existing = bySlug.get(fsCat.slug);
+    const meta = metaBySlug.get(fsCat.slug);
+    if (!existing && meta && !meta.isActive && toEpochMs(meta.updatedAt) >= toEpochMs(fsCat.updatedAt)) {
+      return;
+    }
+    const chosen = pickFresherTimestamped(existing, fsCat);
+    if (chosen) bySlug.set(fsCat.slug, chosen);
+  });
+  return filterAndNormalizeCanonicalCategories(Array.from(bySlug.values()));
+}
+
+function mergePackagesByFreshness(
+  apiPkgs: PackagePlan[],
+  fsPkgs: PackagePlan[]
+): PackagePlan[] {
+  const byId = new Map<string, PackagePlan>();
+  apiPkgs.forEach((p) => {
+    if (p?.id) byId.set(p.id, p);
+  });
+  fsPkgs.forEach((fsPkg) => {
+    if (!fsPkg?.id) return;
+    const existing = byId.get(fsPkg.id);
+    const chosen = pickFresherTimestamped(existing, fsPkg);
+    if (chosen) byId.set(fsPkg.id, chosen);
+  });
+  return Array.from(byId.values())
+    .filter((p) => p.isActive)
+    .sort((a, b) => a.price - b.price);
+}
+
 export function PlatformProvider({ children }: { children: ReactNode }) {
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [packages, setPackages] = useState<PackagePlan[]>([]);
@@ -44,35 +93,48 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
   const [adminUser, setAdminUser] = useState<AuthSessionUser | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
+  const lastBootstrapFetchRef = useRef<number>(0);
 
   const refreshBootstrap = useCallback(async () => {
     try {
-      const [apiRes, fsCategories, fsPackages] = await Promise.all([
+      lastBootstrapFetchRef.current = Date.now();
+      const [apiRes, fsCategories, fsPackages, fsSettings] = await Promise.all([
         api.getBootstrap().catch(() => null),
         fetchCategoriesFromFirestore().catch(() => [] as CategoryItem[]),
         fetchPackagesFromFirestore().catch(() => [] as PackagePlan[]),
+        fetchPlatformSettingsFromFirestore().catch(() => null),
       ]);
 
-      const activeFsCats = filterAndNormalizeCanonicalCategories(fsCategories);
-      const activeApiCats = filterAndNormalizeCanonicalCategories(apiRes?.categories || []);
-      const activeFsPkgs = fsPackages
-        .filter((p) => p.isActive)
-        .sort((a, b) => a.price - b.price);
-
-      if (fsCategories.length > 0 && activeFsCats.length > 0) {
-        setCategories(activeFsCats);
-      } else {
-        setCategories(activeApiCats);
+      const mergedCats = mergeCategoriesByFreshness(
+        apiRes?.categories || [],
+        fsCategories,
+        apiRes?.categoryMeta
+      );
+      if (mergedCats.length > 0) {
+        setCategories(mergedCats);
+      } else if (apiRes?.categories) {
+        setCategories(filterAndNormalizeCanonicalCategories(apiRes.categories));
       }
 
-      if (activeFsPkgs.length > 0) {
-        setPackages(activeFsPkgs);
+      const mergedPkgs = mergePackagesByFreshness(
+        apiRes?.packages || [],
+        fsPackages
+      );
+      if (mergedPkgs.length > 0) {
+        setPackages(mergedPkgs);
       } else if (apiRes?.packages) {
         setPackages(apiRes.packages);
       }
 
-      if (apiRes?.settings) {
-        setSettings((prev) => prev || apiRes.settings);
+      const freshestSettings = pickFresherTimestamped(
+        apiRes?.settings || null,
+        fsSettings
+      );
+      if (freshestSettings) {
+        setSettings((prev) => {
+          const newest = pickFresherTimestamped(prev, freshestSettings);
+          return newest ? { ...(prev || ({} as PlatformSettings)), ...newest } : freshestSettings;
+        });
       }
     } catch (err) {
       console.warn('Bootstrap load issue:', err);
@@ -104,12 +166,32 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
     });
 
     const unsubSettings = subscribePlatformSettingsFromFirestore((fsSettings) => {
-      setSettings((prev) => ({ ...(prev || ({} as PlatformSettings)), ...fsSettings }));
+      setSettings((prev) => {
+        if (!prev) return fsSettings;
+        const incomingMs = toEpochMs(fsSettings.updatedAt);
+        const currentMs = toEpochMs(prev.updatedAt);
+        if (incomingMs > 0 && currentMs > 0 && incomingMs < currentMs) {
+          return prev;
+        }
+        return { ...prev, ...fsSettings };
+      });
     });
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() - lastBootstrapFetchRef.current > 45_000) {
+        refreshBootstrap();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
       unsubAuth();
       unsubSettings();
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, [refreshBootstrap, refreshSession]);
 

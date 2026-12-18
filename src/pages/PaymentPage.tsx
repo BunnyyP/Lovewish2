@@ -16,6 +16,8 @@ import { PublicNavbar } from '../components/PublicNavbar';
 import { OrderRecord, PaymentRecord, PlatformSettings } from '../types';
 import { api } from '../services/apiClient';
 import {
+  fetchPlatformSettingsFromFirestore,
+  pickFresherTimestamped,
   savePaymentToFirestore,
   subscribePaymentFromFirestore,
 } from '../services/firestoreService';
@@ -60,23 +62,34 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
   const [copiedOrder, setCopiedOrder] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
+  const { firebaseAuthReady, firebaseUser, settings: contextSettings } = usePlatform();
+
   const loadOrderData = useCallback(async () => {
     try {
       setError(null);
-      const res = await api.getOrderForPayment(orderId, accessToken);
+      const [res, fsSettings] = await Promise.all([
+        api.getOrderForPayment(orderId, accessToken),
+        fetchPlatformSettingsFromFirestore().catch(() => null),
+      ]);
+
+      const mergedStep1 = pickFresherTimestamped(res.settings, contextSettings);
+      const effectiveSettings =
+        pickFresherTimestamped(mergedStep1, fsSettings) || res.settings;
+
       setOrder(res.order);
       setPayment(res.payment);
-      setSettings(res.settings);
-      if (res.payment.utrNumber && !utrNumber) {
-        setUtrNumber(res.payment.utrNumber);
+      setSettings(effectiveSettings);
+      if (res.payment.utrNumber) {
+        setUtrNumber((prev) => prev || res.payment.utrNumber || '');
       }
-      if (res.payment.screenshotUrl && !screenshotUrl) {
-        setScreenshotUrl(res.payment.screenshotUrl);
+      if (res.payment.screenshotUrl) {
+        setScreenshotUrl((prev) => prev || res.payment.screenshotUrl || '');
       }
 
-      // Generate scannable UPI link & QR code using configured UPI ID, amount, and Order ID
-      const upiId = res.settings.upiId || 'lovewish.pay@upi';
-      const merchant = res.settings.upiMerchantName || res.settings.brandName || 'LoveWish';
+      // Generate scannable UPI link & QR code using freshest configured UPI ID, amount, and Order ID
+      const upiId = effectiveSettings.upiId || 'lovewish.pay@upi';
+      const merchant =
+        effectiveSettings.upiMerchantName || effectiveSettings.brandName || 'LoveWish';
       const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(
         merchant
       )}&am=${res.order.amount}&cu=INR&tn=${encodeURIComponent(res.order.orderCode)}`;
@@ -92,13 +105,11 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     } finally {
       setLoading(false);
     }
-  }, [orderId, accessToken, utrNumber, screenshotUrl]);
-
-  const { firebaseAuthReady, firebaseUser } = usePlatform();
+  }, [orderId, accessToken, contextSettings]);
 
   useEffect(() => {
     loadOrderData();
-  }, [orderId, accessToken]);
+  }, [loadOrderData]);
 
   useEffect(() => {
     if (!firebaseAuthReady || !firebaseUser || !payment?.id) return;

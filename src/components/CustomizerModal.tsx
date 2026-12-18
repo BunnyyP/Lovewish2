@@ -155,6 +155,7 @@ export function CustomizerModal({
   const [copied, setCopied] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [activeUploadsCount, setActiveUploadsCount] = useState(0);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [isTestingAudio, setIsTestingAudio] = useState(false);
   const [isTestingIntro, setIsTestingIntro] = useState(false);
@@ -171,6 +172,7 @@ export function CustomizerModal({
   const tabsContainerRef = useRef<HTMLDivElement | null>(null);
   const introTimerIntervalRef = useRef<number | null>(null);
   const prevIsOpenRef = useRef(false);
+  const lastSavedSnapshotRef = useRef<string>(JSON.stringify(config));
 
   const isCanonicalCategory = isCanonicalOccasionSlug(formData.occasionCategory);
   const canonicalSpec = isCanonicalCategory ? getCanonicalSpec(formData.occasionCategory) : null;
@@ -273,6 +275,7 @@ export function CustomizerModal({
   useEffect(() => {
     if (isOpen && !prevIsOpenRef.current) {
       setRawFormData({ ...config });
+      lastSavedSnapshotRef.current = JSON.stringify(config);
       setHistoryPast([]);
       setHistoryFuture([]);
       setPreviewMode('off');
@@ -282,6 +285,8 @@ export function CustomizerModal({
       setEnteredPassword('');
       setPasswordError(false);
       setSaveSuccess(false);
+      setCloudSyncStatus(null);
+      setActiveUploadsCount(0);
       setIsTestingAudio(false);
       setIsTestingIntro(false);
       setIntroCountdown(null);
@@ -289,6 +294,8 @@ export function CustomizerModal({
       setAudioUploadError(null);
       setIntroAudioUploadError(null);
       setVideoUploadError(null);
+      setSurprisePhotoUploadError(null);
+      setSurpriseVideoUploadError(null);
       setTempWishText(config.sealedWish || '');
       setIsEditingWish(false);
     }
@@ -328,7 +335,25 @@ export function CustomizerModal({
     }
   };
 
-  const handleSave = async () => {
+  const hasUnsavedChanges = JSON.stringify(formData) !== lastSavedSnapshotRef.current;
+
+  const normalizePayloadForSave = (cfg: BirthdayConfig): BirthdayConfig =>
+    isCanonicalOccasionSlug(cfg.occasionCategory)
+      ? {
+          ...cfg,
+          theme: getLockedThemeForCategory(cfg.occasionCategory),
+        }
+      : cfg;
+
+  const handleSave = async (options?: { keepOpen?: boolean }): Promise<boolean> => {
+    if (activeUploadsCount > 0) {
+      setCloudSyncStatus({
+        type: 'error',
+        message: 'Please wait a moment while your media file finishes uploading.',
+      });
+      return false;
+    }
+
     if (isTestingAudio) {
       sound.stopBackgroundMusic();
       setIsTestingAudio(false);
@@ -341,46 +366,49 @@ export function CustomizerModal({
     }
 
     setIsSaving(true);
+    setSaveSuccess(false);
     setCloudSyncStatus(null);
 
-    const payloadToSave: BirthdayConfig = isCanonicalOccasionSlug(formData.occasionCategory)
-      ? {
-          ...formData,
-          theme: getLockedThemeForCategory(formData.occasionCategory),
-        }
-      : formData;
+    const payloadToSave = normalizePayloadForSave(formData);
 
     try {
       const syncRes = onSaveAsync
         ? await onSaveAsync(payloadToSave)
         : await saveConfigAsync(payloadToSave);
-      onSave(payloadToSave);
-      sound.playSparkleChime();
-      setSaveSuccess(true);
 
       if (syncRes.success) {
+        lastSavedSnapshotRef.current = JSON.stringify(payloadToSave);
+        onSave(payloadToSave);
+        sound.playSparkleChime();
+        setSaveSuccess(true);
         setCloudSyncStatus({
           type: 'success',
           message: projectShareId
             ? 'Saved to your LoveWish Cloud! Your unique sharing link is updated live.'
             : 'Saved & Synced to Cloud! Changes are now live.',
         });
-      } else {
-        setCloudSyncStatus({
-          type: 'error',
-          message: syncRes.message || 'Saved locally. Cloud sync pending.',
-        });
+        if (!options?.keepOpen) {
+          setTimeout(() => {
+            setSaveSuccess(false);
+            onClose();
+          }, 1400);
+        }
+        return true;
       }
 
-      setTimeout(() => {
-        setSaveSuccess(false);
-        onClose();
-      }, 1400);
+      setCloudSyncStatus({
+        type: 'error',
+        message:
+          syncRes.message ||
+          'Could not save changes to the cloud. Your edits are still open below — please try again.',
+      });
+      return false;
     } catch (err: any) {
       setCloudSyncStatus({
         type: 'error',
-        message: err?.message || 'Error saving configuration',
+        message: err?.message || 'Error saving configuration. Please try again.',
       });
+      return false;
     } finally {
       setIsSaving(false);
     }
@@ -422,29 +450,30 @@ export function CustomizerModal({
     }
   };
 
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(resolvedShareUrl);
-    setCopied(true);
-    sound.playSparkleChime();
-    setTimeout(() => setCopied(false), 3000);
+  const handleCopyLink = async () => {
+    if (hasUnsavedChanges) {
+      const savedOk = await handleSave({ keepOpen: true });
+      if (!savedOk) return;
+    }
+    try {
+      await navigator.clipboard.writeText(resolvedShareUrl);
+      setCopied(true);
+      sound.playSparkleChime();
+      setTimeout(() => setCopied(false), 3000);
+    } catch {
+      setCloudSyncStatus({
+        type: 'error',
+        message: 'Could not copy automatically. Please copy the link manually from the box.',
+      });
+    }
   };
 
-  // Helper to upload media file directly to Google Cloud Firebase Storage (Global CDN for all devices)
+  // Helper to upload media file directly to server/cloud storage for all devices
   const uploadMediaToServerAsync = async (
     file: File,
-    base64: string,
     type: string
-  ): Promise<string | null> => {
-    try {
-      const result = await uploadMediaToCloudStorage(file, file.name, type);
-      if (result && result.url) {
-        console.log(`🌐 Global Media Cloud CDN URL ready: ${result.url}`);
-        return result.url;
-      }
-    } catch (err) {
-      console.warn('Direct media upload notice:', err);
-    }
-    return null;
+  ): Promise<{ url: string; provider: 'firebase' | 'server' | 'local' }> => {
+    return uploadMediaToCloudStorage(file, file.name, type);
   };
 
   // Intro Audio Upload Handler (MP3, WAV, M4A, OGG)
@@ -454,33 +483,26 @@ export function CustomizerModal({
       setIntroAudioUploadError('Please select a valid audio file (MP3, WAV, M4A, OGG).');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      if (e.target?.result) {
-        const base64 = e.target.result as string;
-        // Always store permanent base64 data URL in state
+    setActiveUploadsCount((c) => c + 1);
+    uploadMediaToServerAsync(file, file.type || 'audio/mpeg')
+      .then((res) => {
+        if (!res?.url || res.url.startsWith('blob:')) {
+          throw new Error('Could not upload intro audio to server storage.');
+        }
         setFormData((prev) => ({
           ...prev,
           introMusicType: 'upload',
-          introMusicAudioUrl: base64,
+          introMusicAudioUrl: res.url,
           introMusicAudioName: file.name,
         }));
         sound.playSparkleChime();
-
-        // Background server upload for CDN / cloud hosting
-        const serverUrl = await uploadMediaToServerAsync(file, base64, 'audio/mpeg');
-        if (serverUrl) {
-          setFormData((prev) => ({
-            ...prev,
-            introMusicAudioUrl: serverUrl,
-          }));
-        }
-      }
-    };
-    reader.onerror = () => {
-      setIntroAudioUploadError('Failed to read intro audio file. Please try another file.');
-    };
-    reader.readAsDataURL(file);
+      })
+      .catch((err: any) => {
+        setIntroAudioUploadError(err?.message || 'Failed to upload intro audio file. Try a smaller MP3/M4A.');
+      })
+      .finally(() => {
+        setActiveUploadsCount((c) => Math.max(0, c - 1));
+      });
   };
 
   // Toggle in-modal Intro preview testing (with live countdown & auto-mute demo)
@@ -542,32 +564,26 @@ export function CustomizerModal({
       setAudioUploadError('Please select a valid audio file (MP3, WAV, M4A, OGG).');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      if (e.target?.result) {
-        const base64 = e.target.result as string;
+    setActiveUploadsCount((c) => c + 1);
+    uploadMediaToServerAsync(file, file.type || 'audio/mpeg')
+      .then((res) => {
+        if (!res?.url || res.url.startsWith('blob:')) {
+          throw new Error('Could not upload audio file to server storage.');
+        }
         setFormData((prev) => ({
           ...prev,
           musicType: 'upload',
-          musicAudioUrl: base64,
+          musicAudioUrl: res.url,
           musicAudioName: file.name,
         }));
         sound.playSparkleChime();
-
-        // Upload to server for permanent global streaming URL
-        const serverUrl = await uploadMediaToServerAsync(file, base64, 'audio/mpeg');
-        if (serverUrl) {
-          setFormData((prev) => ({
-            ...prev,
-            musicAudioUrl: serverUrl,
-          }));
-        }
-      }
-    };
-    reader.onerror = () => {
-      setAudioUploadError('Failed to read audio file. Please try another file.');
-    };
-    reader.readAsDataURL(file);
+      })
+      .catch((err: any) => {
+        setAudioUploadError(err?.message || 'Failed to upload audio file. Try a smaller file or YouTube link.');
+      })
+      .finally(() => {
+        setActiveUploadsCount((c) => Math.max(0, c - 1));
+      });
   };
 
   // Video Upload Handler (MP4, WebM, MOV)
@@ -577,32 +593,26 @@ export function CustomizerModal({
       setVideoUploadError('Please select a valid video file (MP4, WebM, MOV).');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      if (e.target?.result) {
-        const base64 = e.target.result as string;
+    setActiveUploadsCount((c) => c + 1);
+    uploadMediaToServerAsync(file, file.type || 'video/mp4')
+      .then((res) => {
+        if (!res?.url || res.url.startsWith('blob:')) {
+          throw new Error('Could not upload video file to server storage.');
+        }
         setFormData((prev) => ({
           ...prev,
           celebrationVideoType: 'upload',
-          celebrationVideoUrl: base64,
+          celebrationVideoUrl: res.url,
           celebrationVideoName: file.name,
         }));
         sound.playSparkleChime();
-
-        // Upload to server for permanent global streaming URL
-        const serverUrl = await uploadMediaToServerAsync(file, base64, 'video/mp4');
-        if (serverUrl) {
-          setFormData((prev) => ({
-            ...prev,
-            celebrationVideoUrl: serverUrl,
-          }));
-        }
-      }
-    };
-    reader.onerror = () => {
-      setVideoUploadError('Failed to read video file. Please try another file.');
-    };
-    reader.readAsDataURL(file);
+      })
+      .catch((err: any) => {
+        setVideoUploadError(err?.message || 'Failed to upload video (max 45 MB). You can also paste a YouTube/Drive link.');
+      })
+      .finally(() => {
+        setActiveUploadsCount((c) => Math.max(0, c - 1));
+      });
   };
 
   // Surprise Box Photo Upload Handler
@@ -612,29 +622,44 @@ export function CustomizerModal({
       setSurprisePhotoUploadError('Please select a valid image file (JPG, PNG, WebP).');
       return;
     }
+    setActiveUploadsCount((c) => c + 1);
     const reader = new FileReader();
     reader.onload = async (e) => {
-      if (e.target?.result) {
-        const base64 = e.target.result as string;
-        setFormData((prev) => ({
-          ...prev,
-          surpriseBoxMediaType: 'image',
-          surpriseBoxMediaUrl: base64,
-          surpriseBoxMediaName: file.name,
-        }));
-        sound.playSparkleChime();
-
-        const serverUrl = await uploadMediaToServerAsync(file, base64, 'image/jpeg');
-        if (serverUrl) {
+      try {
+        if (e.target?.result) {
+          const rawBase64 = e.target.result as string;
+          const compressed = await compressBase64Image(rawBase64, 960, 0.78);
           setFormData((prev) => ({
             ...prev,
-            surpriseBoxMediaUrl: serverUrl,
+            surpriseBoxMediaType: 'image',
+            surpriseBoxMediaUrl: compressed,
+            surpriseBoxMediaName: file.name,
           }));
+          sound.playSparkleChime();
+
+          try {
+            const uploaded = await uploadMediaToCloudStorage(
+              compressed,
+              file.name || `surprise_${Date.now()}.jpg`,
+              'image/jpeg'
+            );
+            if (uploaded?.url && !uploaded.url.startsWith('blob:')) {
+              setFormData((prev) => ({
+                ...prev,
+                surpriseBoxMediaUrl: uploaded.url,
+              }));
+            }
+          } catch {
+            // Keep compressed JPEG fallback
+          }
         }
+      } finally {
+        setActiveUploadsCount((c) => Math.max(0, c - 1));
       }
     };
     reader.onerror = () => {
       setSurprisePhotoUploadError('Failed to read photo file. Please try another image.');
+      setActiveUploadsCount((c) => Math.max(0, c - 1));
     };
     reader.readAsDataURL(file);
   };
@@ -646,31 +671,26 @@ export function CustomizerModal({
       setSurpriseVideoUploadError('Please select a valid video file (MP4, WebM, MOV).');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      if (e.target?.result) {
-        const base64 = e.target.result as string;
+    setActiveUploadsCount((c) => c + 1);
+    uploadMediaToServerAsync(file, file.type || 'video/mp4')
+      .then((res) => {
+        if (!res?.url || res.url.startsWith('blob:')) {
+          throw new Error('Could not upload surprise video to server storage.');
+        }
         setFormData((prev) => ({
           ...prev,
           surpriseBoxMediaType: 'video',
-          surpriseBoxMediaUrl: base64,
+          surpriseBoxMediaUrl: res.url,
           surpriseBoxMediaName: file.name,
         }));
         sound.playSparkleChime();
-
-        const serverUrl = await uploadMediaToServerAsync(file, base64, 'video/mp4');
-        if (serverUrl) {
-          setFormData((prev) => ({
-            ...prev,
-            surpriseBoxMediaUrl: serverUrl,
-          }));
-        }
-      }
-    };
-    reader.onerror = () => {
-      setSurpriseVideoUploadError('Failed to read video file. Please try another file.');
-    };
-    reader.readAsDataURL(file);
+      })
+      .catch((err: any) => {
+        setSurpriseVideoUploadError(err?.message || 'Failed to upload surprise video (max 45 MB).');
+      })
+      .finally(() => {
+        setActiveUploadsCount((c) => Math.max(0, c - 1));
+      });
   };
 
   // Toggle in-modal audio preview testing
@@ -717,49 +737,57 @@ export function CustomizerModal({
 
   // Photo Upload Handler (Compress + Upload to Server Media Storage)
   const handlePhotoUpload = (index: number, file: File) => {
+    setActiveUploadsCount((c) => c + 1);
     const reader = new FileReader();
     reader.onload = async (e) => {
-      if (e.target?.result) {
-        const rawUrl = e.target.result as string;
-        const compressed = await compressBase64Image(rawUrl, 1200, 0.82);
+      try {
+        if (e.target?.result) {
+          const rawUrl = e.target.result as string;
+          const compressed = await compressBase64Image(rawUrl, 800, 0.76);
 
-        setFormData((prev) => {
-          const updated = [...prev.polaroids];
-          if (updated[index]) {
-            updated[index] = { ...updated[index], url: compressed };
-          }
-          return { ...prev, polaroids: updated };
-        });
-        sound.playSparkleChime();
+          setFormData((prev) => {
+            const updated = [...prev.polaroids];
+            if (updated[index]) {
+              updated[index] = { ...updated[index], url: compressed };
+            }
+            return { ...prev, polaroids: updated };
+          });
+          sound.playSparkleChime();
 
-        try {
-          const uploaded = await uploadMediaToCloudStorage(
-            compressed,
-            file.name || `polaroid_${Date.now()}.jpg`,
-            'image/jpeg'
-          );
-          if (uploaded?.url && uploaded.url !== compressed) {
-            setFormData((prev) => {
-              const updated = [...prev.polaroids];
-              if (updated[index]) {
-                updated[index] = {
-                  ...updated[index],
-                  url: uploaded.url,
+          try {
+            const uploaded = await uploadMediaToCloudStorage(
+              compressed,
+              file.name || `polaroid_${Date.now()}.jpg`,
+              'image/jpeg'
+            );
+            if (uploaded?.url && !uploaded.url.startsWith('blob:') && uploaded.url !== compressed) {
+              setFormData((prev) => {
+                const updated = [...prev.polaroids];
+                if (updated[index]) {
+                  updated[index] = {
+                    ...updated[index],
+                    url: uploaded.url,
+                  };
+                }
+                return {
+                  ...prev,
+                  polaroids: updated,
+                  mediaLibrary: uploaded.item
+                    ? [uploaded.item, ...(prev.mediaLibrary || [])]
+                    : prev.mediaLibrary,
                 };
-              }
-              return {
-                ...prev,
-                polaroids: updated,
-                mediaLibrary: uploaded.item
-                  ? [uploaded.item, ...(prev.mediaLibrary || [])]
-                  : prev.mediaLibrary,
-              };
-            });
+              });
+            }
+          } catch {
+            // Keep compressed image fallback in local draft state
           }
-        } catch {
-          // Keep compressed image fallback in local draft state
         }
+      } finally {
+        setActiveUploadsCount((c) => Math.max(0, c - 1));
       }
+    };
+    reader.onerror = () => {
+      setActiveUploadsCount((c) => Math.max(0, c - 1));
     };
     reader.readAsDataURL(file);
   };
@@ -3534,15 +3562,17 @@ export function CustomizerModal({
 
                     <button
                       type="button"
-                      onClick={() => {
-                        handleSave();
-                        onClose();
-                        setTimeout(() => {
-                          const el = document.getElementById('gift-reveal');
-                          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        }, 200);
+                      disabled={isSaving || activeUploadsCount > 0}
+                      onClick={async () => {
+                        const saved = await handleSave();
+                        if (saved) {
+                          setTimeout(() => {
+                            const el = document.getElementById('gift-reveal');
+                            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          }, 1500);
+                        }
                       }}
-                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white text-xs font-semibold shadow-xs cursor-pointer transition-all active:scale-95"
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white text-xs font-semibold shadow-xs cursor-pointer transition-all active:scale-95 disabled:opacity-50"
                     >
                       <Gift className="w-3.5 h-3.5" />
                       <span>Save & Test Surprise Box 🎁</span>
@@ -4529,6 +4559,12 @@ export function CustomizerModal({
                   </p>
                 </div>
 
+                {hasUnsavedChanges && (
+                  <div className="max-w-lg mx-auto p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-medium">
+                    You have unsaved edits! Click <strong>Save &amp; Copy Link</strong> below so your recipient receives all your latest changes.
+                  </div>
+                )}
+
                 <div className="max-w-lg mx-auto p-3 sm:p-4 rounded-2xl bg-stone-100 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 flex items-center gap-2">
                   <input
                     type="text"
@@ -4537,11 +4573,15 @@ export function CustomizerModal({
                     className="flex-1 bg-transparent text-[11px] sm:text-xs font-mono text-stone-600 dark:text-stone-300 select-all focus:outline-none truncate"
                   />
                   <button
+                    type="button"
                     onClick={handleCopyLink}
-                    className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 transition-all hover:scale-105"
+                    disabled={isSaving || activeUploadsCount > 0}
+                    className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 transition-all hover:scale-105 disabled:opacity-50"
                   >
                     {copied ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
-                    <span>{copied ? 'Copied!' : 'Copy'}</span>
+                    <span>
+                      {copied ? 'Saved & Copied!' : hasUnsavedChanges ? 'Save & Copy Link' : 'Copy'}
+                    </span>
                   </button>
                 </div>
 
@@ -4564,28 +4604,8 @@ export function CustomizerModal({
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={async () => {
-                        setIsSaving(true);
-                        setCloudSyncStatus(null);
-                        const syncRes = onSaveAsync
-                          ? await onSaveAsync(formData)
-                          : await saveConfigAsync(formData);
-                        onSave(formData);
-                        setIsSaving(false);
-                        if (syncRes.success) {
-                          sound.playSparkleChime();
-                          setCloudSyncStatus({
-                            type: 'success',
-                            message: 'Success! Cloud database updated for all devices & browsers.',
-                          });
-                        } else {
-                          setCloudSyncStatus({
-                            type: 'error',
-                            message: syncRes.message || 'Cloud sync failed.',
-                          });
-                        }
-                      }}
-                      disabled={isSaving}
+                      onClick={() => handleSave({ keepOpen: true })}
+                      disabled={isSaving || activeUploadsCount > 0}
                       className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs transition-all hover:scale-105 active:scale-95 disabled:opacity-50"
                     >
                       <Database className="w-3.5 h-3.5" />
@@ -4620,15 +4640,19 @@ export function CustomizerModal({
           {/* CLOUD SYNC LIVE STATUS BANNER */}
           {cloudSyncStatus && (
             <div
-              className={`px-4 py-2 text-xs flex items-center justify-between gap-2 border-t ${
+              className={`px-4 py-2.5 text-xs flex items-center justify-between gap-2 border-t ${
                 cloudSyncStatus.type === 'success'
                   ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                  : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800'
               }`}
             >
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                <span className="font-medium">{cloudSyncStatus.message}</span>
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    cloudSyncStatus.type === 'success' ? 'bg-emerald-500' : 'bg-rose-500'
+                  }`}
+                />
+                <span className="font-semibold">{cloudSyncStatus.message}</span>
               </div>
               <button
                 type="button"
@@ -4693,16 +4717,16 @@ export function CustomizerModal({
               </button>
               <button
                 type="button"
-                onClick={handleSave}
-                disabled={isSaving}
+                onClick={() => handleSave()}
+                disabled={isSaving || activeUploadsCount > 0}
                 className={`flex items-center gap-1.5 px-4 sm:px-6 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white text-xs sm:text-sm font-semibold shadow-md cursor-pointer hover:scale-105 active:scale-95 transition-all ${
-                  isSaving ? 'opacity-70 cursor-wait' : ''
+                  isSaving || activeUploadsCount > 0 ? 'opacity-70 cursor-wait' : ''
                 }`}
               >
-                {isSaving ? (
+                {isSaving || activeUploadsCount > 0 ? (
                   <>
                     <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Syncing Cloud...</span>
+                    <span>{activeUploadsCount > 0 ? 'Uploading Media...' : 'Syncing Cloud...'}</span>
                   </>
                 ) : (
                   <>

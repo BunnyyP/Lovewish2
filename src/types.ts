@@ -445,6 +445,9 @@ export interface SurpriseConfig {
 
   // Premium Romantic Experience Engine Configuration
   experience?: ExperienceEngineConfig;
+
+  // Monotonic server-incremented save counter to prevent stale cloud overwrites
+  customizationVersion?: number;
 }
 
 // Backwards-compatible alias for all preserved components

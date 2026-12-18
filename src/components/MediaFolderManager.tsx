@@ -91,13 +91,17 @@ export function MediaFolderManager({
     }
   };
 
+  const [uploadError, setUploadError] = useState<string>('');
+
   const handleFileUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
 
     setIsUploading(true);
+    setUploadError('');
     sound.playSparkleChime();
 
     const newItems: MediaLibraryItem[] = [];
+    const failedNames: string[] = [];
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
@@ -107,7 +111,7 @@ export function MediaFolderManager({
         const detectedType = detectMediaType(file.name, file.type);
         const result = await uploadMediaToServer(file, file.name, file.type);
 
-        if (result && result.url) {
+        if (result && result.url && !result.url.startsWith('blob:')) {
           const item: MediaLibraryItem = result.item || {
             id: `media_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
             name: file.name,
@@ -118,9 +122,12 @@ export function MediaFolderManager({
             uploadedAt: new Date().toISOString(),
           };
           newItems.push(item);
+        } else {
+          failedNames.push(file.name);
         }
       } catch (err) {
         console.error('Failed to upload file to media folder:', err);
+        failedNames.push(file.name);
       }
     }
 
@@ -130,6 +137,12 @@ export function MediaFolderManager({
         mediaLibrary: [...newItems, ...(prev.mediaLibrary || [])],
       }));
       sound.playCelebrationPop();
+    }
+
+    if (failedNames.length > 0) {
+      setUploadError(
+        `Could not upload: ${failedNames.join(', ')}. Make sure you are logged in and the file is under 45 MB.`
+      );
     }
 
     setIsUploading(false);
@@ -335,6 +348,12 @@ export function MediaFolderManager({
           </p>
         </div>
       </div>
+
+      {uploadError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+          {uploadError}
+        </div>
+      )}
 
       {/* Filter Tabs & Counter */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

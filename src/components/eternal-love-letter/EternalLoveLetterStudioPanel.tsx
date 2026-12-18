@@ -37,6 +37,7 @@ import {
   PRESET_MAP_CITIES,
 } from './loveLetterHelpers';
 import { CinematicEngineSettingsCard } from '../ExperienceStudioControls';
+import { isCanonicalOccasionSlug } from '../../utils/catalogLock';
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -89,6 +90,9 @@ export function EternalLoveLetterStudioPanel({
 
   const isLoveLetterThemeActive = formData.theme === 'eternal-love-letter';
 
+  const isLockedToOtherCategory =
+    isCanonicalOccasionSlug(formData.occasionCategory) && formData.occasionCategory !== 'valentine';
+
   const handleImageUpload = async (
     file: File,
     uploadId: string,
@@ -98,9 +102,10 @@ export function EternalLoveLetterStudioPanel({
     setUploadingKey(uploadId);
     try {
       const dataUrl = await fileToDataUrl(file);
-      const compressed = await compressBase64Image(dataUrl, 900, 0.8);
-      const res = await uploadMediaToCloudStorage(compressed, file.name, 'image/jpeg');
-      onDone(res.url || compressed);
+      const compressed = await compressBase64Image(dataUrl, 760, 0.76);
+      const res = await uploadMediaToCloudStorage(compressed, file.name, 'image/jpeg').catch(() => null);
+      const finalUrl = res?.url && !res.url.startsWith('blob:') ? res.url : compressed;
+      onDone(finalUrl);
       sound.playSparkleChime();
     } catch {
       setUploadNotice('Could not process that image file. Try a smaller JPG/PNG.');
@@ -113,7 +118,7 @@ export function EternalLoveLetterStudioPanel({
     sound.playCelebrationPop();
     setFormData({
       ...formData,
-      theme: 'eternal-love-letter',
+      theme: isLockedToOtherCategory ? formData.theme : 'eternal-love-letter',
       experience: {
         ...(formData.experience || {}),
         loveLetterSubtitle: exp.loveLetterSubtitle || 'A Special Letter Written From The Heart',
@@ -178,7 +183,7 @@ export function EternalLoveLetterStudioPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!isLoveLetterThemeActive && (
+          {!isLoveLetterThemeActive && !isLockedToOtherCategory && (
             <button
               type="button"
               onClick={() => {

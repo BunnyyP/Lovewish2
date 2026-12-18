@@ -30,6 +30,15 @@ export function setAdminToken(token: string | null) {
   adminTokenMemory = token || null;
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status = 500) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -53,6 +62,7 @@ async function apiRequest<T>(
   }
 
   const res = await fetch(path, {
+    cache: 'no-store',
     ...options,
     credentials: 'include',
     headers,
@@ -60,7 +70,7 @@ async function apiRequest<T>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data?.success === false) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    throw new ApiError(data?.error || `Request failed (${res.status})`, res.status);
   }
   return data as T;
 }
@@ -68,6 +78,7 @@ async function apiRequest<T>(
 export interface BootstrapData {
   success: boolean;
   categories: CategoryItem[];
+  categoryMeta?: Array<{ slug: string; isActive: boolean; updatedAt: string }>;
   packages: PackagePlan[];
   settings: PlatformSettings;
 }
@@ -132,6 +143,7 @@ export const api = {
     apiRequest<{
       success: boolean;
       project: SurpriseProject;
+      siteLockPasswordHash?: string;
     }>(`/api/public/surprises/${encodeURIComponent(shareId)}`),
 
   unlockPublicSurprise: (shareId: string, password: string) =>
@@ -443,6 +455,35 @@ export const api = {
       `/api/admin/projects/${encodeURIComponent(projectId)}`,
       {
         method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+      'admin'
+    ),
+
+  hydrateAdminFromCloud: (payload: {
+    categories?: CategoryItem[];
+    packages?: PackagePlan[];
+    settings?: PlatformSettings | null;
+    customers?: UserProfile[];
+    orders?: OrderRecord[];
+    payments?: PaymentRecord[];
+    projects?: SurpriseProject[];
+  }) =>
+    apiRequest<{
+      success: boolean;
+      mergedCounts: {
+        categories: number;
+        packages: number;
+        settings: number;
+        customers: number;
+        orders: number;
+        payments: number;
+        projects: number;
+      };
+    }>(
+      '/api/admin/hydrate-from-cloud',
+      {
+        method: 'POST',
         body: JSON.stringify(payload),
       },
       'admin'

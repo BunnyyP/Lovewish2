@@ -1,11 +1,13 @@
 import {
   doc,
   getDoc,
+  getDocFromServer,
   setDoc,
   updateDoc,
   deleteDoc,
   collection,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   query,
   where,
@@ -13,6 +15,10 @@ import {
   serverTimestamp,
   Timestamp,
   Unsubscribe,
+  DocumentReference,
+  DocumentSnapshot,
+  Query,
+  QuerySnapshot,
 } from 'firebase/firestore';
 import {
   getFirebaseClient,
@@ -85,12 +91,174 @@ export async function sha256HexClient(value: string): Promise<string> {
     .join('');
 }
 
+function stripBlobUrlsDeep(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value.startsWith('blob:') ? '' : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(stripBlobUrlsDeep);
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    Object.entries(value as Record<string, unknown>).forEach(([k, v]) => {
+      if (v !== undefined) {
+        out[k] = stripBlobUrlsDeep(v);
+      }
+    });
+    return out;
+  }
+  return value;
+}
+
+function fitConfigUnderFirestoreLimit(config: SurpriseConfig): SurpriseConfig {
+  const cloned = stripBlobUrlsDeep(JSON.parse(JSON.stringify(config || {}))) as Record<string, any>;
+  if (JSON.stringify(cloned).length <= 860000) {
+    return cloned as unknown as SurpriseConfig;
+  }
+  // Drop redundant/heavy history or inline non-image media strings so Firestore 1 MiB write never fails silently
+  delete cloned.mediaLibrary;
+  if (Array.isArray(cloned.savedWishesHistory) && cloned.savedWishesHistory.length > 5) {
+    cloned.savedWishesHistory = cloned.savedWishesHistory.slice(0, 5);
+  }
+  for (const key of ['introMusicAudioUrl', 'musicAudioUrl', 'celebrationVideoUrl', 'surpriseBoxMediaUrl']) {
+    if (typeof cloned[key] === 'string' && cloned[key].startsWith('data:') && cloned[key].length > 150000) {
+      cloned[key] = '';
+    }
+  }
+  if (cloned.experience && typeof cloned.experience.voiceNoteUrl === 'string' && cloned.experience.voiceNoteUrl.startsWith('data:') && cloned.experience.voiceNoteUrl.length > 150000) {
+    cloned.experience.voiceNoteUrl = '';
+  }
+  return cloned as unknown as SurpriseConfig;
+}
+
 export function sanitizeConfigForPublicShare(config: SurpriseConfig): SurpriseConfig {
   const cloned = JSON.parse(JSON.stringify(config || {})) as Record<string, unknown>;
   delete cloned.siteLockPassword;
   delete cloned.customizationPassword;
   delete cloned.mediaLibrary;
-  return cloned as unknown as SurpriseConfig;
+  return fitConfigUnderFirestoreLimit(cloned as unknown as SurpriseConfig);
+}
+
+export const SEED_BASELINE_ISO = '2025-01-01T00:00:00.000Z';
+
+export function toEpochMs(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : 0;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (typeof value === 'object') {
+    const obj = value as {
+      toMillis?: () => number;
+      seconds?: number;
+      _seconds?: number;
+      nanoseconds?: number;
+      _nanoseconds?: number;
+    };
+    if (typeof obj.toMillis === 'function') {
+      try {
+        return obj.toMillis();
+      } catch {
+        return 0;
+      }
+    }
+    const sec =
+      typeof obj.seconds === 'number'
+        ? obj.seconds
+        : typeof obj._seconds === 'number'
+        ? obj._seconds
+        : null;
+    if (sec !== null) {
+      const nano =
+        typeof obj.nanoseconds === 'number'
+          ? obj.nanoseconds
+          : typeof obj._nanoseconds === 'number'
+          ? obj._nanoseconds
+          : 0;
+      return sec * 1000 + Math.floor(nano / 1e6);
+    }
+  }
+  return 0;
+}
+
+export function normalizeTimestampValue(value: unknown): string {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  const ms = toEpochMs(value);
+  return ms > 0 ? new Date(ms).toISOString() : '';
+}
+
+export function normalizeFirestoreRecord<T extends Record<string, any>>(raw: T): T {
+  if (!raw || typeof raw !== 'object') return raw;
+  const out: Record<string, any> = { ...raw };
+  if ('createdAt' in out && out.createdAt !== undefined) {
+    out.createdAt = normalizeTimestampValue(out.createdAt);
+  }
+  if ('updatedAt' in out && out.updatedAt !== undefined) {
+    out.updatedAt = normalizeTimestampValue(out.updatedAt);
+  }
+  if ('verifiedAt' in out && out.verifiedAt !== undefined) {
+    out.verifiedAt = normalizeTimestampValue(out.verifiedAt);
+  }
+  return out as T;
+}
+
+export function pickFresherTimestamped<T extends { updatedAt?: string }>(
+  primary?: T | null,
+  secondary?: T | null
+): T | null {
+  if (!primary && !secondary) return null;
+  if (!primary) return secondary || null;
+  if (!secondary) return primary;
+  const primaryMs = toEpochMs(primary.updatedAt);
+  const secondaryMs = toEpochMs(secondary.updatedAt);
+  return secondaryMs > primaryMs ? secondary : primary;
+}
+
+export function getProjectCustomizationVersion(project?: Pick<SurpriseProject, 'config'> | null): number {
+  const v = Number(project?.config?.customizationVersion);
+  return Number.isFinite(v) && v >= 1 ? Math.floor(v) : 1;
+}
+
+export function pickFresherProject(
+  primary?: SurpriseProject | null,
+  secondary?: SurpriseProject | null
+): SurpriseProject | null {
+  if (!primary && !secondary) return null;
+  if (!primary) return secondary || null;
+  if (!secondary) return primary;
+  const primaryVer = getProjectCustomizationVersion(primary);
+  const secondaryVer = getProjectCustomizationVersion(secondary);
+  if (secondaryVer !== primaryVer) {
+    return secondaryVer > primaryVer ? secondary : primary;
+  }
+  return toEpochMs(secondary.updatedAt) > toEpochMs(primary.updatedAt) ? secondary : primary;
+}
+
+async function getDocFresh(ref: DocumentReference): Promise<DocumentSnapshot> {
+  try {
+    return await getDocFromServer(ref);
+  } catch (err: any) {
+    const msg = String(err?.message || '').toLowerCase();
+    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+      return await getDoc(ref);
+    }
+    throw err;
+  }
+}
+
+async function getDocsFresh(q: Query): Promise<QuerySnapshot> {
+  try {
+    return await getDocsFromServer(q);
+  } catch (err: any) {
+    const msg = String(err?.message || '').toLowerCase();
+    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+      return await getDocs(q);
+    }
+    throw err;
+  }
 }
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
@@ -123,7 +291,7 @@ async function uploadBase64MediaIfNeeded(
 }
 
 export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promise<BirthdayConfig> {
-  const sanitized = JSON.parse(JSON.stringify(config)) as BirthdayConfig;
+  const sanitized = stripBlobUrlsDeep(JSON.parse(JSON.stringify(config))) as BirthdayConfig;
   const tasks: Promise<void>[] = [];
 
   if (sanitized.introMusicAudioUrl?.startsWith('data:')) {
@@ -302,7 +470,28 @@ export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promi
     );
   }
 
-  await Promise.race([Promise.all(tasks), new Promise((resolve) => setTimeout(resolve, 6000))]);
+  if (Array.isArray(sanitized.experience?.journeyTimeline)) {
+    tasks.push(
+      Promise.all(
+        sanitized.experience.journeyTimeline.map(async (item) => {
+          if (item.imageUrl && item.imageUrl.startsWith('data:image')) {
+            const compressed = await compressBase64Image(item.imageUrl, 600, 0.74);
+            const uploaded = await uploadBase64MediaIfNeeded(
+              compressed,
+              `timeline_${item.id}.jpg`,
+              'image/jpeg'
+            );
+            return { ...item, imageUrl: uploaded || compressed };
+          }
+          return item;
+        })
+      ).then((list) => {
+        if (sanitized.experience) sanitized.experience.journeyTimeline = list;
+      })
+    );
+  }
+
+  await Promise.race([Promise.all(tasks), new Promise((resolve) => setTimeout(resolve, 35000))]);
   return sanitized;
 }
 
@@ -316,8 +505,8 @@ export async function fetchCategoriesFromFirestore(): Promise<CategoryItem[]> {
   const colPath = 'categories';
   try {
     const q = query(collection(db, colPath), limit(50));
-    const snaps = await getDocs(q);
-    return snaps.docs.map((d) => d.data() as CategoryItem);
+    const snaps = await getDocsFresh(q);
+    return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as CategoryItem));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, colPath);
   }
@@ -329,8 +518,8 @@ export async function fetchPackagesFromFirestore(): Promise<PackagePlan[]> {
   const colPath = 'packages';
   try {
     const q = query(collection(db, colPath), limit(50));
-    const snaps = await getDocs(q);
-    return snaps.docs.map((d) => d.data() as PackagePlan);
+    const snaps = await getDocsFresh(q);
+    return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as PackagePlan));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, colPath);
   }
@@ -341,9 +530,9 @@ export async function fetchPlatformSettingsFromFirestore(): Promise<PlatformSett
   if (!db) return null;
   const docPath = 'platformSettings/public';
   try {
-    const snap = await getDoc(doc(db, 'platformSettings', 'public'));
+    const snap = await getDocFresh(doc(db, 'platformSettings', 'public'));
     if (!snap.exists()) return null;
-    return snap.data() as PlatformSettings;
+    return normalizeFirestoreRecord(snap.data() as PlatformSettings);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, docPath);
   }
@@ -359,7 +548,7 @@ export function subscribePlatformSettingsFromFirestore(
     doc(db, 'platformSettings', 'public'),
     (snap) => {
       if (snap.exists()) {
-        onData(snap.data() as PlatformSettings);
+        onData(normalizeFirestoreRecord(snap.data() as PlatformSettings));
       }
     },
     (error) => {
@@ -465,12 +654,14 @@ export async function savePlatformSettingsToFirestore(settings: PlatformSettings
   const { db, auth } = getFirebaseClient();
   if (!db || !auth?.currentUser?.emailVerified) return;
   const path = 'platformSettings/public';
+  const rawQr = String(settings.upiQrUrl || '').trim();
+  const safeQrUrl = rawQr.length <= 2000 ? rawQr : '';
   const payload: Record<string, unknown> = {
     brandName: String(settings.brandName || 'LoveWish').slice(0, 100),
     tagline: String(settings.tagline || '').slice(0, 200),
     upiId: String(settings.upiId || 'lovewish.pay@upi').slice(0, 120),
     upiMerchantName: String(settings.upiMerchantName || '').slice(0, 120),
-    upiQrUrl: String(settings.upiQrUrl || '').slice(0, 2000),
+    upiQrUrl: safeQrUrl,
     paymentInstructions: String(settings.paymentInstructions || '').slice(0, 2000),
     supportEmail: String(settings.supportEmail || '').slice(0, 150),
     supportPhone: String(settings.supportPhone || '').slice(0, 40),
@@ -671,8 +862,8 @@ export async function fetchCustomerOrdersFromFirestore(uid: string): Promise<Ord
   const colPath = 'orders';
   try {
     const q = query(collection(db, colPath), where('customerUid', '==', uid), limit(50));
-    const snaps = await getDocs(q);
-    return snaps.docs.map((d) => d.data() as OrderRecord);
+    const snaps = await getDocsFresh(q);
+    return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as OrderRecord));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, colPath);
   }
@@ -689,7 +880,7 @@ export function subscribeCustomerOrdersFromFirestore(
   return onSnapshot(
     q,
     (snap) => {
-      onData(snap.docs.map((d) => d.data() as OrderRecord));
+      onData(snap.docs.map((d) => normalizeFirestoreRecord(d.data() as OrderRecord)));
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, colPath);
@@ -708,7 +899,7 @@ export function subscribePaymentFromFirestore(
     doc(db, 'payments', paymentId),
     (snap) => {
       if (snap.exists()) {
-        onData(snap.data() as PaymentRecord);
+        onData(normalizeFirestoreRecord(snap.data() as PaymentRecord));
       }
     },
     (error) => {
@@ -727,7 +918,7 @@ export function subscribeAdminPaymentsFromFirestore(
   return onSnapshot(
     q,
     (snap) => {
-      onData(snap.docs.map((d) => d.data() as PaymentRecord));
+      onData(snap.docs.map((d) => normalizeFirestoreRecord(d.data() as PaymentRecord)));
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, colPath);
@@ -820,8 +1011,16 @@ export async function syncProjectToFirestore(
   const docRef = doc(db, 'surpriseProjects', project.id);
   const adminMode = isFirebaseVerifiedAdmin();
 
+  const safeProjectConfig = fitConfigUnderFirestoreLimit(project.config);
+
   try {
-    const existing = await getDoc(docRef);
+    let existing = await getDoc(docRef);
+    if (existing.exists() && adminMode && existing.data()?.ownerUid !== project.ownerUid) {
+      // ownerUid is immutable under Firestore update rules; delete & recreate when customer links Google
+      await deleteDoc(docRef);
+      existing = await getDoc(docRef);
+    }
+
     if (existing.exists()) {
       if (adminMode) {
         await updateDoc(docRef, {
@@ -829,7 +1028,7 @@ export async function syncProjectToFirestore(
           shareId: project.shareId,
           isPublic: Boolean(project.isPublic),
           isActive: Boolean(project.isActive),
-          config: project.config,
+          config: safeProjectConfig,
           updatedAt: serverTimestamp(),
         });
       } else if (auth.currentUser.uid === project.ownerUid) {
@@ -837,7 +1036,7 @@ export async function syncProjectToFirestore(
           title: String(project.title || '').slice(0, 200),
           shareId: project.shareId,
           isPublic: Boolean(project.isPublic),
-          config: project.config,
+          config: safeProjectConfig,
           updatedAt: serverTimestamp(),
         });
       }
@@ -854,7 +1053,7 @@ export async function syncProjectToFirestore(
           title: String(project.title || '').slice(0, 200),
           isPublic: Boolean(project.isPublic),
           isActive: Boolean(project.isActive),
-          config: project.config,
+          config: safeProjectConfig,
           viewCount: Number(project.viewCount || 0),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -877,9 +1076,10 @@ export async function fetchPublicShareFromFirestore(shareId: string): Promise<{
   if (!db) return null;
   const docPath = `publicShares/${shareId}`;
   try {
-    const snap = await getDoc(doc(db, 'publicShares', shareId));
+    const snap = await getDocFresh(doc(db, 'publicShares', shareId));
     if (!snap.exists()) return null;
     const data = snap.data() as FirestorePublicShareDoc;
+    const normalizedUpdatedAt = normalizeTimestampValue(data.updatedAt);
     const project: SurpriseProject = {
       id: data.projectId || data.id,
       shareId: data.shareId,
@@ -892,8 +1092,8 @@ export async function fetchPublicShareFromFirestore(shareId: string): Promise<{
       isActive: Boolean(data.isActive),
       config: data.config,
       viewCount: Number(data.viewCount || 0),
-      createdAt: '',
-      updatedAt: '',
+      createdAt: normalizedUpdatedAt,
+      updatedAt: normalizedUpdatedAt,
     };
     return {
       project,
@@ -927,6 +1127,64 @@ export async function saveActivityLogToFirestore(log: ActivityLog): Promise<void
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, docPath);
   }
+}
+
+export interface AdminCloudStoreSnapshot {
+  categories: CategoryItem[];
+  packages: PackagePlan[];
+  settings: PlatformSettings | null;
+  customers: UserProfile[];
+  orders: OrderRecord[];
+  payments: PaymentRecord[];
+  projects: SurpriseProject[];
+}
+
+export async function fetchAdminCloudStoreSnapshot(): Promise<AdminCloudStoreSnapshot | null> {
+  const { db } = getFirebaseClient();
+  if (!db || !isFirebaseVerifiedAdmin()) return null;
+
+  const [
+    catSnaps,
+    pkgSnaps,
+    settingsSnap,
+    userSnaps,
+    orderSnaps,
+    paymentSnaps,
+    projectSnaps,
+  ] = await Promise.all([
+    getDocsFresh(query(collection(db, 'categories'), limit(50))).catch(() => null),
+    getDocsFresh(query(collection(db, 'packages'), limit(50))).catch(() => null),
+    getDocFresh(doc(db, 'platformSettings', 'public')).catch(() => null),
+    getDocsFresh(query(collection(db, 'users'), limit(50))).catch(() => null),
+    getDocsFresh(query(collection(db, 'orders'), limit(50))).catch(() => null),
+    getDocsFresh(query(collection(db, 'payments'), limit(50))).catch(() => null),
+    getDocsFresh(query(collection(db, 'surpriseProjects'), limit(50))).catch(() => null),
+  ]);
+
+  return {
+    categories: catSnaps
+      ? catSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as CategoryItem))
+      : [],
+    packages: pkgSnaps
+      ? pkgSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as PackagePlan))
+      : [],
+    settings:
+      settingsSnap && settingsSnap.exists()
+        ? normalizeFirestoreRecord(settingsSnap.data() as PlatformSettings)
+        : null,
+    customers: userSnaps
+      ? userSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as UserProfile))
+      : [],
+    orders: orderSnaps
+      ? orderSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as OrderRecord))
+      : [],
+    payments: paymentSnaps
+      ? paymentSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as PaymentRecord))
+      : [],
+    projects: projectSnaps
+      ? projectSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as SurpriseProject))
+      : [],
+  };
 }
 
 export async function syncFullStoreToFirestore(data: {

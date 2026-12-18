@@ -14,10 +14,11 @@ interface ProjectCustomizerPageProps {
 }
 
 export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps) {
-  const { sessionLoading, logoutCustomer } = usePlatform();
+  const { sessionLoading, logoutCustomer, firebaseUser } = usePlatform();
   const [project, setProject] = useState<SurpriseProject | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(true);
 
   useEffect(() => {
@@ -61,6 +62,7 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
     nextConfig: SurpriseConfig
   ): Promise<{ success: boolean; message?: string }> => {
     if (!project) return { success: false, message: 'Project not loaded' };
+    setSaveNotice(null);
     try {
       const sanitized = await sanitizeConfigMediaForCloud(nextConfig);
       const updatedTitle = `${sanitized.occasionTitle || 'Surprise'} for ${sanitized.recipientName}`;
@@ -72,8 +74,11 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
         ...res.project,
         config: hydrateSurpriseConfig(res.project.config),
       });
-      // Mirror to Firestore if customer also authenticated via Firebase
-      syncProjectToFirestore({ ...res.project, config: sanitized }).catch(() => {});
+      if (firebaseUser?.emailVerified) {
+        await syncProjectToFirestore({ ...res.project, config: sanitized }).catch((syncErr: any) => {
+          console.warn('Firestore project sync notice:', syncErr?.message || syncErr);
+        });
+      }
       return { success: true };
     } catch (err: any) {
       return {
@@ -83,14 +88,17 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
     }
   };
 
-  const handleUpdateCoupons = (coupons: LoveCoupon[]) => {
+  const handleUpdateCoupons = async (coupons: LoveCoupon[]) => {
     if (!project) return;
     const nextConfig = { ...project.config, coupons };
     setProject({ ...project, config: nextConfig });
-    handleSaveCloud(nextConfig);
+    const res = await handleSaveCloud(nextConfig);
+    if (!res.success) {
+      setSaveNotice(res.message || 'Could not save coupon update to cloud.');
+    }
   };
 
-  const handleSaveWish = (wish: string) => {
+  const handleSaveWish = async (wish: string) => {
     if (!project) return;
     const todayStr = new Date().toLocaleDateString('en-US', {
       month: 'short',
@@ -109,7 +117,10 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
       sealedWishesHistory: [entry, ...history],
     };
     setProject({ ...project, config: nextConfig });
-    handleSaveCloud(nextConfig);
+    const res = await handleSaveCloud(nextConfig);
+    if (!res.success) {
+      setSaveNotice(res.message || 'Could not save your wish to cloud.');
+    }
   };
 
   const handleSavePhotoBoothStrip = async (strip: {
@@ -126,7 +137,7 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
         `photobooth_${Date.now()}.png`,
         'image/png'
       );
-      if (uploaded?.url) {
+      if (uploaded?.url && !uploaded.url.startsWith('blob:')) {
         persistedUrl = uploaded.url;
       }
     } catch {
@@ -142,7 +153,10 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
       },
     };
     setProject({ ...project, config: nextConfig });
-    await handleSaveCloud(nextConfig);
+    const res = await handleSaveCloud(nextConfig);
+    if (!res.success) {
+      setSaveNotice(res.message || 'Could not save photo booth strip to cloud.');
+    }
   };
 
   if (loading || sessionLoading) {
@@ -175,6 +189,19 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
 
   return (
     <>
+      {saveNotice && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm px-4 py-3 rounded-xl bg-rose-700 text-white text-xs font-semibold shadow-lg flex items-center justify-between gap-3">
+          <span>{saveNotice}</span>
+          <button
+            type="button"
+            onClick={() => setSaveNotice(null)}
+            className="underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <SurpriseExperienceViewer
         config={project.config}
         readOnlyRecipient={false}

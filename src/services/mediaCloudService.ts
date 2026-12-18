@@ -1,7 +1,17 @@
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { MediaLibraryItem } from '../types';
+import { compressBase64Image } from '../utils/imageCompressor';
 import { getAdminToken, getCustomerToken } from './apiClient';
 import { getFirebaseClient } from './firebaseClient';
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read media file.'));
+    reader.readAsDataURL(blob);
+  });
+}
 
 /**
  * Detect media category from filename or MIME type
@@ -94,7 +104,8 @@ export async function uploadMediaToServer(
   source: File | Blob | string,
   fileName: string,
   mimeType?: string,
-  orderAuth?: { orderId: string; orderAccessToken: string }
+  orderAuth?: { orderId: string; orderAccessToken: string },
+  options?: { allowBlobFallback?: boolean }
 ): Promise<{ url: string; item?: MediaLibraryItem; provider: 'firebase' | 'server' | 'local' }> {
   // Firebase Storage is only attempted when explicitly enabled on Blaze tier
   if (!orderAuth && import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true') {
@@ -102,29 +113,27 @@ export async function uploadMediaToServer(
     if (fbResult) return fbResult;
   }
 
-  try {
-    let base64Payload = '';
-    let fileSize = 0;
+  let base64Payload = '';
+  let fileSize = 0;
+  let serverErrorMessage = '';
 
+  try {
     if (typeof source === 'string') {
       if (source.startsWith('data:')) {
         base64Payload = source;
-      } else if (source.startsWith('/api/media/') || source.startsWith('http')) {
+      } else if (source.startsWith('/api/media/') || source.startsWith('http') || source.startsWith('default:')) {
         return { url: source, provider: 'server' };
+      } else if (source.startsWith('blob:')) {
+        throw new Error('Temporary browser preview URL cannot be shared across devices. Please re-upload the file.');
       }
     } else if (source instanceof Blob) {
       fileSize = source.size;
-      base64Payload = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = reject;
-        reader.readAsDataURL(source);
-      });
+      base64Payload = await blobToDataUrl(source);
     }
 
     if (base64Payload) {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 25000);
+      const timeoutId = setTimeout(() => controller.abort(), 35000);
 
       try {
         const effectiveMime = mimeType || (source instanceof Blob ? source.type : 'application/octet-stream');
@@ -167,21 +176,49 @@ export async function uploadMediaToServer(
             };
             return { url: data.url, item, provider: 'server' };
           }
+        } else {
+          const errJson = await res.json().catch(() => ({}));
+          serverErrorMessage = String(errJson?.error || `Upload error (${res.status})`);
         }
       } catch (fetchErr: any) {
         clearTimeout(timeoutId);
-        console.warn('Upload to /api/upload-media notice:', fetchErr?.message);
+        serverErrorMessage = String(fetchErr?.message || 'Upload request timed out.');
+        console.warn('Upload to /api/upload-media notice:', serverErrorMessage);
       }
     }
-  } catch (err) {
-    console.warn('Upload media notice:', err);
+  } catch (err: any) {
+    serverErrorMessage = String(err?.message || serverErrorMessage || 'Upload failed.');
+    console.warn('Upload media notice:', serverErrorMessage);
   }
 
-  if (typeof source === 'string') {
+  if (typeof source === 'string' && source.startsWith('data:')) {
+    if (source.startsWith('data:image')) {
+      const compact = await compressBase64Image(source, 720, 0.7);
+      return { url: compact, provider: 'local' };
+    }
     return { url: source, provider: 'local' };
   }
-  const localUrl = URL.createObjectURL(source);
-  return { url: localUrl, provider: 'local' };
+
+  if (source instanceof Blob && !orderAuth) {
+    const effectiveMime = mimeType || source.type || '';
+    const detectedType = detectMediaType(fileName, effectiveMime);
+    if (detectedType === 'image' && base64Payload.startsWith('data:image')) {
+      const compact = await compressBase64Image(base64Payload, 720, 0.7);
+      return { url: compact, provider: 'local' };
+    }
+    if (detectedType === 'audio' && source.size <= 550 * 1024 && base64Payload.startsWith('data:')) {
+      return { url: base64Payload, provider: 'local' };
+    }
+    if (options?.allowBlobFallback) {
+      const localUrl = URL.createObjectURL(source);
+      return { url: localUrl, provider: 'local' };
+    }
+  }
+
+  throw new Error(
+    serverErrorMessage ||
+      'Could not upload media to cloud storage. Please check your connection or use a smaller file.'
+  );
 }
 
 export async function fetchMediaListFromServer(): Promise<MediaLibraryItem[]> {

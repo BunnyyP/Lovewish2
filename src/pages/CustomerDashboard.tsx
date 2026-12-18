@@ -132,12 +132,17 @@ export function CustomerDashboard() {
 
   const handleTogglePublic = async (project: SurpriseProject) => {
     try {
+      setError(null);
       const res = await api.saveCustomerProject(project.id, {
         config: project.config,
         isPublic: !project.isPublic,
       });
       setProjects((prev) => prev.map((p) => (p.id === project.id ? res.project : p)));
-      syncProjectToFirestore(res.project).catch(() => {});
+      if (firebaseUser && firebaseUser.uid === customerUser?.uid && firebaseUser.emailVerified) {
+        await syncProjectToFirestore(res.project).catch((syncErr: any) => {
+          console.warn('Firestore visibility sync warning:', syncErr?.message || syncErr);
+        });
+      }
     } catch (err: any) {
       setError(err?.message || 'Unable to update sharing link visibility.');
     }
@@ -152,10 +157,17 @@ export function CustomerDashboard() {
       return;
     }
     try {
+      setError(null);
       const prevShareId = project.shareId;
       const res = await api.regenerateProjectShareId(project.id);
       setProjects((prev) => prev.map((p) => (p.id === project.id ? res.project : p)));
-      syncProjectToFirestore(res.project, { previousShareId: prevShareId }).catch(() => {});
+      if (firebaseUser && firebaseUser.uid === customerUser?.uid && firebaseUser.emailVerified) {
+        await syncProjectToFirestore(res.project, { previousShareId: prevShareId }).catch(
+          (syncErr: any) => {
+            console.warn('Firestore share regeneration sync warning:', syncErr?.message || syncErr);
+          }
+        );
+      }
     } catch (err: any) {
       setError(err?.message || 'Unable to regenerate sharing link.');
     }
@@ -336,7 +348,7 @@ export function CustomerDashboard() {
               {/* TAB: PROJECTS */}
               {activeTab === 'projects' && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h1 className="font-serif-romantic text-2xl font-bold text-stone-950">
                         My Surprise Projects
@@ -345,7 +357,31 @@ export function CustomerDashboard() {
                         Customize photos, music, love letters, and manage each private recipient link.
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={fetchDashboard}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Refresh</span>
+                    </button>
                   </div>
+
+                  {(!firebaseUser || firebaseUser.uid !== customerUser?.uid) && (
+                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Tip: Connect Google Cloud Sync so your customizations &amp; share link updates stay synced everywhere.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={linkingCloud}
+                        onClick={handleLinkGoogleAccount}
+                        className="px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white font-semibold cursor-pointer"
+                      >
+                        {linkingCloud ? 'Connecting...' : 'Connect Google Cloud Sync'}
+                      </button>
+                    </div>
+                  )}
 
                   {projects.length === 0 ? (
                     <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center space-y-4">

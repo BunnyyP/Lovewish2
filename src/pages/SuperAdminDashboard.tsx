@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -26,9 +26,11 @@ import { api } from '../services/apiClient';
 import { signInWithGooglePopup } from '../services/firebaseClient';
 import {
   ADMIN_OWNER_EMAIL,
+  AdminCloudStoreSnapshot,
   deleteCategoryFromFirestore,
   deletePackageFromFirestore,
-  fetchCategoriesFromFirestore,
+  fetchAdminCloudStoreSnapshot,
+  getProjectCustomizationVersion,
   isFirebaseVerifiedAdmin,
   savePaymentToFirestore,
   savePlatformSettingsToFirestore,
@@ -37,6 +39,7 @@ import {
   syncFullStoreToFirestore,
   syncOrderToFirestore,
   syncProjectToFirestore,
+  toEpochMs,
   upsertCategoryToFirestore,
   upsertPackageToFirestore,
 } from '../services/firestoreService';
@@ -132,10 +135,172 @@ export function SuperAdminDashboard() {
   const [settingsDraft, setSettingsDraft] = useState<PlatformSettings | null>(null);
   const [uploadingQr, setUploadingQr] = useState(false);
 
+  const cloudReconciledRef = useRef(false);
+  const overviewSnapshotRef = useRef<{
+    categories: CategoryItem[];
+    packages: PackagePlan[];
+    settings: PlatformSettings | null;
+    customers: UserProfile[];
+    orders: OrderRecord[];
+    payments: PaymentRecord[];
+    projects: SurpriseProject[];
+  } | null>(null);
+
   const showNotice = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 4000);
+    setTimeout(() => setToast(null), 4500);
   };
+
+  const runCloudMutation = async (
+    label: string,
+    fn: () => Promise<void>
+  ): Promise<boolean> => {
+    if (!isFirebaseVerifiedAdmin()) {
+      return false;
+    }
+    try {
+      await fn();
+      return true;
+    } catch (err: any) {
+      setError(
+        `Saved locally on server, but Cloud Firestore sync failed (${label}): ${
+          err?.message || 'Permission or network issue'
+        }`
+      );
+      return false;
+    }
+  };
+
+  const reconcileBidirectionalCloud = useCallback(
+    async (serverData: {
+      categories: CategoryItem[];
+      packages: PackagePlan[];
+      settings: PlatformSettings | null;
+      customers: UserProfile[];
+      orders: OrderRecord[];
+      payments: PaymentRecord[];
+      projects: SurpriseProject[];
+    }) => {
+      if (!isFirebaseVerifiedAdmin()) return;
+      try {
+        const cloud: AdminCloudStoreSnapshot | null = await fetchAdminCloudStoreSnapshot();
+        if (!cloud) return;
+
+        // 1. Restore any newer/missing Firestore records back into server store
+        const hydrateRes = await api.hydrateAdminFromCloud({
+          categories: cloud.categories,
+          packages: cloud.packages,
+          settings: cloud.settings,
+          customers: cloud.customers,
+          orders: cloud.orders,
+          payments: cloud.payments,
+          projects: cloud.projects,
+        });
+
+        const totalRestored = Object.values(hydrateRes.mergedCounts || {}).reduce(
+          (a, b) => a + b,
+          0
+        );
+
+        let latestServer = serverData;
+        if (totalRestored > 0) {
+          const freshOverview = await api.getAdminOverview();
+          setKpis(freshOverview.kpis);
+          setCustomers(freshOverview.customers || []);
+          setOrders(freshOverview.orders || []);
+          setPayments(freshOverview.payments || []);
+          setCategories(freshOverview.categories || []);
+          setPackages(freshOverview.packages || []);
+          setProjects(freshOverview.projects || []);
+          setSettings(freshOverview.settings);
+          setSettingsDraft(freshOverview.settings);
+          setActivityLogs(freshOverview.activityLogs || []);
+          latestServer = {
+            categories: freshOverview.categories || [],
+            packages: freshOverview.packages || [],
+            settings: freshOverview.settings || null,
+            customers: freshOverview.customers || [],
+            orders: freshOverview.orders || [],
+            payments: freshOverview.payments || [],
+            projects: freshOverview.projects || [],
+          };
+          overviewSnapshotRef.current = latestServer;
+        }
+
+        // 2. Push any newer or missing server records up to Firestore
+        const cloudCatMap = new Map(cloud.categories.map((c) => [c.id, c]));
+        for (const cat of latestServer.categories.slice(0, 30)) {
+          const cc = cloudCatMap.get(cat.id);
+          if (!cc || toEpochMs(cat.updatedAt) > toEpochMs(cc.updatedAt)) {
+            await upsertCategoryToFirestore(cat);
+          }
+        }
+
+        const cloudPkgMap = new Map(cloud.packages.map((p) => [p.id, p]));
+        for (const pkg of latestServer.packages.slice(0, 30)) {
+          const cp = cloudPkgMap.get(pkg.id);
+          if (!cp || toEpochMs(pkg.updatedAt) > toEpochMs(cp.updatedAt)) {
+            await upsertPackageToFirestore(pkg);
+          }
+        }
+
+        if (
+          latestServer.settings &&
+          (!cloud.settings ||
+            toEpochMs(latestServer.settings.updatedAt) > toEpochMs(cloud.settings.updatedAt))
+        ) {
+          await savePlatformSettingsToFirestore(latestServer.settings);
+        }
+
+        const cloudUserMap = new Map(cloud.customers.map((u) => [u.uid, u]));
+        for (const cust of latestServer.customers.slice(0, 50)) {
+          const cu = cloudUserMap.get(cust.uid);
+          if (!cu || toEpochMs(cust.updatedAt) > toEpochMs(cu.updatedAt)) {
+            await saveUserProfileToFirestore(cust);
+          }
+        }
+
+        const cloudOrderMap = new Map(cloud.orders.map((o) => [o.id, o]));
+        for (const ord of latestServer.orders.slice(0, 50)) {
+          const co = cloudOrderMap.get(ord.id);
+          if (!co || toEpochMs(ord.updatedAt) > toEpochMs(co.updatedAt)) {
+            await syncOrderToFirestore(ord);
+          }
+        }
+
+        const cloudPaymentMap = new Map(cloud.payments.map((p) => [p.id, p]));
+        for (const pay of latestServer.payments.slice(0, 50)) {
+          const cp = cloudPaymentMap.get(pay.id);
+          if (!cp || toEpochMs(pay.updatedAt) > toEpochMs(cp.updatedAt)) {
+            await savePaymentToFirestore(pay);
+          }
+        }
+
+        const cloudProjMap = new Map(cloud.projects.map((p) => [p.id, p]));
+        for (const proj of latestServer.projects.slice(0, 50)) {
+          const cproj = cloudProjMap.get(proj.id);
+          const serverVer = getProjectCustomizationVersion(proj);
+          const cloudVer = getProjectCustomizationVersion(cproj);
+          const shouldPush =
+            !cproj ||
+            cproj.ownerUid !== proj.ownerUid ||
+            serverVer > cloudVer ||
+            (serverVer === cloudVer && toEpochMs(proj.updatedAt) > toEpochMs(cproj.updatedAt));
+          if (shouldPush) {
+            await syncProjectToFirestore(proj);
+          }
+        }
+
+        if (totalRestored > 0) {
+          await refreshBootstrap();
+          showNotice(`Restored ${totalRestored} cloud updates and synced all devices.`);
+        }
+      } catch (err: any) {
+        console.warn('Bidirectional cloud sync issue:', err?.message || err);
+      }
+    },
+    [refreshBootstrap]
+  );
 
   const fetchOverview = useCallback(async () => {
     if (sessionLoading) return;
@@ -153,23 +318,20 @@ export function SuperAdminDashboard() {
       setSettingsDraft(res.settings);
       setActivityLogs(res.activityLogs || []);
 
-      // Auto-seed Firestore catalog once if verified Google Admin signed in and Firestore categories are empty
-      if (isFirebaseVerifiedAdmin() && (res.categories || []).length > 0) {
-        fetchCategoriesFromFirestore()
-          .then((fsCats) => {
-            if (fsCats.length === 0) {
-              syncFullStoreToFirestore({
-                categories: res.categories || [],
-                packages: res.packages || [],
-                settings: res.settings || null,
-                customers: res.customers || [],
-                orders: res.orders || [],
-                payments: res.payments || [],
-                projects: res.projects || [],
-              }).catch(() => {});
-            }
-          })
-          .catch(() => {});
+      const snapshotData = {
+        categories: res.categories || [],
+        packages: res.packages || [],
+        settings: res.settings || null,
+        customers: res.customers || [],
+        orders: res.orders || [],
+        payments: res.payments || [],
+        projects: res.projects || [],
+      };
+      overviewSnapshotRef.current = snapshotData;
+
+      if (isFirebaseVerifiedAdmin()) {
+        cloudReconciledRef.current = true;
+        await reconcileBidirectionalCloud(snapshotData);
       }
     } catch (err: any) {
       const msg = String(err?.message || '').toLowerCase();
@@ -187,11 +349,24 @@ export function SuperAdminDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [sessionLoading, logoutAdmin]);
+  }, [sessionLoading, logoutAdmin, reconcileBidirectionalCloud]);
 
   useEffect(() => {
     fetchOverview();
   }, [fetchOverview]);
+
+  // Run bidirectional cloud reconciliation once Firebase Google Auth initializes
+  useEffect(() => {
+    if (
+      firebaseAuthReady &&
+      isFirebaseVerifiedAdmin() &&
+      overviewSnapshotRef.current &&
+      !cloudReconciledRef.current
+    ) {
+      cloudReconciledRef.current = true;
+      reconcileBidirectionalCloud(overviewSnapshotRef.current);
+    }
+  }, [firebaseAuthReady, firebaseUser?.uid, reconcileBidirectionalCloud]);
 
   // Live Firestore payment listener for Google-verified Super Admin
   useEffect(() => {
@@ -210,6 +385,7 @@ export function SuperAdminDashboard() {
 
   const handleConnectGoogleAdmin = async () => {
     setSyncingCloud(true);
+    setError(null);
     try {
       const { user, idToken } = await signInWithGooglePopup();
       const res = await api.firebaseExchange({
@@ -220,16 +396,10 @@ export function SuperAdminDashboard() {
         roleHint: 'admin',
       });
       setAdminSession(res.token, res.user);
-      const syncResult = await syncFullStoreToFirestore({
-        categories,
-        packages,
-        settings,
-        customers,
-        orders,
-        payments,
-        projects,
-      });
-      showNotice(syncResult.message);
+      cloudReconciledRef.current = false;
+      await fetchOverview();
+      await refreshBootstrap();
+      showNotice(`Google Cloud Sync connected (${user.email}). Changes now sync across all devices.`);
     } catch (err: any) {
       setError(err?.message || 'Unable to verify Google Admin for Cloud Firestore sync.');
     } finally {
@@ -239,17 +409,22 @@ export function SuperAdminDashboard() {
 
   const handleSyncAllToFirestore = async () => {
     setSyncingCloud(true);
+    setError(null);
     try {
+      if (overviewSnapshotRef.current) {
+        await reconcileBidirectionalCloud(overviewSnapshotRef.current);
+      }
       const res = await syncFullStoreToFirestore({
-        categories,
-        packages,
-        settings,
-        customers,
-        orders,
-        payments,
-        projects,
+        categories: overviewSnapshotRef.current?.categories || categories,
+        packages: overviewSnapshotRef.current?.packages || packages,
+        settings: overviewSnapshotRef.current?.settings || settings,
+        customers: overviewSnapshotRef.current?.customers || customers,
+        orders: overviewSnapshotRef.current?.orders || orders,
+        payments: overviewSnapshotRef.current?.payments || payments,
+        projects: overviewSnapshotRef.current?.projects || projects,
       });
       if (res.success) {
+        await refreshBootstrap();
         showNotice(res.message);
       } else {
         setError(res.message);
@@ -272,17 +447,17 @@ export function SuperAdminDashboard() {
         adminNote: paymentNotes[payment.id] || undefined,
         utrNumber: paymentUtrs[payment.id] || payment.utrNumber || undefined,
       });
-      if (isFirebaseVerifiedAdmin()) {
-        savePaymentToFirestore(res.payment).catch(() => {});
-        syncOrderToFirestore(res.order).catch(() => {});
+      await runCloudMutation('payment review', async () => {
+        await savePaymentToFirestore(res.payment);
+        await syncOrderToFirestore(res.order);
         if (res.project) {
-          syncProjectToFirestore(res.project).catch(() => {});
+          await syncProjectToFirestore(res.project);
         }
         const matchedCustomer = customers.find((c) => c.uid === res.order.customerUid);
         if (matchedCustomer && action === 'verify') {
-          saveUserProfileToFirestore({ ...matchedCustomer, status: 'active' }).catch(() => {});
+          await saveUserProfileToFirestore({ ...matchedCustomer, status: 'active' });
         }
-      }
+      });
       await fetchOverview();
       await refreshBootstrap();
 
@@ -306,14 +481,12 @@ export function SuperAdminDashboard() {
   const handleCustomerStatus = async (uid: string, status: UserProfile['status']) => {
     try {
       const res = await api.updateCustomerStatusAdmin(uid, { status });
-      if (isFirebaseVerifiedAdmin()) {
-        saveUserProfileToFirestore(res.customer).catch(() => {});
-        projects
-          .filter((p) => p.ownerUid === uid)
-          .forEach((p) => {
-            syncProjectToFirestore({ ...p, isActive: status === 'active' }).catch(() => {});
-          });
-      }
+      await runCloudMutation('customer status', async () => {
+        await saveUserProfileToFirestore(res.customer);
+        for (const p of projects.filter((item) => item.ownerUid === uid)) {
+          await syncProjectToFirestore({ ...p, isActive: status === 'active' });
+        }
+      });
       await fetchOverview();
       showNotice(`Customer account updated to ${status}.`);
     } catch (err: any) {
@@ -347,13 +520,17 @@ export function SuperAdminDashboard() {
         name: catForm.name,
         slug: catForm.slug,
       });
-      if (isFirebaseVerifiedAdmin()) {
-        upsertCategoryToFirestore(res.category).catch(() => {});
-      }
+      const cloudSynced = await runCloudMutation('category save', () =>
+        upsertCategoryToFirestore(res.category)
+      );
       setCatForm(null);
       await fetchOverview();
       await refreshBootstrap();
-      showNotice('Category saved.');
+      showNotice(
+        cloudSynced
+          ? 'Category saved & synced to Cloud Firestore.'
+          : 'Category saved on server. Connect Google Cloud Sync to broadcast across all devices.'
+      );
     } catch (err: any) {
       setError(err?.message || 'Failed to save category.');
     }
@@ -362,9 +539,7 @@ export function SuperAdminDashboard() {
   const handleToggleCategory = async (cat: CategoryItem) => {
     try {
       const res = await api.upsertCategoryAdmin({ ...cat, isActive: !cat.isActive });
-      if (isFirebaseVerifiedAdmin()) {
-        upsertCategoryToFirestore(res.category).catch(() => {});
-      }
+      await runCloudMutation('category toggle', () => upsertCategoryToFirestore(res.category));
       await fetchOverview();
       await refreshBootstrap();
     } catch (err: any) {
@@ -376,9 +551,7 @@ export function SuperAdminDashboard() {
     if (!window.confirm('Delete this category?')) return;
     try {
       await api.deleteCategoryAdmin(id);
-      if (isFirebaseVerifiedAdmin()) {
-        deleteCategoryFromFirestore(id).catch(() => {});
-      }
+      await runCloudMutation('category delete', () => deleteCategoryFromFirestore(id));
       await fetchOverview();
       await refreshBootstrap();
       showNotice('Category deleted.');
@@ -397,13 +570,17 @@ export function SuperAdminDashboard() {
         name: pkgForm.name,
         price: Number(pkgForm.price),
       });
-      if (isFirebaseVerifiedAdmin()) {
-        upsertPackageToFirestore(res.package).catch(() => {});
-      }
+      const cloudSynced = await runCloudMutation('package save', () =>
+        upsertPackageToFirestore(res.package)
+      );
       setPkgForm(null);
       await fetchOverview();
       await refreshBootstrap();
-      showNotice('Package plan saved.');
+      showNotice(
+        cloudSynced
+          ? 'Package plan saved & synced to Cloud Firestore.'
+          : 'Package plan saved on server. Connect Google Cloud Sync to broadcast across all devices.'
+      );
     } catch (err: any) {
       setError(err?.message || 'Failed to save package.');
     }
@@ -413,9 +590,7 @@ export function SuperAdminDashboard() {
     if (!window.confirm('Delete this pricing package?')) return;
     try {
       await api.deletePackageAdmin(id);
-      if (isFirebaseVerifiedAdmin()) {
-        deletePackageFromFirestore(id).catch(() => {});
-      }
+      await runCloudMutation('package delete', () => deletePackageFromFirestore(id));
       await fetchOverview();
       await refreshBootstrap();
       showNotice('Package deleted.');
@@ -429,9 +604,11 @@ export function SuperAdminDashboard() {
     setUploadingQr(true);
     try {
       const res = await uploadMediaToServer(file, file.name, file.type);
-      if (res.url && !res.url.startsWith('blob:') && settingsDraft) {
+      if (res.url && !res.url.startsWith('blob:') && !res.url.startsWith('data:') && settingsDraft) {
         setSettingsDraft({ ...settingsDraft, upiQrUrl: res.url });
-        showNotice('QR image uploaded. Click Save Settings to apply.');
+        showNotice('QR image uploaded. Click Save Platform Settings to apply.');
+      } else {
+        setError('QR image could not upload cleanly to server. Please try a smaller PNG/JPG image.');
       }
     } catch {
       setError('Failed to upload QR code image.');
@@ -445,12 +622,16 @@ export function SuperAdminDashboard() {
     if (!settingsDraft) return;
     try {
       const res = await api.updatePlatformSettingsAdmin(settingsDraft);
-      if (isFirebaseVerifiedAdmin()) {
-        savePlatformSettingsToFirestore(res.settings).catch(() => {});
-      }
+      const cloudSynced = await runCloudMutation('platform settings', () =>
+        savePlatformSettingsToFirestore(res.settings)
+      );
       await fetchOverview();
       await refreshBootstrap();
-      showNotice('Website & UPI payment settings updated globally.');
+      showNotice(
+        cloudSynced
+          ? 'Website & UPI payment settings updated globally & synced to Cloud Firestore.'
+          : 'Settings saved on server. Connect Google Cloud Sync so changes persist across restarts & all devices.'
+      );
     } catch (err: any) {
       setError(err?.message || 'Failed to save settings.');
     }
@@ -538,6 +719,22 @@ export function SuperAdminDashboard() {
           </button>
         </div>
       </header>
+
+      {!loading && firebaseAuthReady && !isFirebaseVerifiedAdmin() && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong>Cloud Sync Not Connected:</strong> You logged in via passcode only. Connect Google Admin ({ADMIN_OWNER_EMAIL}) so edits sync across all devices & survive server restarts.
+          </span>
+          <button
+            type="button"
+            disabled={syncingCloud}
+            onClick={handleConnectGoogleAdmin}
+            className="px-3 py-1 rounded-lg bg-stone-900 hover:bg-stone-800 text-white font-semibold cursor-pointer"
+          >
+            {syncingCloud ? 'Connecting...' : 'Connect Google Cloud Sync'}
+          </button>
+        </div>
+      )}
 
       {toast && (
         <div className="bg-emerald-700 text-white px-4 py-2.5 text-xs font-semibold text-center">
@@ -952,14 +1149,18 @@ export function SuperAdminDashboard() {
                               <select
                                 value={ord.status}
                                 onChange={async (e) => {
-                                  const res = await api.updateOrderStatusAdmin(ord.id, {
-                                    status: e.target.value as OrderRecord['status'],
-                                  });
-                                  if (isFirebaseVerifiedAdmin()) {
-                                    syncOrderToFirestore(res.order).catch(() => {});
+                                  try {
+                                    const res = await api.updateOrderStatusAdmin(ord.id, {
+                                      status: e.target.value as OrderRecord['status'],
+                                    });
+                                    await runCloudMutation('order status', () =>
+                                      syncOrderToFirestore(res.order)
+                                    );
+                                    await fetchOverview();
+                                    showNotice(`Order ${ord.orderCode} updated.`);
+                                  } catch (err: any) {
+                                    setError(err?.message || 'Unable to update order status.');
                                   }
-                                  await fetchOverview();
-                                  showNotice(`Order ${ord.orderCode} updated.`);
                                 }}
                                 className="px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-semibold"
                               >
@@ -1885,16 +2086,20 @@ export function SuperAdminDashboard() {
                                   <button
                                     type="button"
                                     onClick={async () => {
-                                      const res = await api.toggleProjectActiveAdmin(p.id, {
-                                        isActive: !p.isActive,
-                                      });
-                                      if (isFirebaseVerifiedAdmin()) {
-                                        syncProjectToFirestore(res.project).catch(() => {});
+                                      try {
+                                        const res = await api.toggleProjectActiveAdmin(p.id, {
+                                          isActive: !p.isActive,
+                                        });
+                                        await runCloudMutation('project toggle', () =>
+                                          syncProjectToFirestore(res.project)
+                                        );
+                                        await fetchOverview();
+                                        showNotice(
+                                          `Project link ${p.isActive ? 'deactivated' : 'activated'}.`
+                                        );
+                                      } catch (err: any) {
+                                        setError(err?.message || 'Unable to update project status.');
                                       }
-                                      await fetchOverview();
-                                      showNotice(
-                                        `Project link ${p.isActive ? 'deactivated' : 'activated'}.`
-                                      );
                                     }}
                                     className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
                                       p.isActive

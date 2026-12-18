@@ -1964,13 +1964,14 @@ export function AnniversaryExperienceStudioPanel({
         reader.onerror = () => reject(new Error('Read failed'));
         reader.readAsDataURL(file);
       });
-      const compressed = await compressBase64Image(rawUrl, 1000, 0.8);
+      const compressed = await compressBase64Image(rawUrl, 800, 0.76);
       const uploaded = await uploadMediaToCloudStorage(
         compressed,
         file.name || `timeline_${Date.now()}.jpg`,
         'image/jpeg'
       ).catch(() => null);
-      const finalUrl = uploaded?.url || compressed;
+      const finalUrl =
+        uploaded?.url && !uploaded.url.startsWith('blob:') ? uploaded.url : compressed;
       const next = [...timeline];
       if (next[idx]) {
         next[idx] = { ...next[idx], imageUrl: finalUrl };

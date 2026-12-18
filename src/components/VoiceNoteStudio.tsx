@@ -208,10 +208,14 @@ export function VoiceNoteRecorderControl({
         if (blob.size < 256) return;
 
         setUploading(true);
+        setError('');
         try {
           const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
           const fileName = `voice_note_${Date.now()}.${ext}`;
           const res = await uploadMediaToCloudStorage(blob, fileName, mimeType);
+          if (!res?.url || res.url.startsWith('blob:')) {
+            throw new Error('Could not upload voice note to cloud storage. Please try again.');
+          }
           onChange({
             voiceNoteUrl: res.url,
             voiceNoteName: fileName,
@@ -313,12 +317,16 @@ export function VoiceNoteRecorderControl({
             onChange={async (e) => {
               const file = e.target.files?.[0];
               if (!file) return;
+              setError('');
               setUploading(true);
               try {
                 const res = await uploadMediaToCloudStorage(file, file.name, file.type);
+                if (!res?.url || res.url.startsWith('blob:')) {
+                  throw new Error('Audio upload failed — could not reach server storage.');
+                }
                 onChange({ voiceNoteUrl: res.url, voiceNoteName: file.name });
-              } catch {
-                setError('Audio upload failed.');
+              } catch (err: any) {
+                setError(err?.message || 'Audio upload failed.');
               } finally {
                 setUploading(false);
               }
