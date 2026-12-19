@@ -24,6 +24,8 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
   const [error, setError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(true);
+  const [customizationToken, setCustomizationToken] = useState<string | null>(null);
+  const [isCustomizationUnlocked, setIsCustomizationUnlocked] = useState<boolean>(true);
 
   const loadProject = useCallback(async () => {
     if (sessionLoading) return;
@@ -35,6 +37,7 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
         ...res.project,
         config: hydrateSurpriseConfig(res.project.config),
       });
+      setIsCustomizationUnlocked(!res.project.hasCustomizationPassword);
     } catch (err: any) {
       if (isAuthApiError(err)) {
         await logoutCustomer();
@@ -52,17 +55,31 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
   }, [loadProject]);
 
   const handleSaveCloud = async (
-    nextConfig: SurpriseConfig
+    nextConfig: SurpriseConfig,
+    options?: { clearCustomizationPassword?: boolean; clearSiteLockPassword?: boolean }
   ): Promise<{ success: boolean; message?: string }> => {
     if (!project) return { success: false, message: 'Project not loaded' };
     setSaveNotice(null);
     try {
       const sanitized = await sanitizeConfigMediaForCloud(nextConfig);
       const updatedTitle = `${sanitized.occasionTitle || 'Surprise'} for ${sanitized.recipientName}`;
-      const res = await api.saveCustomerProject(project.id, {
-        title: updatedTitle,
-        config: sanitized,
-      });
+      const res = await api.saveCustomerProject(
+        project.id,
+        {
+          title: updatedTitle,
+          config: sanitized,
+          clearCustomizationPassword: options?.clearCustomizationPassword,
+          clearSiteLockPassword: options?.clearSiteLockPassword,
+        },
+        customizationToken
+      );
+      if (res.customizationToken) {
+        setCustomizationToken(res.customizationToken);
+        setIsCustomizationUnlocked(true);
+      } else if (options?.clearCustomizationPassword) {
+        setCustomizationToken(null);
+        setIsCustomizationUnlocked(true);
+      }
       setProject({
         ...res.project,
         config: hydrateSurpriseConfig(res.project.config),
@@ -74,10 +91,22 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
       }
       return { success: true };
     } catch (err: any) {
+      if (err?.status === 403 && String(err?.message || '').toLowerCase().includes('unlock customization')) {
+        setIsCustomizationUnlocked(false);
+        setCustomizationToken(null);
+      }
       return {
         success: false,
         message: err?.message || 'Failed to save changes to cloud.',
       };
+    }
+  };
+
+  const handleLockCustomization = async () => {
+    setCustomizationToken(null);
+    setIsCustomizationUnlocked(false);
+    if (project) {
+      await api.lockProjectCustomization(project.id).catch(() => {});
     }
   };
 
@@ -224,8 +253,16 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
             isOpen={isCustomizerOpen}
             onClose={() => setIsCustomizerOpen(false)}
             onSave={(newCfg) => setProject({ ...project, config: hydrateSurpriseConfig(newCfg) })}
-            ownerAuthenticated={true}
+            ownerAuthenticated={isCustomizationUnlocked && !project.hasCustomizationPassword}
+            projectId={project.id}
+            hasCustomizationPassword={Boolean(project.hasCustomizationPassword)}
+            hasSiteLockPassword={Boolean(project.hasSiteLockPassword)}
             projectShareId={project.shareId}
+            onCustomizationUnlocked={(token) => {
+              setCustomizationToken(token);
+              setIsCustomizationUnlocked(true);
+            }}
+            onLockCustomization={handleLockCustomization}
             onSaveAsync={handleSaveCloud}
           />
         </Suspense>

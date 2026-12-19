@@ -34,7 +34,9 @@ function normalizeDemoSlug(rawSlug: string): CanonicalOccasionSlug {
 
 export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProps) {
   const [project, setProject] = useState<SurpriseProject | null>(null);
-  const [firestorePasswordHash, setFirestorePasswordHash] = useState<string>('');
+  const [serverLocked, setServerLocked] = useState<boolean>(false);
+  const [hasSiteLockPassword, setHasSiteLockPassword] = useState<boolean>(false);
+  const [unlockToken, setUnlockToken] = useState<string | null>(null);
   const [demoConfig, setDemoConfig] = useState<SurpriseConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +47,9 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
     setLoading(true);
     setError(null);
     setErrorStatus(null);
-    setFirestorePasswordHash('');
+    setServerLocked(false);
+    setHasSiteLockPassword(false);
+    setUnlockToken(null);
 
     if (demoSlug) {
       const canonical = normalizeDemoSlug(demoSlug);
@@ -90,8 +94,57 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
           return;
         }
 
-        const serverProj =
-          serverRes.status === 'fulfilled' ? serverRes.value.project : null;
+        if (serverRes.status === 'fulfilled') {
+          const payload = serverRes.value;
+          const isLocked = Boolean(payload.locked);
+          const lockRequired = Boolean(payload.siteLockRequired ?? payload.project.config?.siteLockEnabled);
+          const lockHasPw = Boolean(payload.hasSiteLockPassword);
+          setServerLocked(isLocked);
+          setHasSiteLockPassword(lockHasPw);
+
+          if (isLocked) {
+            // Never allow client-side Firestore reads to bypass a server-locked surprise.
+            setProject({
+              ...payload.project,
+              config: {
+                ...hydrateSurpriseConfig(payload.project.config),
+                siteLockEnabled: true,
+              },
+            });
+            return;
+          }
+
+          const fsShare =
+            fsRes.status === 'fulfilled' &&
+            fsRes.value &&
+            fsRes.value.project.isPublic &&
+            fsRes.value.project.isActive
+              ? fsRes.value
+              : null;
+          const chosen = pickFresherProject(payload.project, fsShare?.project || null) || payload.project;
+          // Respect server lock flag if Firestore doc has siteLockEnabled toggled on
+          if (!lockRequired && chosen === fsShare?.project && fsShare.siteLockEnabled) {
+            setServerLocked(true);
+            setHasSiteLockPassword(false);
+            setProject({
+              ...payload.project,
+              config: {
+                ...hydrateSurpriseConfig(payload.project.config),
+                siteLockEnabled: true,
+              },
+            });
+            return;
+          }
+          setProject({
+            ...chosen,
+            config: {
+              ...hydrateSurpriseConfig(chosen.config),
+              siteLockEnabled: lockRequired,
+            },
+          });
+          return;
+        }
+
         const fsShare =
           fsRes.status === 'fulfilled' &&
           fsRes.value &&
@@ -99,22 +152,27 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
           fsRes.value.project.isActive
             ? fsRes.value
             : null;
-
-        const chosen = pickFresherProject(serverProj, fsShare?.project || null);
-        if (chosen) {
-          const serverHash =
-            serverRes.status === 'fulfilled'
-              ? serverRes.value.siteLockPasswordHash || ''
-              : '';
-          const fsHash = fsShare?.siteLockPasswordHash || '';
-          const passwordHash =
-            chosen === fsShare?.project
-              ? fsHash || serverHash
-              : serverHash || fsHash;
-          setFirestorePasswordHash(chosen.config?.siteLockEnabled ? passwordHash : '');
+        if (fsShare) {
+          if (fsShare.siteLockEnabled) {
+            setServerLocked(true);
+            setHasSiteLockPassword(false);
+            setProject({
+              ...fsShare.project,
+              config: {
+                ...hydrateSurpriseConfig(fsShare.project.config),
+                siteLockEnabled: true,
+              },
+            });
+            return;
+          }
+          setServerLocked(false);
+          setHasSiteLockPassword(false);
           setProject({
-            ...chosen,
-            config: hydrateSurpriseConfig(chosen.config),
+            ...fsShare.project,
+            config: {
+              ...hydrateSurpriseConfig(fsShare.project.config),
+              siteLockEnabled: false,
+            },
           });
           return;
         }
@@ -157,7 +215,7 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
       config: { ...project.config, coupons: updatedCoupons },
     });
     api
-      .interactPublicSurprise(shareId, { redeemedCouponIds })
+      .interactPublicSurprise(shareId, { redeemedCouponIds }, unlockToken)
       .catch((err: any) => {
         setProject((curr) =>
           curr ? { ...curr, config: { ...curr.config, coupons: prevCoupons } } : curr
@@ -208,10 +266,14 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
       },
     });
     api
-      .interactPublicSurprise(shareId, {
-        sealedWish: trimmed,
-        sealedWishDate: todayStr,
-      })
+      .interactPublicSurprise(
+        shareId,
+        {
+          sealedWish: trimmed,
+          sealedWishDate: todayStr,
+        },
+        unlockToken
+      )
       .catch((err: any) => {
         setProject((curr) => (curr ? { ...curr, config: prevConfig } : curr));
         setInteractionError(err?.message || 'Unable to seal your wish right now. Please try again.');
@@ -248,7 +310,7 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
       },
     });
     api
-      .interactPublicSurprise(shareId, { proposalAnswered: answer })
+      .interactPublicSurprise(shareId, { proposalAnswered: answer }, unlockToken)
       .catch((err: any) => {
         setProject((curr) => (curr ? { ...curr, config: prevConfig } : curr));
         setInteractionError(err?.message || 'Unable to save your response. Please try again.');
@@ -342,7 +404,20 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
         config={project.config}
         readOnlyRecipient={true}
         shareId={project.shareId}
-        siteLockPasswordHash={firestorePasswordHash}
+        serverLocked={serverLocked}
+        hasSiteLockPassword={hasSiteLockPassword}
+        onRecipientUnlock={(result) => {
+          if (result?.unlockToken) {
+            setUnlockToken(result.unlockToken);
+          }
+          if (result?.project) {
+            setProject({
+              ...result.project,
+              config: hydrateSurpriseConfig(result.project.config),
+            });
+          }
+          setServerLocked(false);
+        }}
         onUpdateCoupons={handleRecipientCoupons}
         onSaveWish={handleRecipientWish}
         onAnswerProposal={handleProposalAnswer}

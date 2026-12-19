@@ -23,8 +23,8 @@ import {
 import {
   getFirebaseClient,
   handleFirestoreError,
+  isTransientFirestoreError,
   OperationType,
-  testConnection,
 } from './firebaseClient';
 import {
   ActivityLog,
@@ -65,10 +65,7 @@ export interface FirestorePublicShareDoc {
   updatedAt?: unknown;
 }
 
-// Run startup connection check on client load
-if (typeof window !== 'undefined') {
-  testConnection().catch(() => {});
-}
+// Connection check is initiated once from PlatformProvider on app boot.
 
 export function isFirebaseVerifiedAdmin(): boolean {
   const { auth } = getFirebaseClient();
@@ -240,9 +237,8 @@ export function pickFresherProject(
 async function getDocFresh(ref: DocumentReference): Promise<DocumentSnapshot> {
   try {
     return await getDocFromServer(ref);
-  } catch (err: any) {
-    const msg = String(err?.message || '').toLowerCase();
-    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+  } catch (err: unknown) {
+    if (isTransientFirestoreError(err)) {
       return await getDoc(ref);
     }
     throw err;
@@ -252,9 +248,8 @@ async function getDocFresh(ref: DocumentReference): Promise<DocumentSnapshot> {
 async function getDocsFresh(q: Query): Promise<QuerySnapshot> {
   try {
     return await getDocsFromServer(q);
-  } catch (err: any) {
-    const msg = String(err?.message || '').toLowerCase();
-    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+  } catch (err: unknown) {
+    if (isTransientFirestoreError(err)) {
       return await getDocs(q);
     }
     throw err;
@@ -505,9 +500,12 @@ export async function fetchCategoriesFromFirestore(): Promise<CategoryItem[]> {
   const colPath = 'categories';
   try {
     const q = query(collection(db, colPath), limit(50));
-    const snaps = await getDocsFresh(q);
+    const snaps = await getDocs(q);
     return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as CategoryItem));
   } catch (error) {
+    if (isTransientFirestoreError(error)) {
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, colPath);
   }
 }
@@ -518,9 +516,12 @@ export async function fetchPackagesFromFirestore(): Promise<PackagePlan[]> {
   const colPath = 'packages';
   try {
     const q = query(collection(db, colPath), limit(50));
-    const snaps = await getDocsFresh(q);
+    const snaps = await getDocs(q);
     return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as PackagePlan));
   } catch (error) {
+    if (isTransientFirestoreError(error)) {
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, colPath);
   }
 }
@@ -530,10 +531,13 @@ export async function fetchPlatformSettingsFromFirestore(): Promise<PlatformSett
   if (!db) return null;
   const docPath = 'platformSettings/public';
   try {
-    const snap = await getDocFresh(doc(db, 'platformSettings', 'public'));
+    const snap = await getDoc(doc(db, 'platformSettings', 'public'));
     if (!snap.exists()) return null;
     return normalizeFirestoreRecord(snap.data() as PlatformSettings);
   } catch (error) {
+    if (isTransientFirestoreError(error)) {
+      return null;
+    }
     handleFirestoreError(error, OperationType.GET, docPath);
   }
 }
@@ -552,7 +556,14 @@ export function subscribePlatformSettingsFromFirestore(
       }
     },
     (error) => {
-      handleFirestoreError(error, OperationType.GET, docPath);
+      if (isTransientFirestoreError(error)) {
+        return;
+      }
+      console.error('Firestore Error: ', JSON.stringify({
+        error: error instanceof Error ? error.message : String(error),
+        operationType: OperationType.GET,
+        path: docPath,
+      }));
     }
   );
 }
@@ -950,9 +961,8 @@ export async function syncPublicShareToFirestore(
   }
 
   const siteLockEnabled = Boolean(project.config?.siteLockEnabled);
-  const siteLockPasswordHash = siteLockEnabled
-    ? await sha256HexClient((project.config?.siteLockPassword || 'Merijaan').trim().toLowerCase())
-    : '';
+  // Never compute or publish client-side password hashes or default fallback passwords to publicShares.
+  const siteLockPasswordHash = '';
   const safeConfig = sanitizeConfigForPublicShare(project.config);
 
   try {
@@ -1070,7 +1080,6 @@ export async function syncProjectToFirestore(
 export async function fetchPublicShareFromFirestore(shareId: string): Promise<{
   project: SurpriseProject;
   siteLockEnabled: boolean;
-  siteLockPasswordHash: string;
 } | null> {
   const { db } = getFirebaseClient();
   if (!db) return null;
@@ -1098,9 +1107,11 @@ export async function fetchPublicShareFromFirestore(shareId: string): Promise<{
     return {
       project,
       siteLockEnabled: Boolean(data.siteLockEnabled),
-      siteLockPasswordHash: data.siteLockPasswordHash || '',
     };
   } catch (error) {
+    if (isTransientFirestoreError(error)) {
+      return null;
+    }
     handleFirestoreError(error, OperationType.GET, docPath);
   }
 }

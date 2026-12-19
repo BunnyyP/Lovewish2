@@ -70,6 +70,7 @@ import { getCanonicalSpec, getLockedThemeForCategory, isCanonicalOccasionSlug } 
 import { buildSurpriseConfigForOccasion } from '../utils/occasionTemplates';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { isValidMediaUrl, validateFileUpload } from '../utils/validation';
+import { api } from '../services/apiClient';
 
 interface CustomizerModalProps {
   config: BirthdayConfig;
@@ -77,8 +78,16 @@ interface CustomizerModalProps {
   onClose: () => void;
   onSave: (newConfig: BirthdayConfig) => void;
   ownerAuthenticated?: boolean;
+  projectId?: string;
+  hasCustomizationPassword?: boolean;
+  hasSiteLockPassword?: boolean;
   projectShareId?: string;
-  onSaveAsync?: (newConfig: BirthdayConfig) => Promise<{ success: boolean; message?: string }>;
+  onCustomizationUnlocked?: (token: string) => void;
+  onLockCustomization?: () => void;
+  onSaveAsync?: (
+    newConfig: BirthdayConfig,
+    options?: { clearCustomizationPassword?: boolean; clearSiteLockPassword?: boolean }
+  ) => Promise<{ success: boolean; message?: string }>;
 }
 
 export function CustomizerModal({
@@ -87,7 +96,12 @@ export function CustomizerModal({
   onClose,
   onSave,
   ownerAuthenticated = false,
+  projectId,
+  hasCustomizationPassword = false,
+  hasSiteLockPassword = false,
   projectShareId,
+  onCustomizationUnlocked,
+  onLockCustomization,
   onSaveAsync,
 }: CustomizerModalProps) {
   const platformCtx = useOptionalPlatform();
@@ -172,6 +186,9 @@ export function CustomizerModal({
   const [isEditingWish, setIsEditingWish] = useState(false);
   const [tempWishText, setTempWishText] = useState(formData.sealedWish || '');
   const [passwordErrorMessage, setPasswordErrorMessage] = useState('Incorrect password. Please try again.');
+  const [isVerifyingPassword, setIsVerifyingPassword] = useState(false);
+  const [clearStudioPassword, setClearStudioPassword] = useState(false);
+  const [clearSiteLockPassword, setClearSiteLockPassword] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [confirmingClearWish, setConfirmingClearWish] = useState(false);
   const [manualWishOpen, setManualWishOpen] = useState(false);
@@ -288,11 +305,14 @@ export function CustomizerModal({
       setHistoryPast([]);
       setHistoryFuture([]);
       setPreviewMode('off');
-      if (ownerAuthenticated) {
+      if (ownerAuthenticated && !hasCustomizationPassword) {
         setIsAuthenticated(true);
       }
       setEnteredPassword('');
       setPasswordError(false);
+      setIsVerifyingPassword(false);
+      setClearStudioPassword(false);
+      setClearSiteLockPassword(false);
       setSaveSuccess(false);
       setCloudSyncStatus(null);
       setActiveUploadsCount(0);
@@ -313,7 +333,7 @@ export function CustomizerModal({
       setIsEditingWish(false);
     }
     prevIsOpenRef.current = isOpen;
-  }, [isOpen, config, ownerAuthenticated]);
+  }, [isOpen, config, ownerAuthenticated, hasCustomizationPassword]);
 
   // Clean up audio testing when unmounting or switching tabs
   useEffect(() => {
@@ -326,32 +346,51 @@ export function CustomizerModal({
 
   if (!isOpen) return null;
 
-  const expectedPassword = config.customizationPassword || 'HoneyBunny';
-
-  // Handle password submission
-  const handlePasswordSubmit = (e: FormEvent) => {
+  // Verify customization access strictly on the server (never compare passwords in frontend JS)
+  const handlePasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const entered = enteredPassword.trim().toLowerCase();
+    if (isVerifyingPassword) return;
+
+    const entered = enteredPassword.trim();
     if (!entered) {
       setPasswordErrorMessage('Please enter your customization password.');
       setPasswordError(true);
       sound.playPop();
       return;
     }
-    const expected = (config.customizationPassword || 'HoneyBunny').trim().toLowerCase();
-    
-    // Always accept 'HoneyBunny' (with or without spaces/casing) as master customization password, plus any configured password
-    const isMasterPassword = entered === 'honeybunny' || entered === 'honey bunny';
-    const isConfigPassword = entered === expected;
 
-    if (isMasterPassword || isConfigPassword) {
-      setIsAuthenticated(true);
-      setPasswordError(false);
-      sound.playSparkleChime();
-    } else {
-      setPasswordErrorMessage('Incorrect password. Please try again.');
+    if (!projectId) {
+      setPasswordErrorMessage(
+        'Please sign in through your Lovewish dashboard to unlock customization.'
+      );
       setPasswordError(true);
       sound.playPop();
+      return;
+    }
+
+    setIsVerifyingPassword(true);
+    setPasswordError(false);
+    try {
+      const res = await api.verifyProjectCustomization(projectId, entered);
+      if (res.verified) {
+        onCustomizationUnlocked?.(res.customizationToken);
+        setEnteredPassword('');
+        setIsAuthenticated(true);
+        setPasswordError(false);
+        sound.playSparkleChime();
+      } else {
+        setPasswordErrorMessage('Authentication failed. Please check your password and try again.');
+        setPasswordError(true);
+        sound.playPop();
+      }
+    } catch (err: any) {
+      setPasswordErrorMessage(
+        err?.message || 'Unable to verify customization password. Please try again.'
+      );
+      setPasswordError(true);
+      sound.playPop();
+    } finally {
+      setIsVerifyingPassword(false);
     }
   };
 
@@ -413,6 +452,30 @@ export function CustomizerModal({
       if (introTimerIntervalRef.current) clearInterval(introTimerIntervalRef.current);
     }
 
+    const incomingSiteLockPw = (formData.siteLockPassword || '').trim();
+    if (incomingSiteLockPw.length > 0 && incomingSiteLockPw.length < 4) {
+      setActiveTab('profile');
+      setCloudSyncStatus({
+        type: 'error',
+        message: 'Site access password must be at least 4 characters long.',
+      });
+      return false;
+    }
+    const willHaveSiteLockPassword =
+      incomingSiteLockPw.length > 0
+        ? true
+        : clearSiteLockPassword
+        ? false
+        : hasSiteLockPassword;
+    if (formData.siteLockEnabled === true && !willHaveSiteLockPassword) {
+      setActiveTab('profile');
+      setCloudSyncStatus({
+        type: 'error',
+        message: 'Please set a site access password (at least 4 characters) before enabling the lock screen.',
+      });
+      return false;
+    }
+
     inFlightSaveRef.current = true;
     setIsSaving(true);
     setSaveSuccess(false);
@@ -426,12 +489,23 @@ export function CustomizerModal({
 
     try {
       const syncRes = onSaveAsync
-        ? await onSaveAsync(payloadToSave)
+        ? await onSaveAsync(payloadToSave, {
+            clearCustomizationPassword: clearStudioPassword,
+            clearSiteLockPassword,
+          })
         : await saveConfigAsync(payloadToSave);
 
       if (syncRes.success) {
-        lastSavedSnapshotRef.current = JSON.stringify(payloadToSave);
-        onSave(payloadToSave);
+        const cleanSnapshot = {
+          ...payloadToSave,
+          customizationPassword: '',
+          siteLockPassword: '',
+        };
+        lastSavedSnapshotRef.current = JSON.stringify(cleanSnapshot);
+        setRawFormData(cleanSnapshot);
+        setClearStudioPassword(false);
+        setClearSiteLockPassword(false);
+        onSave(cleanSnapshot);
         sound.playSparkleChime();
         setSaveSuccess(true);
         setCloudSyncStatus({
@@ -483,14 +557,15 @@ export function CustomizerModal({
             relationshipStartDate: formData.relationshipStartDate,
           }),
           siteLockEnabled: formData.siteLockEnabled,
-          siteLockPassword: formData.siteLockPassword,
-          customizationPassword: formData.customizationPassword || 'HoneyBunny',
+          siteLockPassword: '',
+          customizationPassword: '',
         }
       : {
           ...DEFAULT_BIRTHDAY_CONFIG,
           occasionCategory: formData.occasionCategory || 'birthday',
           occasionTitle: formData.occasionTitle,
-          customizationPassword: formData.customizationPassword || 'HoneyBunny',
+          siteLockPassword: '',
+          customizationPassword: '',
         };
     setFormData(resetConfig);
     setConfirmingReset(false);
@@ -1005,9 +1080,10 @@ export function CustomizerModal({
               </button>
               <button
                 type="submit"
-                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white text-xs font-semibold shadow-md cursor-pointer active:scale-95"
+                disabled={isVerifyingPassword}
+                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 disabled:opacity-60 text-white text-xs font-semibold shadow-md cursor-pointer active:scale-95"
               >
-                Unlock
+                {isVerifyingPassword ? 'Verifying...' : 'Unlock'}
               </button>
             </div>
           </form>
@@ -1108,7 +1184,10 @@ export function CustomizerModal({
               </button>
               <button
                 type="button"
-                onClick={() => setIsAuthenticated(false)}
+                onClick={() => {
+                  onLockCustomization?.();
+                  setIsAuthenticated(false);
+                }}
                 title="Lock Customization"
                 className="p-1.5 sm:p-2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
               >
@@ -1297,15 +1376,41 @@ export function CustomizerModal({
                       Main Site Access Password (Lock Screen)
                     </label>
                     <input
-                      type="text"
-                      value={formData.siteLockPassword || 'Merijaan'}
-                      onChange={(e) => setFormData({ ...formData, siteLockPassword: e.target.value })}
+                      type="password"
+                      autoComplete="new-password"
+                      value={formData.siteLockPassword || ''}
+                      onChange={(e) => {
+                        setClearSiteLockPassword(false);
+                        setFormData({ ...formData, siteLockPassword: e.target.value });
+                      }}
                       className="w-full px-3.5 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 text-sm focus:ring-2 focus:ring-rose-400 focus:outline-none font-mono"
-                      placeholder="e.g. Merijaan"
+                      placeholder={
+                        hasSiteLockPassword && !clearSiteLockPassword
+                          ? 'Leave blank to keep current password'
+                          : 'Set access password (min 4 chars)'
+                      }
                     />
-                    <p className="text-[10px] text-stone-500 mt-1">
-                      Required for anyone visiting the website to unlock and view the surprise.
-                    </p>
+                    <div className="flex items-center justify-between gap-2 mt-1">
+                      <p className="text-[10px] text-stone-500">
+                        {clearSiteLockPassword
+                          ? 'Site access password will be removed when you save.'
+                          : hasSiteLockPassword
+                          ? 'Protected on the server. Enter a new password to change it.'
+                          : 'Required for anyone visiting the surprise when the lock screen is enabled.'}
+                      </p>
+                      {hasSiteLockPassword && !clearSiteLockPassword && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClearSiteLockPassword(true);
+                            setFormData({ ...formData, siteLockPassword: '', siteLockEnabled: false });
+                          }}
+                          className="text-[10px] font-semibold text-rose-700 hover:underline cursor-pointer shrink-0"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div>
@@ -1313,14 +1418,41 @@ export function CustomizerModal({
                       Customizer Studio Password
                     </label>
                     <input
-                      type="text"
-                      value={formData.customizationPassword || 'HoneyBunny'}
-                      onChange={(e) => setFormData({ ...formData, customizationPassword: e.target.value })}
+                      type="password"
+                      autoComplete="new-password"
+                      value={formData.customizationPassword || ''}
+                      onChange={(e) => {
+                        setClearStudioPassword(false);
+                        setFormData({ ...formData, customizationPassword: e.target.value });
+                      }}
+                      placeholder={
+                        hasCustomizationPassword && !clearStudioPassword
+                          ? 'Leave blank to keep current password'
+                          : 'Set optional studio password (min 4 chars)'
+                      }
                       className="w-full px-3.5 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 text-sm focus:ring-2 focus:ring-rose-400 focus:outline-none font-mono"
                     />
-                    <p className="text-[10px] text-stone-500 mt-1">
-                      Required to open and edit settings inside the Customizer modal.
-                    </p>
+                    <div className="flex items-center justify-between gap-2 mt-1">
+                      <p className="text-[10px] text-stone-500">
+                        {clearStudioPassword
+                          ? 'Studio password will be removed when you save.'
+                          : hasCustomizationPassword
+                          ? 'Protected on the server. Enter a new password to change it.'
+                          : 'Optional extra lock verified securely on the server.'}
+                      </p>
+                      {hasCustomizationPassword && !clearStudioPassword && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClearStudioPassword(true);
+                            setFormData({ ...formData, customizationPassword: '' });
+                          }}
+                          className="text-[10px] font-semibold text-rose-700 hover:underline cursor-pointer shrink-0"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1338,7 +1470,7 @@ export function CustomizerModal({
                   <label className="relative inline-flex items-center cursor-pointer shrink-0">
                     <input
                       type="checkbox"
-                      checked={formData.siteLockEnabled !== false}
+                      checked={Boolean(formData.siteLockEnabled)}
                       onChange={(e) => setFormData({ ...formData, siteLockEnabled: e.target.checked })}
                       className="sr-only peer"
                     />

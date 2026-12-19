@@ -227,20 +227,29 @@ async function fetchPublicFirestoreCollection(
 ): Promise<Record<string, any>[] | null> {
   if (!FIREBASE_PROJECT_ID || !FIREBASE_API_KEY) return null;
   try {
+    // Use structured runQuery so Firestore rules evaluate list access reliably
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
       FIREBASE_PROJECT_ID
     )}/databases/${encodeURIComponent(
       FIREBASE_DATABASE_ID
-    )}/documents/${collectionPath}?pageSize=50&key=${encodeURIComponent(FIREBASE_API_KEY)}`;
+    )}/documents:runQuery?key=${encodeURIComponent(FIREBASE_API_KEY)}`;
     const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: collectionPath }],
+          limit: 50,
+        },
+      }),
       cache: "no-store",
       signal: AbortSignal.timeout(4000),
     });
     if (!resp.ok) return null;
-    const json = (await resp.json()) as any;
-    const docs = Array.isArray(json?.documents) ? json.documents : [];
-    return docs
-      .map(parseFirestoreDocument)
+    const rows = (await resp.json()) as any[];
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .map((row) => (row?.document ? parseFirestoreDocument(row.document) : null))
       .filter((d: Record<string, any> | null): d is Record<string, any> => Boolean(d));
   } catch {
     return null;
@@ -249,6 +258,182 @@ async function fetchPublicFirestoreCollection(
 
 const CUSTOMER_COOKIE_NAME = "lw_customer_session";
 const ADMIN_COOKIE_NAME = "lw_admin_session";
+const CUSTOMIZER_COOKIE_NAME = "lw_customizer_session";
+const SURPRISE_UNLOCK_COOKIE_NAME = "lw_surprise_unlock";
+
+interface CustomizerGrantPayload {
+  uid: string;
+  projectId: string;
+  exp: number;
+}
+
+interface SurpriseUnlockPayload {
+  shareId: string;
+  projectId: string;
+  exp: number;
+}
+
+function signCustomizerToken(uid: string, projectId: string, secret: string, ttlSeconds = 2 * 3600): string {
+  const payload: CustomizerGrantPayload = {
+    uid,
+    projectId,
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(`cust:${encoded}`).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+function verifyCustomizerToken(
+  token: string,
+  expectedUid: string,
+  expectedProjectId: string,
+  secret: string
+): boolean {
+  if (!token || !token.includes(".")) return false;
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [encoded, sig] = parts;
+  const expectedSig = crypto.createHmac("sha256", secret).update(`cust:${encoded}`).digest("base64url");
+  if (!timingSafeStringEqual(sig, expectedSig)) return false;
+  try {
+    const decoded = JSON.parse(Buffer.from(encoded, "base64url").toString("utf-8")) as CustomizerGrantPayload;
+    if (!decoded.exp || decoded.exp < Math.floor(Date.now() / 1000)) return false;
+    return decoded.uid === expectedUid && decoded.projectId === expectedProjectId;
+  } catch {
+    return false;
+  }
+}
+
+function signSurpriseUnlockToken(
+  shareId: string,
+  projectId: string,
+  secret: string,
+  ttlSeconds = 12 * 3600
+): string {
+  const payload: SurpriseUnlockPayload = {
+    shareId,
+    projectId,
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(`unlock:${encoded}`).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+function verifySurpriseUnlockToken(
+  token: string,
+  expectedShareId: string,
+  expectedProjectId: string,
+  secret: string
+): boolean {
+  if (!token || !token.includes(".")) return false;
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [encoded, sig] = parts;
+  const expectedSig = crypto.createHmac("sha256", secret).update(`unlock:${encoded}`).digest("base64url");
+  if (!timingSafeStringEqual(sig, expectedSig)) return false;
+  try {
+    const decoded = JSON.parse(Buffer.from(encoded, "base64url").toString("utf-8")) as SurpriseUnlockPayload;
+    if (!decoded.exp || decoded.exp < Math.floor(Date.now() / 1000)) return false;
+    return decoded.shareId === expectedShareId && decoded.projectId === expectedProjectId;
+  } catch {
+    return false;
+  }
+}
+
+function setSurpriseUnlockCookie(res: express.Response, token: string) {
+  res.append(
+    "Set-Cookie",
+    `${SURPRISE_UNLOCK_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${12 * 3600}`
+  );
+}
+
+function isProjectSiteLocked(project: any): boolean {
+  return Boolean(project?.config?.siteLockEnabled === true);
+}
+
+function hasSiteLockPasswordConfigured(project: any): boolean {
+  if (!project) return false;
+  if (typeof project.siteLockPasswordHash === "string" && project.siteLockPasswordHash.trim().length > 0) {
+    return true;
+  }
+  const legacy = project.config?.siteLockPassword;
+  return typeof legacy === "string" && legacy.trim().length > 0;
+}
+
+function isProjectCustomizationLocked(project: any): boolean {
+  if (!project) return false;
+  if (typeof project.customizationPasswordHash === "string" && project.customizationPasswordHash.includes(":")) {
+    return true;
+  }
+  const legacy = project.config?.customizationPassword;
+  return typeof legacy === "string" && legacy.trim().length > 0;
+}
+
+function sanitizeLockedProjectConfig(config: any) {
+  const safe = config && typeof config === "object" ? config : {};
+  return {
+    recipientName: typeof safe.recipientName === "string" ? safe.recipientName : "",
+    senderName: "",
+    occasionTitle: typeof safe.occasionTitle === "string" ? safe.occasionTitle : "Private Surprise",
+    occasionCategory: typeof safe.occasionCategory === "string" ? safe.occasionCategory : "birthday",
+    occasionHeadlinePrefix:
+      typeof safe.occasionHeadlinePrefix === "string" ? safe.occasionHeadlinePrefix : "",
+    theme: typeof safe.theme === "string" ? safe.theme : "rose",
+    birthdayDate: "",
+    relationshipStartDate: "",
+    siteLockEnabled: true,
+    siteLockPassword: "",
+    customizationPassword: "",
+    showCakeSection: false,
+    heroSubheadline: "",
+    heroQuote: "",
+    loveLetterTitle: "",
+    loveLetterSalutation: "",
+    loveLetterParagraphs: [],
+    loveLetterSignoff: "",
+    polaroids: [],
+    reasons: [],
+    coupons: [],
+    timeline: [],
+    promises: [],
+    mediaLibrary: [],
+    savedWishesHistory: [],
+    sealedWishesHistory: [],
+    sealedWish: "",
+    sealedWishDate: "",
+    celebrationVideoUrl: "",
+    surpriseBoxMediaUrl: "",
+    musicAudioUrl: "",
+    introMusicAudioUrl: "",
+  };
+}
+
+function sanitizeProjectForOwner(project: any) {
+  if (!project || typeof project !== "object") return project;
+  const hasCustomizationPassword = isProjectCustomizationLocked(project);
+  const hasSiteLockPassword = hasSiteLockPasswordConfigured(project);
+  const {
+    customizationPasswordHash: _custHash,
+    siteLockPasswordHash: _lockHash,
+    ...rest
+  } = project;
+  const config =
+    project.config && typeof project.config === "object"
+      ? {
+          ...project.config,
+          siteLockPassword: "",
+          customizationPassword: "",
+        }
+      : project.config;
+  return {
+    ...rest,
+    hasCustomizationPassword,
+    hasSiteLockPassword,
+    config,
+  };
+}
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -1584,8 +1769,51 @@ async function startServer() {
   }
   const authRateLimiter = createRateLimiter("auth", 15, 10 * 60 * 1000);
   const unlockRateLimiter = createRateLimiter("unlock", 20, 10 * 60 * 1000);
+  const unlockPerLinkRateLimiter: express.RequestHandler = (req, res, next) => {
+    const now = Date.now();
+    const windowMs = 10 * 60 * 1000;
+    const maxRequests = 10;
+    const ip = String(req.ip || req.socket?.remoteAddress || "unknown").slice(0, 64);
+    const shareId = sanitizeText(req.params.shareId, 128).toLowerCase() || "unknown";
+    const key = `unlock_link:${ip}:${shareId}`;
+    const hits = (rateBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
+    if (hits.length >= maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - hits[0])) / 1000));
+      res.setHeader("Retry-After", String(retryAfterSec));
+      return res.status(429).json({
+        success: false,
+        error: "Too many password attempts for this surprise. Please wait a few minutes and try again.",
+      });
+    }
+    hits.push(now);
+    rateBuckets.set(key, hits);
+    next();
+  };
   const orderRateLimiter = createRateLimiter("order", 12, 15 * 60 * 1000);
   const interactRateLimiter = createRateLimiter("interact", 40, 5 * 60 * 1000);
+
+  function hasValidSurpriseUnlockGrant(
+    req: express.Request,
+    shareId: string,
+    projectId: string
+  ): boolean {
+    const headerToken = req.headers["x-surprise-unlock-token"];
+    if (
+      typeof headerToken === "string" &&
+      verifySurpriseUnlockToken(headerToken.trim(), shareId, projectId, HMAC_SECRET)
+    ) {
+      return true;
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies[SURPRISE_UNLOCK_COOKIE_NAME];
+    if (
+      cookieToken &&
+      verifySurpriseUnlockToken(cookieToken, shareId, projectId, HMAC_SECRET)
+    ) {
+      return true;
+    }
+    return false;
+  }
 
   const requireCustomerOrAdmin: express.RequestHandler = (req, res, next) => {
     const payload = authenticateRequest(req, "customer") || authenticateRequest(req, "super_admin");
@@ -2280,16 +2508,23 @@ async function startServer() {
     project.viewCount = (project.viewCount || 0) + 1;
     persistStore();
 
-    // Strip siteLockPassword, customizationPassword & mediaLibrary metadata before sending to recipient
-    const safeConfig = sanitizeProjectConfigForRecipient(project.config);
-    const effectiveSiteLockHash =
-      project.config?.siteLockEnabled
-        ? project.siteLockPasswordHash ||
-          sha256Hex(String(project.config?.siteLockPassword || "Merijaan").trim().toLowerCase())
-        : "";
+    // Strip siteLockPassword, customizationPassword & mediaLibrary metadata before sending to recipient.
+    // Never expose password hashes in public API responses and never return private content while locked.
+    const siteLockRequired = isProjectSiteLocked(project);
+    const hasSiteLockPassword = hasSiteLockPasswordConfigured(project);
+    const isUnlocked = !siteLockRequired || hasValidSurpriseUnlockGrant(req, project.shareId, project.id);
+    const responseConfig = isUnlocked
+      ? {
+          ...sanitizeProjectConfigForRecipient(project.config),
+          siteLockEnabled: siteLockRequired,
+        }
+      : sanitizeLockedProjectConfig(project.config);
 
     return res.json({
       success: true,
+      locked: !isUnlocked,
+      siteLockRequired,
+      hasSiteLockPassword,
       project: {
         id: project.id,
         shareId: project.shareId,
@@ -2300,68 +2535,151 @@ async function startServer() {
         isActive: project.isActive,
         viewCount: project.viewCount,
         updatedAt: project.updatedAt,
-        config: safeConfig,
+        config: responseConfig,
       },
-      siteLockPasswordHash: effectiveSiteLockHash,
     });
   });
 
-  app.post("/api/public/surprises/:shareId/unlock", unlockRateLimiter, async (req, res) => {
-    const shareId = sanitizeText(req.params.shareId, 128);
-    const entered = typeof req.body.password === "string" ? req.body.password.trim() : "";
-    let project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
+  app.post(
+    "/api/public/surprises/:shareId/unlock",
+    unlockRateLimiter,
+    unlockPerLinkRateLimiter,
+    async (req, res) => {
+      const shareId = sanitizeText(req.params.shareId, 128);
+      const entered = typeof req.body?.password === "string" ? req.body.password.trim() : "";
+      let project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
 
-    if (!project) {
-      const fsShare = await fetchPublicFirestoreDoc("publicShares", shareId);
-      if (fsShare.status === 200 && fsShare.data) {
-        const cloudDoc = fsShare.data;
-        if (cloudDoc.isActive && cloudDoc.isPublic) {
-          project = {
-            id: cloudDoc.projectId || cloudDoc.id || shareId,
-            shareId: cloudDoc.shareId || shareId,
-            ownerUid: "",
-            orderId: "",
-            categoryId: cloudDoc.categoryId || "",
-            categorySlug: cloudDoc.categorySlug,
-            title: cloudDoc.title || "LoveWish Surprise",
-            isPublic: Boolean(cloudDoc.isPublic),
-            isActive: Boolean(cloudDoc.isActive),
-            siteLockPasswordHash: cloudDoc.siteLockPasswordHash || "",
-            config: cloudDoc.config,
-            viewCount: Number(cloudDoc.viewCount || 0),
-            createdAt: cloudDoc.updatedAt || new Date().toISOString(),
-            updatedAt: cloudDoc.updatedAt || new Date().toISOString(),
-          };
-          store.surpriseProjects.unshift(project);
+      if (!project) {
+        const fsShare = await fetchPublicFirestoreDoc("publicShares", shareId);
+        if (fsShare.status === 200 && fsShare.data) {
+          const cloudDoc = fsShare.data;
+          if (cloudDoc.isActive && cloudDoc.isPublic) {
+            project = {
+              id: cloudDoc.projectId || cloudDoc.id || shareId,
+              shareId: cloudDoc.shareId || shareId,
+              ownerUid: "",
+              orderId: "",
+              categoryId: cloudDoc.categoryId || "",
+              categorySlug: cloudDoc.categorySlug,
+              title: cloudDoc.title || "LoveWish Surprise",
+              isPublic: Boolean(cloudDoc.isPublic),
+              isActive: Boolean(cloudDoc.isActive),
+              siteLockPasswordHash: cloudDoc.siteLockPasswordHash || "",
+              config: cloudDoc.config,
+              viewCount: Number(cloudDoc.viewCount || 0),
+              createdAt: cloudDoc.updatedAt || new Date().toISOString(),
+              updatedAt: cloudDoc.updatedAt || new Date().toISOString(),
+            };
+            store.surpriseProjects.unshift(project);
+          }
         }
       }
-    }
 
-    const owner = project?.ownerUid
-      ? store.users.find((u) => u.uid === project!.ownerUid)
-      : undefined;
-    if (!project || !project.isActive || !project.isPublic || (owner && owner.status !== "active")) {
-      return res.status(404).json({ success: false, error: "Surprise link is inactive or not found" });
+      const owner = project?.ownerUid
+        ? store.users.find((u) => u.uid === project!.ownerUid)
+        : undefined;
+      if (!project || !project.isActive || !project.isPublic || (owner && owner.status !== "active")) {
+        return res.status(404).json({ success: false, error: "Surprise link is inactive or not found." });
+      }
+
+      const siteLockRequired = isProjectSiteLocked(project);
+      if (!siteLockRequired) {
+        return res.json({
+          success: true,
+          locked: false,
+          siteLockRequired: false,
+          hasSiteLockPassword: false,
+          project: {
+            id: project.id,
+            shareId: project.shareId,
+            categoryId: project.categoryId,
+            categorySlug: project.categorySlug,
+            title: project.title,
+            isPublic: project.isPublic,
+            isActive: project.isActive,
+            viewCount: project.viewCount,
+            updatedAt: project.updatedAt,
+            config: {
+              ...sanitizeProjectConfigForRecipient(project.config),
+              siteLockEnabled: false,
+            },
+          },
+        });
+      }
+
+      if (!hasSiteLockPasswordConfigured(project)) {
+        return res.status(403).json({
+          success: false,
+          error:
+            "This surprise is locked, but its access password has not been configured yet. Please contact the creator.",
+        });
+      }
+
+      if (!entered) {
+        return res.status(400).json({
+          success: false,
+          error: "Please enter the password to unlock this surprise.",
+        });
+      }
+
+      const expectedHash = String(project.siteLockPasswordHash || "").trim();
+      const legacyPlaintext =
+        typeof project.config?.siteLockPassword === "string"
+          ? project.config.siteLockPassword.trim()
+          : "";
+      let valid = false;
+
+      if (expectedHash.includes(":")) {
+        valid = verifyPassword(entered, expectedHash);
+      } else if (/^[a-f0-9]{64}$/i.test(expectedHash)) {
+        // Legacy unsalted lowercase SHA-256 hash compatibility for existing customer projects
+        valid = timingSafeStringEqual(sha256Hex(entered.toLowerCase()), expectedHash.toLowerCase());
+      } else if (legacyPlaintext) {
+        valid =
+          timingSafeStringEqual(entered, legacyPlaintext) ||
+          timingSafeStringEqual(entered.toLowerCase(), legacyPlaintext.toLowerCase());
+        if (valid) {
+          // Immediately migrate legacy plaintext password to salted scrypt hash
+          project.siteLockPasswordHash = hashPassword(legacyPlaintext);
+          project.config.siteLockPassword = "";
+          persistStore();
+        }
+      }
+
+      if (!valid) {
+        return res.status(401).json({
+          success: false,
+          error: "Incorrect password. Please try again.",
+        });
+      }
+
+      const unlockToken = signSurpriseUnlockToken(project.shareId, project.id, HMAC_SECRET);
+      setSurpriseUnlockCookie(res, unlockToken);
+
+      return res.json({
+        success: true,
+        locked: false,
+        siteLockRequired: true,
+        hasSiteLockPassword: true,
+        unlockToken,
+        project: {
+          id: project.id,
+          shareId: project.shareId,
+          categoryId: project.categoryId,
+          categorySlug: project.categorySlug,
+          title: project.title,
+          isPublic: project.isPublic,
+          isActive: project.isActive,
+          viewCount: project.viewCount,
+          updatedAt: project.updatedAt,
+          config: {
+            ...sanitizeProjectConfigForRecipient(project.config),
+            siteLockEnabled: true,
+          },
+        },
+      });
     }
-    const expected = String(project.config?.siteLockPassword || "").trim();
-    const expectedHash = String(project.siteLockPasswordHash || "").trim();
-    let valid = false;
-    if (expected) {
-      valid =
-        timingSafeStringEqual(entered, expected) ||
-        timingSafeStringEqual(entered.toLowerCase(), expected.toLowerCase());
-    } else if (expectedHash) {
-      valid = timingSafeStringEqual(sha256Hex(entered.toLowerCase()), expectedHash);
-    } else {
-      valid =
-        timingSafeStringEqual(entered, "Merijaan") ||
-        timingSafeStringEqual(entered.toLowerCase(), "merijaan");
-    }
-    if (!valid) {
-      return res.status(401).json({ success: false, error: "Incorrect password." });
-    }
-    return res.json({ success: true });
-  });
+  );
 
   app.post("/api/public/surprises/:shareId/interact", interactRateLimiter, async (req, res) => {
     const shareId = sanitizeText(req.params.shareId, 128);
@@ -2398,6 +2716,15 @@ async function startServer() {
       : undefined;
     if (!project || !project.isActive || !project.isPublic || (owner && owner.status !== "active")) {
       return res.status(404).json({ success: false, error: "Surprise link is inactive or not found" });
+    }
+    if (
+      isProjectSiteLocked(project) &&
+      !hasValidSurpriseUnlockGrant(req, project.shareId, project.id)
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: "Please unlock this surprise before interacting.",
+      });
     }
 
     const { coupons, redeemedCouponIds, sealedWish, sealedWishDate, proposalAnswered } = req.body;
@@ -2799,7 +3126,9 @@ async function startServer() {
     const payments = store.payments
       .filter((p) => p.customerUid === authUser.uid)
       .map(({ setupToken: _s, ...rest }) => rest);
-    const projects = store.surpriseProjects.filter((p) => p.ownerUid === authUser.uid);
+    const projects = store.surpriseProjects
+      .filter((p) => p.ownerUid === authUser.uid)
+      .map(sanitizeProjectForOwner);
 
     return res.json({
       success: true,
@@ -2851,6 +3180,36 @@ async function startServer() {
     });
   });
 
+  function setCustomizerCookie(res: express.Response, token: string) {
+    res.append(
+      "Set-Cookie",
+      `${CUSTOMIZER_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${2 * 3600}`
+    );
+  }
+
+  function hasValidCustomizerGrant(
+    req: express.Request,
+    authUser: TokenPayload,
+    projectId: string
+  ): boolean {
+    const headerToken = req.headers["x-customization-token"];
+    if (
+      typeof headerToken === "string" &&
+      verifyCustomizerToken(headerToken.trim(), authUser.uid, projectId, HMAC_SECRET)
+    ) {
+      return true;
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies[CUSTOMIZER_COOKIE_NAME];
+    if (
+      cookieToken &&
+      verifyCustomizerToken(cookieToken, authUser.uid, projectId, HMAC_SECRET)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   app.get("/api/customer/projects/:projectId", requireCustomerOrAdmin, (req, res) => {
     const authUser = (req as any).authUser as TokenPayload;
     const project = store.surpriseProjects.find((p) => p.id === req.params.projectId);
@@ -2858,8 +3217,84 @@ async function startServer() {
     if (project.ownerUid !== authUser.uid && authUser.role !== "super_admin") {
       return res.status(403).json({ success: false, error: "Access denied to another customer's project" });
     }
-    return res.json({ success: true, project });
+    return res.json({ success: true, project: sanitizeProjectForOwner(project) });
   });
+
+  app.post(
+    "/api/customer/projects/:projectId/verify-customization",
+    authRateLimiter,
+    requireCustomerOrAdmin,
+    (req, res) => {
+      const authUser = (req as any).authUser as TokenPayload;
+      const project = store.surpriseProjects.find((p) => p.id === req.params.projectId);
+      if (!project) return res.status(404).json({ success: false, error: "Project not found" });
+      if (project.ownerUid !== authUser.uid && authUser.role !== "super_admin") {
+        return res.status(403).json({ success: false, error: "Access denied to another customer's project" });
+      }
+      if (!project.isActive && authUser.role !== "super_admin") {
+        return res.status(403).json({ success: false, error: "This project has been deactivated by admin." });
+      }
+
+      const hasPassword = isProjectCustomizationLocked(project);
+      if (!hasPassword) {
+        const customizationToken = signCustomizerToken(authUser.uid, project.id, HMAC_SECRET);
+        setCustomizerCookie(res, customizationToken);
+        return res.json({
+          success: true,
+          verified: true,
+          hasCustomizationPassword: false,
+          customizationToken,
+        });
+      }
+
+      const enteredPassword = typeof req.body?.password === "string" ? req.body.password.trim() : "";
+      if (!enteredPassword) {
+        return res.status(400).json({
+          success: false,
+          error: "Please enter your customization password.",
+        });
+      }
+
+      let valid = false;
+      if (typeof project.customizationPasswordHash === "string" && project.customizationPasswordHash.includes(":")) {
+        valid = verifyPassword(enteredPassword, project.customizationPasswordHash);
+      } else if (typeof project.config?.customizationPassword === "string" && project.config.customizationPassword.trim()) {
+        const legacy = project.config.customizationPassword.trim();
+        valid = timingSafeStringEqual(enteredPassword, legacy);
+        if (valid) {
+          // Migrate legacy plaintext customization password to salted scrypt hash immediately
+          project.customizationPasswordHash = hashPassword(legacy);
+          project.config.customizationPassword = "";
+          persistStore();
+        }
+      }
+
+      if (!valid) {
+        return res.status(401).json({
+          success: false,
+          error: "Incorrect password. Please try again.",
+        });
+      }
+
+      const customizationToken = signCustomizerToken(authUser.uid, project.id, HMAC_SECRET);
+      setCustomizerCookie(res, customizationToken);
+      return res.json({
+        success: true,
+        verified: true,
+        hasCustomizationPassword: true,
+        customizationToken,
+      });
+    }
+  );
+
+  app.post(
+    "/api/customer/projects/:projectId/lock-customization",
+    requireCustomerOrAdmin,
+    (_req, res) => {
+      clearSessionCookie(res, CUSTOMIZER_COOKIE_NAME);
+      return res.json({ success: true });
+    }
+  );
 
   app.put("/api/customer/projects/:projectId", requireCustomerOrAdmin, (req, res) => {
     const authUser = (req as any).authUser as TokenPayload;
@@ -2872,13 +3307,21 @@ async function startServer() {
       return res.status(403).json({ success: false, error: "This project has been deactivated by admin." });
     }
 
-    const { title, isPublic, config } = req.body;
-    if (typeof title === "string" && title.trim()) {
-      project.title = sanitizeText(title, 200);
+    if (
+      authUser.role !== "super_admin" &&
+      isProjectCustomizationLocked(project) &&
+      !hasValidCustomizerGrant(req, authUser, project.id)
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: "Please unlock customization with your password before saving changes.",
+      });
     }
-    if (typeof isPublic === "boolean") {
-      project.isPublic = isPublic;
-    }
+
+    const { title, isPublic, config, clearCustomizationPassword, clearSiteLockPassword } = req.body;
+    let issuedCustomizationToken: string | undefined;
+    const nextTitle = typeof title === "string" && title.trim() ? sanitizeText(title, 200) : undefined;
+    const nextIsPublic = typeof isPublic === "boolean" ? isPublic : undefined;
     if (config && typeof config === "object") {
       const disabledThemes: string[] = Array.isArray(store.platformSettings.disabledThemes)
         ? store.platformSettings.disabledThemes
@@ -2947,22 +3390,103 @@ async function startServer() {
         }
       }
 
+      const incomingStudioPassword =
+        typeof config.customizationPassword === "string"
+          ? config.customizationPassword.trim()
+          : "";
+      if (incomingStudioPassword.length > 0 && incomingStudioPassword.length < 4) {
+        return res.status(400).json({
+          success: false,
+          error: "Customizer Studio password must be at least 4 characters long.",
+        });
+      }
+
+      const incomingSiteLockPassword =
+        typeof config.siteLockPassword === "string" ? config.siteLockPassword.trim() : "";
+      if (incomingSiteLockPassword.length > 0 && incomingSiteLockPassword.length < 4) {
+        return res.status(400).json({
+          success: false,
+          error: "Site access password must be at least 4 characters long.",
+        });
+      }
+
+      const willHaveSiteLockPassword =
+        incomingSiteLockPassword.length > 0
+          ? true
+          : clearSiteLockPassword === true
+          ? false
+          : hasSiteLockPasswordConfigured(project);
+      if (nextConfig.siteLockEnabled === true && !willHaveSiteLockPassword) {
+        return res.status(400).json({
+          success: false,
+          error: "Please set a site access password (at least 4 characters) before enabling the lock screen.",
+        });
+      }
+
       const sanitizedConfig = sanitizeConfigUrlsDeep(nextConfig);
+      sanitizedConfig.customizationPassword = "";
+      sanitizedConfig.siteLockPassword = "";
+      sanitizedConfig.siteLockEnabled = Boolean(nextConfig.siteLockEnabled);
       sanitizedConfig.customizationVersion =
         Math.max(
           getConfigCustomizationVersion(project.config),
           getConfigCustomizationVersion(config)
         ) + 1;
 
+      if (incomingStudioPassword.length > 0) {
+        project.customizationPasswordHash = hashPassword(incomingStudioPassword);
+        issuedCustomizationToken = signCustomizerToken(authUser.uid, project.id, HMAC_SECRET);
+        setCustomizerCookie(res, issuedCustomizationToken);
+      } else if (clearCustomizationPassword === true) {
+        project.customizationPasswordHash = "";
+      } else if (
+        !project.customizationPasswordHash &&
+        typeof project.config?.customizationPassword === "string" &&
+        project.config.customizationPassword.trim()
+      ) {
+        // Migrate any legacy plaintext password to scrypt hash without keeping plaintext
+        project.customizationPasswordHash = hashPassword(project.config.customizationPassword.trim());
+      }
+
+      if (incomingSiteLockPassword.length > 0) {
+        project.siteLockPasswordHash = hashPassword(incomingSiteLockPassword);
+      } else if (clearSiteLockPassword === true) {
+        project.siteLockPasswordHash = "";
+      } else if (
+        !project.siteLockPasswordHash &&
+        typeof project.config?.siteLockPassword === "string" &&
+        project.config.siteLockPassword.trim()
+      ) {
+        // Migrate any legacy plaintext site-lock password to salted scrypt hash
+        project.siteLockPasswordHash = hashPassword(project.config.siteLockPassword.trim());
+      }
+
       project.config = sanitizedConfig;
-      project.siteLockPasswordHash = sanitizedConfig.siteLockEnabled
-        ? sha256Hex(String(sanitizedConfig.siteLockPassword || "Merijaan").trim().toLowerCase())
-        : "";
+    } else {
+      if (clearCustomizationPassword === true) {
+        project.customizationPasswordHash = "";
+        if (project.config && typeof project.config === "object") {
+          project.config.customizationPassword = "";
+        }
+      }
+      if (clearSiteLockPassword === true) {
+        project.siteLockPasswordHash = "";
+        if (project.config && typeof project.config === "object") {
+          project.config.siteLockPassword = "";
+          project.config.siteLockEnabled = false;
+        }
+      }
     }
+    if (nextTitle !== undefined) project.title = nextTitle;
+    if (nextIsPublic !== undefined) project.isPublic = nextIsPublic;
     project.updatedAt = new Date().toISOString();
     persistStore();
 
-    return res.json({ success: true, project });
+    return res.json({
+      success: true,
+      project: sanitizeProjectForOwner(project),
+      ...(issuedCustomizationToken ? { customizationToken: issuedCustomizationToken } : {}),
+    });
   });
 
   app.post("/api/customer/projects/:projectId/regenerate-share", requireCustomerOrAdmin, (req, res) => {
@@ -2977,7 +3501,11 @@ async function startServer() {
     project.shareId = `lw_${crypto.randomBytes(9).toString("base64url")}`;
     project.updatedAt = new Date().toISOString();
     persistStore();
-    return res.json({ success: true, project, previousShareId: oldShareId });
+    return res.json({
+      success: true,
+      project: sanitizeProjectForOwner(project),
+      previousShareId: oldShareId,
+    });
   });
 
   // =========================================================================
@@ -3111,7 +3639,7 @@ async function startServer() {
       payments: store.payments,
       categories: store.categories.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
       packages: store.packages.sort((a, b) => a.price - b.price),
-      projects: store.surpriseProjects,
+      projects: store.surpriseProjects.map(sanitizeProjectForOwner),
       settings: store.platformSettings,
       activityLogs: store.activityLogs.slice(0, 150),
     });

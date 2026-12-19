@@ -579,6 +579,8 @@ export interface SurpriseProject {
   title: string;
   isPublic: boolean;
   isActive: boolean;
+  hasCustomizationPassword?: boolean;
+  hasSiteLockPassword?: boolean;
   config: SurpriseConfig;
   viewCount: number;
   createdAt: string;

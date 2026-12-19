@@ -4,6 +4,7 @@ import {
   ExperienceSectionId,
   LoveCoupon,
   SurpriseConfig,
+  SurpriseProject,
   ThemeType,
 } from '../types';
 import { FloatingParticles } from './FloatingParticles';
@@ -75,7 +76,9 @@ interface SurpriseExperienceViewerProps {
   config: SurpriseConfig;
   readOnlyRecipient?: boolean;
   shareId?: string;
-  siteLockPasswordHash?: string;
+  serverLocked?: boolean;
+  hasSiteLockPassword?: boolean;
+  onRecipientUnlock?: (result?: { project?: SurpriseProject; unlockToken?: string }) => void;
   onUpdateCoupons?: (coupons: LoveCoupon[]) => void;
   onSaveWish?: (wish: string) => void;
   onSavePhotoBoothStrip?: (strip: { id: string; url: string; caption: string; createdAt: string }) => void;
@@ -92,7 +95,9 @@ export function SurpriseExperienceViewer({
   config,
   readOnlyRecipient = false,
   shareId,
-  siteLockPasswordHash,
+  serverLocked,
+  hasSiteLockPassword = true,
+  onRecipientUnlock,
   onUpdateCoupons,
   onSaveWish,
   onSavePhotoBoothStrip,
@@ -132,13 +137,11 @@ export function SurpriseExperienceViewer({
     !isExclusiveTheme(resolvedTheme) && (hydratedConfig.occasionCategory || 'birthday') === 'birthday';
   const isExclusive = isExclusiveTheme(resolvedTheme);
 
+  const requiresSiteLock = Boolean(hydratedConfig.siteLockEnabled === true);
   const [isSiteUnlocked, setIsSiteUnlocked] = useState<boolean>(() => {
-    if (!hydratedConfig.siteLockEnabled) return true;
     if (!readOnlyRecipient) return true;
-    if (typeof window !== 'undefined' && shareId) {
-      return sessionStorage.getItem(`lovewish_unlocked_${shareId}`) === 'true';
-    }
-    return false;
+    if (typeof serverLocked === 'boolean') return !serverLocked;
+    return !requiresSiteLock;
   });
 
   const [isEnvelopeOpen, setIsEnvelopeOpen] = useState(!readOnlyRecipient && Boolean(topBannerLabel));
@@ -155,10 +158,14 @@ export function SurpriseExperienceViewer({
   }, [shareId, hydratedConfig.occasionHeadlinePrefix, hydratedConfig.recipientName]);
 
   useEffect(() => {
-    if (hydratedConfig.siteLockEnabled === false) {
+    if (!readOnlyRecipient) {
+      setIsSiteUnlocked(true);
+    } else if (typeof serverLocked === 'boolean') {
+      setIsSiteUnlocked(!serverLocked);
+    } else if (!hydratedConfig.siteLockEnabled) {
       setIsSiteUnlocked(true);
     }
-  }, [hydratedConfig.siteLockEnabled]);
+  }, [readOnlyRecipient, serverLocked, hydratedConfig.siteLockEnabled]);
 
   const isCountdownLocked = useMemo(() => {
     if (!enableNewEngine || !exp?.countdownLockUntilTarget || bypassCountdownLock) return false;
@@ -175,11 +182,9 @@ export function SurpriseExperienceViewer({
     }
   };
 
-  const handleUnlock = () => {
+  const handleUnlock = (result?: { project?: SurpriseProject; unlockToken?: string }) => {
     setIsSiteUnlocked(true);
-    if (typeof window !== 'undefined' && shareId) {
-      sessionStorage.setItem(`lovewish_unlocked_${shareId}`, 'true');
-    }
+    onRecipientUnlock?.(result);
   };
 
   const orderedSections: ExperienceSectionId[] = useMemo(() => {
@@ -454,12 +459,11 @@ export function SurpriseExperienceViewer({
           </div>
         )}
 
-        {hydratedConfig.siteLockEnabled !== false && !isSiteUnlocked ? (
+        {requiresSiteLock && !isSiteUnlocked ? (
           <SiteLockScreen
             config={hydratedConfig}
             shareId={shareId}
-            readOnlyRecipient={readOnlyRecipient}
-            siteLockPasswordHash={siteLockPasswordHash}
+            hasSiteLockPassword={hasSiteLockPassword}
             onUnlock={handleUnlock}
           />
         ) : isCountdownLocked ? (
@@ -625,12 +629,11 @@ export function SurpriseExperienceViewer({
       )}
 
       {/* Site-Wide Access Lock Screen */}
-      {hydratedConfig.siteLockEnabled !== false && !isSiteUnlocked && (
+      {requiresSiteLock && !isSiteUnlocked && (
         <SiteLockScreen
           config={hydratedConfig}
           shareId={shareId}
-          readOnlyRecipient={readOnlyRecipient}
-          siteLockPasswordHash={siteLockPasswordHash}
+          hasSiteLockPassword={hasSiteLockPassword}
           onUnlock={handleUnlock}
         />
       )}

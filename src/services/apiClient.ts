@@ -229,21 +229,29 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getPublicSurprise: (shareId: string) =>
+  getPublicSurprise: (shareId: string, unlockToken?: string | null) =>
     apiRequest<{
       success: boolean;
+      locked?: boolean;
+      siteLockRequired?: boolean;
+      hasSiteLockPassword?: boolean;
       project: SurpriseProject;
-      siteLockPasswordHash?: string;
-    }>(`/api/public/surprises/${encodeURIComponent(shareId)}`),
+    }>(`/api/public/surprises/${encodeURIComponent(shareId)}`, {
+      headers: unlockToken ? { 'X-Surprise-Unlock-Token': unlockToken } : undefined,
+    }),
 
   unlockPublicSurprise: (shareId: string, password: string) =>
-    apiRequest<{ success: boolean }>(
-      `/api/public/surprises/${encodeURIComponent(shareId)}/unlock`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ password }),
-      }
-    ),
+    apiRequest<{
+      success: boolean;
+      locked?: boolean;
+      siteLockRequired?: boolean;
+      hasSiteLockPassword?: boolean;
+      unlockToken?: string;
+      project?: SurpriseProject;
+    }>(`/api/public/surprises/${encodeURIComponent(shareId)}/unlock`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
 
   interactPublicSurprise: (
     shareId: string,
@@ -253,13 +261,15 @@ export const api = {
       sealedWish?: string;
       sealedWishDate?: string;
       proposalAnswered?: 'yes' | 'thinking';
-    }
+    },
+    unlockToken?: string | null
   ) =>
     apiRequest<{
       success: boolean;
       config: SurpriseConfig;
     }>(`/api/public/surprises/${encodeURIComponent(shareId)}/interact`, {
       method: 'POST',
+      headers: unlockToken ? { 'X-Surprise-Unlock-Token': unlockToken } : undefined,
       body: JSON.stringify(payload),
     }),
 
@@ -372,14 +382,50 @@ export const api = {
       'customer'
     ),
 
+  verifyProjectCustomization: (projectId: string, password?: string) =>
+    apiRequest<{
+      success: boolean;
+      verified: boolean;
+      hasCustomizationPassword: boolean;
+      customizationToken: string;
+    }>(
+      `/api/customer/projects/${encodeURIComponent(projectId)}/verify-customization`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ password: password ?? '' }),
+      },
+      'customer'
+    ),
+
+  lockProjectCustomization: (projectId: string) =>
+    apiRequest<{ success: boolean }>(
+      `/api/customer/projects/${encodeURIComponent(projectId)}/lock-customization`,
+      { method: 'POST' },
+      'customer'
+    ),
+
   saveCustomerProject: (
     projectId: string,
-    payload: { title?: string; isPublic?: boolean; config: SurpriseConfig }
+    payload: {
+      title?: string;
+      isPublic?: boolean;
+      config: SurpriseConfig;
+      clearCustomizationPassword?: boolean;
+      clearSiteLockPassword?: boolean;
+    },
+    customizationToken?: string | null
   ) =>
-    apiRequest<{ success: boolean; project: SurpriseProject }>(
+    apiRequest<{
+      success: boolean;
+      project: SurpriseProject;
+      customizationToken?: string;
+    }>(
       `/api/customer/projects/${encodeURIComponent(projectId)}`,
       {
         method: 'PUT',
+        headers: customizationToken
+          ? { 'X-Customization-Token': customizationToken }
+          : undefined,
         body: JSON.stringify(payload),
       },
       'customer'

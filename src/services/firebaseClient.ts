@@ -16,6 +16,7 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
   doc,
   getDocFromServer,
   Firestore,
@@ -66,9 +67,22 @@ export function getFirebaseClient() {
     cachedAuth = getAuth(cachedApp);
   }
   if (!cachedDb && cachedApp) {
-    cachedDb = firebaseConfig.firestoreDatabaseId
-      ? getFirestore(cachedApp, firebaseConfig.firestoreDatabaseId)
-      : getFirestore(cachedApp);
+    const dbId = firebaseConfig.firestoreDatabaseId || undefined;
+    try {
+      // Auto-detect long polling avoids 10s WebChannel stalls inside sandboxed iframes/proxies
+      cachedDb = dbId
+        ? initializeFirestore(
+            cachedApp,
+            { experimentalAutoDetectLongPolling: true, ignoreUndefinedProperties: true },
+            dbId
+          )
+        : initializeFirestore(cachedApp, {
+            experimentalAutoDetectLongPolling: true,
+            ignoreUndefinedProperties: true,
+          });
+    } catch {
+      cachedDb = dbId ? getFirestore(cachedApp, dbId) : getFirestore(cachedApp);
+    }
   }
   if (!cachedStorage && cachedApp) {
     cachedStorage = getStorage(cachedApp);
@@ -105,18 +119,55 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function isTransientFirestoreError(error: unknown): boolean {
+  const errObj = error as { code?: unknown; message?: unknown } | null;
+  const code = String(errObj?.code || '').toLowerCase();
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    code === 'cancelled' ||
+    msg.includes('offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('network') ||
+    msg.includes('from server') ||
+    msg.includes('could not reach') ||
+    msg.includes('timeout') ||
+    msg.includes('deadline') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('transport')
+  );
+}
+
+let connectionCheckInFlight: Promise<boolean> | null = null;
+let connectionVerified = false;
+
 export async function testConnection(): Promise<boolean> {
+  if (connectionVerified) return true;
+  if (connectionCheckInFlight) return connectionCheckInFlight;
+
   const { db } = getFirebaseClient();
   if (!db) return false;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+
+  connectionCheckInFlight = (async () => {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+      connectionVerified = true;
+      return true;
+    } catch (error) {
+      if (isTransientFirestoreError(error)) {
+        console.warn('Firestore is temporarily unreachable; using server API fallback until connected.');
+      } else {
+        console.warn('Firestore connectivity check failed:', error instanceof Error ? error.message : String(error));
+      }
+      return false;
+    } finally {
+      connectionCheckInFlight = null;
     }
-    return false;
-  }
+  })();
+
+  return connectionCheckInFlight;
 }
 
 export async function signInWithGooglePopup(): Promise<{
