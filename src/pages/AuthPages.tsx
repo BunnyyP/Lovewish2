@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { Heart, Lock, Mail, ArrowRight, KeyRound, CheckCircle2, Eye, EyeOff } from 'lucide-react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { Heart, Lock, Mail, ArrowRight, KeyRound, CheckCircle2, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import { PublicNavbar } from '../components/PublicNavbar';
 import { api } from '../services/apiClient';
 import {
@@ -22,7 +22,7 @@ export function CustomerLoginPage() {
 
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetIdentifier, setResetIdentifier] = useState('');
-  const [resetMessage, setResetMessage] = useState<string | null>(null);
+  const [resetFeedback, setResetFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [resetSubmitting, setResetSubmitting] = useState(false);
 
   useEffect(() => {
@@ -33,6 +33,7 @@ export function CustomerLoginPage() {
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     const trimmedId = identifier.trim();
     if (!trimmedId || !password) {
@@ -68,6 +69,7 @@ export function CustomerLoginPage() {
   };
 
   const handleGoogleSignIn = async () => {
+    if (googleLoading) return;
     setError(null);
     setGoogleLoading(true);
     try {
@@ -93,18 +95,31 @@ export function CustomerLoginPage() {
 
   const handleRequestReset = async (e: FormEvent) => {
     e.preventDefault();
+    if (resetSubmitting) return;
     const target = resetIdentifier.trim();
-    if (!target) return;
+    if (!target) {
+      setResetFeedback({
+        type: 'error',
+        text: 'Please enter your registered mobile number or email.',
+      });
+      return;
+    }
     setResetSubmitting(true);
-    setResetMessage(null);
+    setResetFeedback(null);
     try {
       const res = await api.requestPasswordReset(target);
       if (target.includes('@')) {
         await resetFirebasePassword(target).catch(() => {});
       }
-      setResetMessage(res.message);
+      setResetFeedback({
+        type: 'success',
+        text: res.message || 'Password reset request sent.',
+      });
     } catch (err: any) {
-      setResetMessage(err?.message || 'Unable to process password reset request.');
+      setResetFeedback({
+        type: 'error',
+        text: err?.message || 'Unable to process password reset request.',
+      });
     } finally {
       setResetSubmitting(false);
     }
@@ -150,7 +165,7 @@ export function CustomerLoginPage() {
                   type="button"
                   onClick={() => {
                     setShowResetModal(true);
-                    setResetMessage(null);
+                    setResetFeedback(null);
                   }}
                   className="text-xs font-semibold text-rose-700 hover:underline cursor-pointer"
                 >
@@ -185,7 +200,7 @@ export function CustomerLoginPage() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || googleLoading}
               className="w-full min-h-[44px] py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <span>{loading ? 'Signing In...' : 'Sign In to Dashboard'}</span>
@@ -204,9 +219,9 @@ export function CustomerLoginPage() {
 
           <button
             type="button"
-            disabled={googleLoading}
+            disabled={googleLoading || loading}
             onClick={handleGoogleSignIn}
-            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-stone-300 hover:bg-stone-50 text-stone-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-stone-300 hover:bg-stone-50 disabled:opacity-50 text-stone-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             <Mail className="w-4 h-4 text-rose-700" />
             <span>{googleLoading ? 'Connecting Google...' : 'Sign in with Google'}</span>
@@ -258,9 +273,15 @@ export function CustomerLoginPage() {
                 placeholder="Mobile number or email"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
               />
-              {resetMessage && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
-                  {resetMessage}
+              {resetFeedback && (
+                <div
+                  className={`p-3 rounded-xl border text-xs font-medium ${
+                    resetFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {resetFeedback.text}
                 </div>
               )}
               <div className="flex gap-2 pt-1">
@@ -274,7 +295,7 @@ export function CustomerLoginPage() {
                 <button
                   type="submit"
                   disabled={resetSubmitting}
-                  className="flex-1 min-h-[42px] py-2.5 rounded-xl bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                  className="flex-1 min-h-[42px] py-2.5 rounded-xl bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                 >
                   {resetSubmitting ? 'Sending...' : 'Request Reset'}
                 </button>
@@ -301,15 +322,19 @@ export function SetupPasswordPage() {
   } | null>(null);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadSetupInfo = useCallback(() => {
     if (!token) {
       setError('Missing account setup token. Please open the exact link sent after payment verification.');
       setLoading(false);
       return;
     }
+    setLoading(true);
+    setError(null);
     api
       .getSetupInfo(token)
       .then((res) => setInfo(res))
@@ -317,11 +342,16 @@ export function SetupPasswordPage() {
       .finally(() => setLoading(false));
   }, [token]);
 
+  useEffect(() => {
+    loadSetupInfo();
+  }, [loadSetupInfo]);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (password.trim().length < 6) {
+      setError('Password must be at least 6 non-space characters.');
       return;
     }
     if (password !== confirmPassword) {
@@ -374,13 +404,29 @@ export function SetupPasswordPage() {
                 Setup Link Unavailable
               </h1>
               <p className="text-sm text-stone-600">{error}</p>
-              <button
-                type="button"
-                onClick={() => navigateTo('/login')}
-                className="w-full py-3 rounded-xl bg-rose-700 text-white text-sm font-semibold cursor-pointer"
-              >
-                Go to Customer Login
-              </button>
+              <div className="flex flex-col gap-2.5">
+                {token && (
+                  <button
+                    type="button"
+                    onClick={loadSetupInfo}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>Try Again</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/login')}
+                  className={`w-full min-h-[44px] py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${
+                    token
+                      ? 'border border-stone-200 text-stone-700 hover:bg-stone-50'
+                      : 'bg-rose-700 hover:bg-rose-600 text-white'
+                  }`}
+                >
+                  Go to Customer Login
+                </button>
+              </div>
             </div>
           ) : info ? (
             <>
@@ -413,30 +459,50 @@ export function SetupPasswordPage() {
                   <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                     Create Password (minimum 6 characters)
                   </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Choose a strong password"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Choose a strong password"
+                      className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-stone-400 hover:text-stone-700 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                     Confirm Password
                   </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter password"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password"
+                      className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-stone-400 hover:text-stone-700 cursor-pointer"
+                    >
+                      {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
 
                 {error && (
@@ -448,7 +514,7 @@ export function SetupPasswordPage() {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full py-3 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer transition-colors"
+                  className="w-full min-h-[44px] py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer transition-colors"
                 >
                   {submitting ? 'Activating Account...' : 'Save Password & Enter Studio'}
                 </button>

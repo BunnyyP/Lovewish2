@@ -15,8 +15,9 @@ import {
   Lock,
   Share2,
   Power,
+  EyeOff,
 } from 'lucide-react';
-import { api, getCustomerToken } from '../services/apiClient';
+import { api, getCustomerToken, isAuthApiError } from '../services/apiClient';
 import {
   reloadFirebaseUser,
   sendFirebaseVerificationEmail,
@@ -32,9 +33,16 @@ import { usePlatform } from '../context/PlatformContext';
 import { OrderRecord, PaymentRecord, SurpriseProject } from '../types';
 import { generateProjectShareUrl } from '../utils/storage';
 import { getCanonicalSpec, isCanonicalOccasionSlug } from '../utils/catalogLock';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { isValidPhone } from '../utils/validation';
 import { navigateTo } from '../utils/router';
 
 type DashTab = 'projects' | 'orders' | 'payments' | 'profile';
+
+interface FeedbackState {
+  type: 'success' | 'error';
+  text: string;
+}
 
 export function CustomerDashboard() {
   const {
@@ -47,27 +55,36 @@ export function CustomerDashboard() {
   } = usePlatform();
   const [activeTab, setActiveTab] = useState<DashTab>('projects');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [projectNotice, setProjectNotice] = useState<FeedbackState | null>(null);
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [projects, setProjects] = useState<SurpriseProject[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
+  const [confirmRegenId, setConfirmRegenId] = useState<string | null>(null);
 
   // Profile & password forms
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
-  const [profileMessage, setProfileMessage] = useState<string | null>(null);
+  const [profileFeedback, setProfileFeedback] = useState<FeedbackState | null>(null);
   const [linkingCloud, setLinkingCloud] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [pwSaving, setPwSaving] = useState(false);
-  const [pwMessage, setPwMessage] = useState<string | null>(null);
+  const [pwFeedback, setPwFeedback] = useState<FeedbackState | null>(null);
 
-  const fetchDashboard = useCallback(async () => {
+  const fetchDashboard = useCallback(async (isManualRefresh = false) => {
     if (sessionLoading) return;
+    if (isManualRefresh) setRefreshing(true);
     try {
       setError(null);
       const res = await api.getCustomerDashboard();
@@ -77,26 +94,31 @@ export function CustomerDashboard() {
       setProjects(res.projects || []);
       setFullName(res.user.fullName || '');
       setMobile(res.user.mobile || '');
+      setLoadFailed(false);
+      if (isManualRefresh) {
+        setProjectNotice({ type: 'success', text: 'Projects and order status refreshed.' });
+        setTimeout(() => setProjectNotice(null), 3000);
+      }
     } catch (err: any) {
-      const msg = String(err?.message || '').toLowerCase();
-      if (
-        msg.includes('authentication required') ||
-        msg.includes('unauthorized') ||
-        msg.includes('account not found') ||
-        msg.includes('401')
-      ) {
+      if (isAuthApiError(err)) {
         await logoutCustomer();
         navigateTo('/login', true);
         return;
       }
-      setError(err?.message || 'Session expired. Please log in again.');
+      if (!isManualRefresh) {
+        setLoadFailed(true);
+      }
+      setError(
+        err?.message || 'Unable to load your dashboard right now. Please try again.'
+      );
     } finally {
       setLoading(false);
+      if (isManualRefresh) setRefreshing(false);
     }
   }, [sessionLoading, setCustomerSession, logoutCustomer]);
 
   useEffect(() => {
-    fetchDashboard();
+    fetchDashboard(false);
   }, [fetchDashboard]);
 
   // Live Firestore order status updates when authenticated with Firebase Auth
@@ -116,9 +138,16 @@ export function CustomerDashboard() {
     return unsub;
   }, [firebaseAuthReady, firebaseUser?.uid, customerUser?.uid]);
 
-  const handleCopyShareLink = (project: SurpriseProject) => {
+  const handleCopyShareLink = async (project: SurpriseProject) => {
     const url = generateProjectShareUrl(project.shareId);
-    navigator.clipboard.writeText(url);
+    const ok = await copyTextToClipboard(url);
+    if (!ok) {
+      setProjectNotice({
+        type: 'error',
+        text: 'Clipboard copy is blocked here. Please select and copy the link manually.',
+      });
+      return;
+    }
     setCopiedId(project.id);
     setTimeout(() => setCopiedId(null), 2500);
   };
@@ -131,6 +160,9 @@ export function CustomerDashboard() {
   };
 
   const handleTogglePublic = async (project: SurpriseProject) => {
+    if (busyProjectId) return;
+    setBusyProjectId(project.id);
+    setProjectNotice(null);
     try {
       setError(null);
       const res = await api.saveCustomerProject(project.id, {
@@ -143,19 +175,24 @@ export function CustomerDashboard() {
           console.warn('Firestore visibility sync warning:', syncErr?.message || syncErr);
         });
       }
+      setProjectNotice({
+        type: 'success',
+        text: res.project.isPublic
+          ? 'Sharing link activated and live for your recipient.'
+          : 'Sharing link paused. Visitors will see a paused message until you reactivate it.',
+      });
     } catch (err: any) {
       setError(err?.message || 'Unable to update sharing link visibility.');
+    } finally {
+      setBusyProjectId(null);
     }
   };
 
   const handleRegenerateShare = async (project: SurpriseProject) => {
-    if (
-      !window.confirm(
-        'Generate a new sharing link? Your old sharing URL will immediately stop working.'
-      )
-    ) {
-      return;
-    }
+    if (busyProjectId) return;
+    setBusyProjectId(project.id);
+    setConfirmRegenId(null);
+    setProjectNotice(null);
     try {
       setError(null);
       const prevShareId = project.shareId;
@@ -168,26 +205,46 @@ export function CustomerDashboard() {
           }
         );
       }
+      setProjectNotice({
+        type: 'success',
+        text: 'New recipient share link generated. The previous link has been retired.',
+      });
     } catch (err: any) {
       setError(err?.message || 'Unable to regenerate sharing link.');
+    } finally {
+      setBusyProjectId(null);
     }
   };
 
   const handleProfileSave = async (e: FormEvent) => {
     e.preventDefault();
+    if (profileSaving) return;
+    setProfileFeedback(null);
+
+    if (fullName.trim().length < 2) {
+      setProfileFeedback({ type: 'error', text: 'Full name must be at least 2 characters.' });
+      return;
+    }
+    if (mobile.trim() && !isValidPhone(mobile)) {
+      setProfileFeedback({ type: 'error', text: 'Please enter a valid 8–15 digit mobile number.' });
+      return;
+    }
+
     setProfileSaving(true);
-    setProfileMessage(null);
     try {
-      const res = await api.updateCustomerProfile({ fullName, mobile });
+      const res = await api.updateCustomerProfile({
+        fullName: fullName.trim(),
+        mobile: mobile.trim(),
+      });
       setCustomerSession(getCustomerToken(), res.user);
       saveUserProfileToFirestore({
         ...res.user,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       }).catch(() => {});
-      setProfileMessage('Profile updated successfully.');
+      setProfileFeedback({ type: 'success', text: 'Profile updated successfully.' });
     } catch (err: any) {
-      setProfileMessage(err?.message || 'Could not update profile.');
+      setProfileFeedback({ type: 'error', text: err?.message || 'Could not update profile.' });
     } finally {
       setProfileSaving(false);
     }
@@ -195,46 +252,78 @@ export function CustomerDashboard() {
 
   const handlePasswordChange = async (e: FormEvent) => {
     e.preventDefault();
+    if (pwSaving) return;
+    setPwFeedback(null);
+
+    if (newPassword.trim().length < 6) {
+      setPwFeedback({
+        type: 'error',
+        text: 'New password must be at least 6 non-space characters.',
+      });
+      return;
+    }
+
     setPwSaving(true);
-    setPwMessage(null);
     try {
       const res = await api.changePassword(currentPassword, newPassword);
       if (firebaseUser) {
         await updateFirebasePassword(newPassword).catch(() => {});
       }
-      setPwMessage(res.message);
+      setPwFeedback({ type: 'success', text: res.message || 'Password updated successfully.' });
       setCurrentPassword('');
       setNewPassword('');
     } catch (err: any) {
-      setPwMessage(err?.message || 'Failed to change password.');
+      setPwFeedback({ type: 'error', text: err?.message || 'Failed to change password.' });
     } finally {
       setPwSaving(false);
     }
   };
 
   const handleLinkGoogleAccount = async () => {
+    if (linkingCloud) return;
     setLinkingCloud(true);
-    setProfileMessage(null);
+    setProfileFeedback(null);
+    setProjectNotice(null);
     try {
       const { idToken } = await signInWithGooglePopup();
       const linked = await api.firebaseLink(idToken);
       setCustomerSession(linked.token, linked.user);
-      await fetchDashboard();
-      setProfileMessage('Google Cloud Sync connected! Your projects & orders now sync in real time.');
+      await fetchDashboard(false);
+      setProfileFeedback({
+        type: 'success',
+        text: 'Google Cloud Sync connected! Your projects & orders now sync in real time.',
+      });
+      setProjectNotice({
+        type: 'success',
+        text: 'Google Cloud Sync connected!',
+      });
     } catch (err: any) {
-      setProfileMessage(err?.message || 'Unable to connect Google Cloud Sync.');
+      const msg = err?.message || 'Unable to connect Google Cloud Sync.';
+      setProfileFeedback({ type: 'error', text: msg });
+      setProjectNotice({ type: 'error', text: msg });
     } finally {
       setLinkingCloud(false);
     }
   };
 
   const handleResendVerification = async () => {
+    if (resendingVerification) return;
+    setResendingVerification(true);
+    setProfileFeedback(null);
     try {
       await sendFirebaseVerificationEmail();
       await reloadFirebaseUser();
-      setProfileMessage('Verification email sent. Check your inbox and click the verification link.');
+      setProfileFeedback({
+        type: 'success',
+        text: 'Verification email sent. Check your inbox and click the verification link.',
+      });
     } catch (err: any) {
-      setProfileMessage(err?.message || 'Could not send verification email.');
+      setProfileFeedback({
+        type: 'error',
+        text: err?.message || 'Could not send verification email.',
+      });
+    } finally {
+      setResendingVerification(false);
     }
   };
 
@@ -337,14 +426,57 @@ export function CustomerDashboard() {
 
         {/* Main Panel */}
         <section className="lg:col-span-9 space-y-6 min-w-0">
-          {error && (
-            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800">
-              {error}
+          {error && !loadFailed && (
+            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800 flex flex-wrap items-center justify-between gap-3">
+              <span>{error}</span>
+              <button
+                type="button"
+                disabled={refreshing}
+                onClick={() => fetchDashboard(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>Retry</span>
+              </button>
             </div>
           )}
 
           {loading ? (
             <div className="h-64 rounded-2xl border border-stone-200 bg-white animate-pulse" />
+          ) : loadFailed ? (
+            <div className="rounded-2xl border border-rose-200 bg-white p-8 sm:p-10 text-center space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center mx-auto">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="font-serif-romantic text-2xl font-bold text-stone-950">
+                  Could not load your dashboard
+                </h2>
+                <p className="text-sm text-stone-600 max-w-md mx-auto">
+                  {error || 'Please check your connection and try again.'}
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoading(true);
+                    fetchDashboard(false);
+                  }}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Try Again</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/login')}
+                  className="px-5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 text-stone-700 hover:bg-stone-50 text-sm font-semibold cursor-pointer"
+                >
+                  Go to Login
+                </button>
+              </div>
+            </div>
           ) : (
             <>
               {/* TAB: PROJECTS */}
@@ -361,13 +493,26 @@ export function CustomerDashboard() {
                     </div>
                     <button
                       type="button"
-                      onClick={fetchDashboard}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
+                      disabled={refreshing}
+                      onClick={() => fetchDashboard(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 disabled:opacity-50 text-xs font-semibold text-stone-700 cursor-pointer"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Refresh</span>
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                      <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
                     </button>
                   </div>
+
+                  {projectNotice && (
+                    <div
+                      className={`p-3.5 rounded-xl border text-xs font-medium ${
+                        projectNotice.type === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      {projectNotice.text}
+                    </div>
+                  )}
 
                   {(!firebaseUser || firebaseUser.uid !== customerUser?.uid) && (
                     <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
@@ -503,21 +648,49 @@ export function CustomerDashboard() {
                                 <button
                                   type="button"
                                   onClick={() => handleTogglePublic(project)}
-                                  disabled={!project.isActive}
+                                  disabled={!project.isActive || busyProjectId === project.id}
                                   className="inline-flex items-center gap-1.5 py-1 text-stone-600 hover:text-stone-950 font-semibold cursor-pointer disabled:opacity-50"
                                 >
                                   <Power className="w-3.5 h-3.5" />
-                                  <span>{project.isPublic ? 'Pause / Deactivate Link' : 'Activate Sharing Link'}</span>
+                                  <span>
+                                    {busyProjectId === project.id
+                                      ? 'Updating...'
+                                      : project.isPublic
+                                      ? 'Pause / Deactivate Link'
+                                      : 'Activate Sharing Link'}
+                                  </span>
                                 </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() => handleRegenerateShare(project)}
-                                  className="inline-flex items-center gap-1.5 py-1 text-stone-600 hover:text-rose-700 font-semibold cursor-pointer"
-                                >
-                                  <RefreshCw className="w-3.5 h-3.5" />
-                                  <span>Regenerate Link ID</span>
-                                </button>
+                                {confirmRegenId === project.id ? (
+                                  <span className="inline-flex items-center gap-2 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg">
+                                    <span className="text-rose-800 font-semibold">Retire old URL?</span>
+                                    <button
+                                      type="button"
+                                      disabled={busyProjectId === project.id}
+                                      onClick={() => handleRegenerateShare(project)}
+                                      className="px-2 py-0.5 rounded bg-rose-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmRegenId(null)}
+                                      className="px-2 py-0.5 rounded border border-stone-300 bg-white text-stone-700 font-semibold cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busyProjectId === project.id}
+                                    onClick={() => setConfirmRegenId(project.id)}
+                                    className="inline-flex items-center gap-1.5 py-1 text-stone-600 hover:text-rose-700 font-semibold cursor-pointer disabled:opacity-50"
+                                  >
+                                    <RefreshCw className="w-3.5 h-3.5" />
+                                    <span>Regenerate Link ID</span>
+                                  </button>
+                                )}
                               </div>
 
                               <span className="text-stone-400 tabular-nums">
@@ -691,15 +864,21 @@ export function CustomerDashboard() {
                         className="w-full px-3.5 py-2.5 rounded-xl border border-stone-200 bg-stone-50 text-sm text-stone-500"
                       />
                     </div>
-                    {profileMessage && (
-                      <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-800">
-                        {profileMessage}
+                    {profileFeedback && (
+                      <div
+                        className={`p-3 rounded-xl border text-xs font-medium ${
+                          profileFeedback.type === 'success'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : 'bg-rose-50 border-rose-200 text-rose-800'
+                        }`}
+                      >
+                        {profileFeedback.text}
                       </div>
                     )}
                     <button
                       type="submit"
                       disabled={profileSaving}
-                      className="w-full min-h-[44px] py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-sm font-semibold cursor-pointer"
+                      className="w-full min-h-[44px] py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
                     >
                       {profileSaving ? 'Saving...' : 'Update Profile'}
                     </button>
@@ -719,37 +898,62 @@ export function CustomerDashboard() {
                       <label className="block text-xs font-semibold text-stone-700 mb-1">
                         Current Password
                       </label>
-                      <input
-                        type="password"
-                        required
-                        value={currentPassword}
-                        onChange={(e) => setCurrentPassword(e.target.value)}
-                        placeholder="Leave blank if Google-only account"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
-                      />
+                      <div className="relative">
+                        <input
+                          type={showCurrentPassword ? 'text' : 'password'}
+                          value={currentPassword}
+                          onChange={(e) => setCurrentPassword(e.target.value)}
+                          placeholder="Leave blank if Google-only account"
+                          className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          aria-label={showCurrentPassword ? 'Hide password' : 'Show password'}
+                          onClick={() => setShowCurrentPassword((prev) => !prev)}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-stone-400 hover:text-stone-700 cursor-pointer"
+                        >
+                          {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-stone-700 mb-1">
                         New Password (min 6 characters)
                       </label>
-                      <input
-                        type="password"
-                        required
-                        minLength={6}
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
-                      />
+                      <div className="relative">
+                        <input
+                          type={showNewPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                          onClick={() => setShowNewPassword((prev) => !prev)}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-stone-400 hover:text-stone-700 cursor-pointer"
+                        >
+                          {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
                     </div>
-                    {pwMessage && (
-                      <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-800">
-                        {pwMessage}
+                    {pwFeedback && (
+                      <div
+                        className={`p-3 rounded-xl border text-xs font-medium ${
+                          pwFeedback.type === 'success'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : 'bg-rose-50 border-rose-200 text-rose-800'
+                        }`}
+                      >
+                        {pwFeedback.text}
                       </div>
                     )}
                     <button
                       type="submit"
                       disabled={pwSaving}
-                      className="w-full py-2.5 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer"
+                      className="w-full min-h-[44px] py-2.5 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
                     >
                       {pwSaving ? 'Updating Password...' : 'Change Password'}
                     </button>
@@ -772,10 +976,11 @@ export function CustomerDashboard() {
                       {firebaseUser && firebaseUser.uid === customerUser?.uid && !firebaseUser.emailVerified && (
                         <button
                           type="button"
+                          disabled={resendingVerification}
                           onClick={handleResendVerification}
-                          className="px-4 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold cursor-pointer"
+                          className="px-4 py-2 rounded-xl border border-amber-300 bg-amber-50 disabled:opacity-50 text-amber-900 text-xs font-semibold cursor-pointer"
                         >
-                          Send Verification Email
+                          {resendingVerification ? 'Sending...' : 'Send Verification Email'}
                         </button>
                       )}
                       {(!firebaseUser || firebaseUser.uid !== customerUser?.uid) && (
@@ -783,7 +988,7 @@ export function CustomerDashboard() {
                           type="button"
                           disabled={linkingCloud}
                           onClick={handleLinkGoogleAccount}
-                          className="px-4 py-2 rounded-xl border border-stone-300 hover:bg-stone-50 text-stone-800 text-xs font-semibold cursor-pointer"
+                          className="px-4 py-2 rounded-xl border border-stone-300 hover:bg-stone-50 disabled:opacity-50 text-stone-800 text-xs font-semibold cursor-pointer"
                         >
                           {linkingCloud ? 'Linking...' : 'Connect Google Cloud Sync'}
                         </button>

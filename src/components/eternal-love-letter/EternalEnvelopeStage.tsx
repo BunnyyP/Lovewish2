@@ -24,6 +24,8 @@ export function EternalEnvelopeStage({
   const [stage, setStage] = useState<'sealed' | 'cracking' | 'emerging'>('sealed');
   const [introSecondsLeft, setIntroSecondsLeft] = useState<number | null>(null);
   const timerRef = useRef<number | null>(null);
+  const emergeTimerRef = useRef<number | null>(null);
+  const autoAdvanceTimerRef = useRef<number | null>(null);
   const completedRef = useRef(false);
 
   const exp = config.experience || {};
@@ -32,6 +34,8 @@ export function EternalEnvelopeStage({
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (emergeTimerRef.current) clearTimeout(emergeTimerRef.current);
+      if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
     };
   }, []);
 
@@ -39,6 +43,8 @@ export function EternalEnvelopeStage({
     if (completedRef.current) return;
     completedRef.current = true;
     if (timerRef.current) clearInterval(timerRef.current);
+    if (emergeTimerRef.current) clearTimeout(emergeTimerRef.current);
+    if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
     sound.stopIntroMusic();
     onEnterExperience(withMusic);
   };
@@ -51,7 +57,8 @@ export function EternalEnvelopeStage({
     sound.playWaxSealCrack();
     fireMultiColorConfetti(['#881337', '#be123c', '#d4af37', '#fda4af']);
 
-    setTimeout(() => {
+    if (emergeTimerRef.current) clearTimeout(emergeTimerRef.current);
+    emergeTimerRef.current = window.setTimeout(() => {
       setStage('emerging');
     }, 520);
 
@@ -90,7 +97,8 @@ export function EternalEnvelopeStage({
       );
     } else {
       sound.playSparkleChime();
-      setTimeout(() => {
+      if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = window.setTimeout(() => {
         finishOpening(true);
       }, 2100);
     }
@@ -99,6 +107,8 @@ export function EternalEnvelopeStage({
   const handleReplay = () => {
     completedRef.current = false;
     if (timerRef.current) clearInterval(timerRef.current);
+    if (emergeTimerRef.current) clearTimeout(emergeTimerRef.current);
+    if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
     sound.stopIntroMusic();
     setIntroSecondsLeft(null);
     setStage('sealed');

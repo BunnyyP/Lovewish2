@@ -57,6 +57,7 @@ import { ENTRANCE_STYLES_CATALOG } from './EnvelopeIntro';
 import { PHOTO_MODES_CATALOG } from './MemoryPolaroids';
 import { VoiceNoteRecorderControl } from './VoiceNoteStudio';
 import { sound } from '../utils/audio';
+import { validateFileUpload } from '../utils/validation';
 
 export const DEFAULT_EXPERIENCE_SECTION_ORDER: ExperienceSectionId[] = [
   'hero-letter',
@@ -1457,8 +1458,9 @@ export function CinematicEngineSettingsCard({
 
   const handleVideoFile = async (file: File) => {
     setVideoNotice(null);
-    if (file.size > 15 * 1024 * 1024) {
-      setVideoNotice('Please choose an MP4/WebM loop under 15 MB or paste a direct video URL.');
+    const check = validateFileUpload(file, { accept: 'video', maxBytes: 15 * 1024 * 1024 });
+    if (!check.valid) {
+      setVideoNotice(check.error || 'Please choose an MP4/WebM loop under 15 MB or paste a direct video URL.');
       return;
     }
     setUploadingVideo(true);
@@ -1578,6 +1580,7 @@ export function CinematicEngineSettingsCard({
                 disabled={uploadingVideo}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
+                  e.currentTarget.value = '';
                   if (f) handleVideoFile(f);
                 }}
               />
@@ -1952,9 +1955,16 @@ export function AnniversaryExperienceStudioPanel({
 }: CategoryStudioPanelProps) {
   const exp = formData.experience || {};
   const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [timelineUploadError, setTimelineUploadError] = useState<string | null>(null);
   const timeline = exp.journeyTimeline || [];
 
   const handleTimelinePhoto = async (idx: number, file: File) => {
+    setTimelineUploadError(null);
+    const check = validateFileUpload(file, { accept: 'image', maxBytes: 15 * 1024 * 1024 });
+    if (!check.valid) {
+      setTimelineUploadError(check.error || 'Please select a valid image under 15 MB.');
+      return;
+    }
     const itemId = timeline[idx]?.id || String(idx);
     setUploadingId(itemId);
     try {
@@ -1978,6 +1988,8 @@ export function AnniversaryExperienceStudioPanel({
         setFormData(updateExp(formData, { journeyTimeline: next }));
       }
       sound.playSparkleChime();
+    } catch {
+      setTimelineUploadError('Could not process that chapter photo. Try a smaller JPG/PNG.');
     } finally {
       setUploadingId(null);
     }
@@ -2133,6 +2145,12 @@ export function AnniversaryExperienceStudioPanel({
           </button>
         </div>
 
+        {timelineUploadError && (
+          <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-medium">
+            {timelineUploadError}
+          </div>
+        )}
+
         <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
           {timeline.map((item, idx) => (
             <div
@@ -2221,6 +2239,7 @@ export function AnniversaryExperienceStudioPanel({
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
+                      e.currentTarget.value = '';
                       if (f) handleTimelinePhoto(idx, f);
                     }}
                   />

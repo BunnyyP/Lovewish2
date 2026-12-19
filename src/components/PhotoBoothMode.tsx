@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Camera, Download, Sparkles, UploadCloud, Video, RefreshCw } from 'lucide-react';
 import { BirthdayConfig } from '../types';
 import { getThemeStyles } from '../utils/themeStyles';
 import { sound } from '../utils/audio';
 import { fireHeartConfetti } from '../utils/confetti';
+import { validateFileUpload } from '../utils/validation';
 
 interface PhotoBoothModeProps {
   config: BirthdayConfig;
@@ -19,9 +20,11 @@ export function PhotoBoothMode({
   const themeStyles = getThemeStyles(config.theme);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [composing, setComposing] = useState(false);
   const [frames, setFrames] = useState<string[]>(() =>
     config.polaroids.slice(0, 4).map((p) => p.url).filter(Boolean)
   );
@@ -36,8 +39,20 @@ export function PhotoBoothMode({
     setCameraActive(false);
   };
 
+  useEffect(() => {
+    return () => {
+      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
+
   const startCamera = async () => {
     setCameraError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Camera access is not supported in this browser. Upload 4 photos below instead.');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
@@ -74,10 +89,12 @@ export function PhotoBoothMode({
     if (!cameraActive || countdown !== null) return;
     setCountdown(3);
     let c = 3;
-    const tid = window.setInterval(() => {
+    if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+    countdownTimerRef.current = window.setInterval(() => {
       c -= 1;
       if (c <= 0) {
-        clearInterval(tid);
+        if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+        countdownTimerRef.current = null;
         setCountdown(null);
         captureSingleFrame();
       } else {
@@ -87,13 +104,21 @@ export function PhotoBoothMode({
   };
 
   const generateStrip = async () => {
-    if (frames.length === 0) return;
-    const width = 420;
-    const frameH = 260;
-    const pad = 22;
-    const footerH = 84;
-    const count = Math.min(4, frames.length);
-    const height = pad + count * (frameH + 14) + footerH;
+    if (composing) return;
+    const validFrames = frames.filter(Boolean);
+    if (validFrames.length === 0) {
+      setCameraError('Please capture or upload at least 1 photo before composing a strip.');
+      return;
+    }
+    setCameraError('');
+    setComposing(true);
+    try {
+      const width = 420;
+      const frameH = 260;
+      const pad = 22;
+      const footerH = 84;
+      const count = Math.min(4, validFrames.length);
+      const height = pad + count * (frameH + 14) + footerH;
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -115,7 +140,7 @@ export function PhotoBoothMode({
       await new Promise<void>((resolve) => {
         img.onload = () => resolve();
         img.onerror = () => resolve();
-        img.src = frames[i];
+        img.src = validFrames[i];
       });
       if (img.naturalWidth > 0) {
         ctx.drawImage(img, pad, y, width - pad * 2, frameH);
@@ -128,7 +153,7 @@ export function PhotoBoothMode({
     ctx.fillStyle = themeStyles.isDark ? '#ffe4e6' : '#881337';
     ctx.font = 'bold 20px "Playfair Display", Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText(stripCaption, width / 2, height - 42);
+    ctx.fillText(stripCaption.trim() || `${config.recipientName} & ${config.senderName}`, width / 2, height - 42);
     ctx.font = '12px "Plus Jakarta Sans", sans-serif';
     ctx.fillText(`Crafted on LoveWish • ${new Date().toLocaleDateString()}`, width / 2, height - 20);
 
@@ -140,9 +165,12 @@ export function PhotoBoothMode({
       onSavePhotoBoothStrip({
         id: `strip_${Date.now()}`,
         url: out,
-        caption: stripCaption,
+        caption: stripCaption.trim() || `${config.recipientName} & ${config.senderName}`,
         createdAt: new Date().toISOString(),
       });
+    }
+    } finally {
+      setComposing(false);
     }
   };
 
@@ -206,7 +234,7 @@ export function PhotoBoothMode({
           {[0, 1, 2, 3].map((slot) => (
             <div key={slot} className={`aspect-[4/3] rounded-xl overflow-hidden border ${themeStyles.cardBorder} relative bg-stone-900/20 flex items-center justify-center`}>
               {frames[slot] ? (
-                <img src={frames[slot]} alt={`Frame ${slot + 1}`} className="w-full h-full object-cover" />
+                <img loading="lazy" decoding="async" src={frames[slot]} alt={`Frame ${slot + 1}`} className="w-full h-full object-cover" />
               ) : (
                 <span className="text-xs opacity-60">Slot {slot + 1}</span>
               )}
@@ -219,8 +247,16 @@ export function PhotoBoothMode({
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
+                    e.currentTarget.value = '';
                     if (!f) return;
+                    const validation = validateFileUpload(f, { accept: 'image', maxBytes: 15 * 1024 * 1024 });
+                    if (!validation.valid) {
+                      setCameraError(validation.error || 'Invalid image file.');
+                      return;
+                    }
+                    setCameraError('');
                     const r = new FileReader();
+                    r.onerror = () => setCameraError('Could not read selected image file.');
                     r.onload = () => {
                       const next = [...frames];
                       next[slot] = r.result as string;
@@ -244,10 +280,11 @@ export function PhotoBoothMode({
           />
           <button
             type="button"
+            disabled={composing}
             onClick={generateStrip}
-            className={`inline-flex items-center gap-2 px-5 py-2.5 ${themeStyles.buttonShapeClass} bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-sm font-semibold shadow-md cursor-pointer min-h-[44px] shrink-0`}
+            className={`inline-flex items-center gap-2 px-5 py-2.5 ${themeStyles.buttonShapeClass} bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-sm font-semibold shadow-md cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed min-h-[44px] shrink-0`}
           >
-            <Sparkles className="w-4 h-4" /> Compose Photo Strip
+            <Sparkles className="w-4 h-4" /> {composing ? 'Composing...' : 'Compose Photo Strip'}
           </button>
           <button
             type="button"
@@ -264,6 +301,8 @@ export function PhotoBoothMode({
         {stripPreviewUrl && (
           <div className="pt-4 flex flex-col items-center gap-3">
             <img
+              loading="lazy"
+              decoding="async"
               src={stripPreviewUrl}
               alt="Composed LoveWish Photo Strip"
               className="max-w-[260px] rounded-xl shadow-2xl border border-rose-300"

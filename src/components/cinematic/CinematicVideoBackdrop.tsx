@@ -9,6 +9,14 @@ export const CATEGORY_CINEMATIC_VIDEOS: Record<CanonicalOccasionSlug, string> = 
   proposal: '/videos/proposal-starlight.mp4',
 };
 
+const RAIN_DROPS = [
+  { left: '12%', delay: '0s', duration: '4.4s', height: '72px' },
+  { left: '28%', delay: '1.3s', duration: '5.1s', height: '58px' },
+  { left: '47%', delay: '0.6s', duration: '4.6s', height: '84px' },
+  { left: '66%', delay: '2.1s', duration: '5.3s', height: '64px' },
+  { left: '83%', delay: '0.9s', duration: '4.9s', height: '76px' },
+] as const;
+
 export interface CinematicVideoBackdropProps {
   category: CanonicalOccasionSlug;
   customVideoUrl?: string;
@@ -44,9 +52,9 @@ export const CinematicVideoBackdrop: React.FC<CinematicVideoBackdropProps> = ({
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const parallaxRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoFailed, setVideoFailed] = useState(false);
-  const [parallax, setParallax] = useState({ x: 0, y: 0 });
   const [reducedMotion, setReducedMotion] = useState(false);
 
   const src = useMemo(() => resolveVideoSrc(category, customVideoUrl), [category, customVideoUrl]);
@@ -113,9 +121,14 @@ export const CinematicVideoBackdrop: React.FC<CinematicVideoBackdropProps> = ({
     };
   }, [enabled, videoFailed, category, reducedMotion, src]);
 
-  // Subtle GPU-composited pointer parallax (desktop/pointer devices)
+  // Subtle GPU-composited pointer parallax (desktop/pointer devices, zero React re-renders)
   useEffect(() => {
-    if (!enabled || reducedMotion) return;
+    if (!enabled || reducedMotion) {
+      if (parallaxRef.current) {
+        parallaxRef.current.style.transform = 'none';
+      }
+      return;
+    }
     let raf = 0;
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
@@ -123,7 +136,9 @@ export const CinematicVideoBackdrop: React.FC<CinematicVideoBackdropProps> = ({
       const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 10;
       if (raf) cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
-        setParallax({ x: -nx, y: -ny });
+        if (parallaxRef.current) {
+          parallaxRef.current.style.transform = `translate3d(${(-nx).toFixed(1)}px, ${(-ny).toFixed(1)}px, 0) scale(1.06)`;
+        }
       });
     };
     window.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -143,14 +158,6 @@ export const CinematicVideoBackdrop: React.FC<CinematicVideoBackdropProps> = ({
       ? 'opacity-36'
       : 'opacity-22';
 
-  const rainDrops = [
-    { left: '12%', delay: '0s', duration: '4.4s', height: '72px' },
-    { left: '28%', delay: '1.3s', duration: '5.1s', height: '58px' },
-    { left: '47%', delay: '0.6s', duration: '4.6s', height: '84px' },
-    { left: '66%', delay: '2.1s', duration: '5.3s', height: '64px' },
-    { left: '83%', delay: '0.9s', duration: '4.9s', height: '76px' },
-  ];
-
   if (!enabled) return null;
 
   return (
@@ -161,11 +168,10 @@ export const CinematicVideoBackdrop: React.FC<CinematicVideoBackdropProps> = ({
     >
       {/* LAYER 1: Live Muted Cinematic Video Loop (with graceful Ken Burns poster fallback) */}
       <div
+        ref={parallaxRef}
         className="absolute inset-[-3%] transition-transform duration-500 ease-out will-change-transform"
         style={{
-          transform: reducedMotion
-            ? 'none'
-            : `translate3d(${parallax.x.toFixed(1)}px, ${parallax.y.toFixed(1)}px, 0) scale(1.06)`,
+          transform: reducedMotion ? 'none' : 'translate3d(0px, 0px, 0) scale(1.06)',
         }}
       >
         {!videoFailed ? (
@@ -186,6 +192,7 @@ export const CinematicVideoBackdrop: React.FC<CinematicVideoBackdropProps> = ({
           <img
             src={poster}
             alt=""
+            decoding="async"
             className={`w-full h-full object-cover lw-kenburns-slow ${mediaOpacityClass}`}
           />
         )}
@@ -231,7 +238,7 @@ export const CinematicVideoBackdrop: React.FC<CinematicVideoBackdropProps> = ({
           {/* Subtle atmospheric rain-on-glass highlight streaks */}
           {!reducedMotion && (
             <div className="absolute inset-0 overflow-hidden opacity-45">
-              {rainDrops.map((drop, idx) => (
+              {RAIN_DROPS.map((drop, idx) => (
                 <span
                   key={idx}
                   className="lw-rain-streak absolute top-0 w-[1.5px] rounded-full"

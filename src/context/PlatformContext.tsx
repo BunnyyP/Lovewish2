@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useMemo, useRef } from 'react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { AuthSessionUser, CategoryItem, PackagePlan, PlatformSettings } from '../types';
 import { api, setAdminToken, setCustomerToken } from '../services/apiClient';
@@ -22,6 +22,7 @@ interface PlatformContextValue {
   packages: PackagePlan[];
   settings: PlatformSettings | null;
   bootstrapLoading: boolean;
+  bootstrapError: string | null;
   sessionLoading: boolean;
   firebaseUser: FirebaseUser | null;
   firebaseAuthReady: boolean;
@@ -88,6 +89,7 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
   const [packages, setPackages] = useState<PackagePlan[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [bootstrapLoading, setBootstrapLoading] = useState(true);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [customerUser, setCustomerUser] = useState<AuthSessionUser | null>(null);
   const [adminUser, setAdminUser] = useState<AuthSessionUser | null>(null);
@@ -96,10 +98,15 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
   const lastBootstrapFetchRef = useRef<number>(0);
 
   const refreshBootstrap = useCallback(async () => {
+    setBootstrapError(null);
     try {
       lastBootstrapFetchRef.current = Date.now();
+      let apiErrorMessage: string | null = null;
       const [apiRes, fsCategories, fsPackages, fsSettings] = await Promise.all([
-        api.getBootstrap().catch(() => null),
+        api.getBootstrap().catch((err) => {
+          apiErrorMessage = err instanceof Error ? err.message : String(err);
+          return null;
+        }),
         fetchCategoriesFromFirestore().catch(() => [] as CategoryItem[]),
         fetchPackagesFromFirestore().catch(() => [] as PackagePlan[]),
         fetchPlatformSettingsFromFirestore().catch(() => null),
@@ -133,11 +140,27 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
       if (freshestSettings) {
         setSettings((prev) => {
           const newest = pickFresherTimestamped(prev, freshestSettings);
-          return newest ? { ...(prev || ({} as PlatformSettings)), ...newest } : freshestSettings;
+          if (!newest) return prev ?? freshestSettings;
+          const next = { ...(prev || ({} as PlatformSettings)), ...newest };
+          if (prev && JSON.stringify(prev) === JSON.stringify(next)) {
+            return prev;
+          }
+          return next;
         });
       }
-    } catch (err) {
+
+      if (!apiRes && mergedCats.length === 0 && mergedPkgs.length === 0) {
+        setBootstrapError(
+          apiErrorMessage ||
+            'Unable to load LoveWish catalog right now. Please check your connection and try again.'
+        );
+      }
+    } catch (err: any) {
       console.warn('Bootstrap load issue:', err);
+      setBootstrapError(
+        err?.message ||
+          'Unable to load LoveWish catalog right now. Please check your connection and try again.'
+      );
     } finally {
       setBootstrapLoading(false);
     }
@@ -173,7 +196,11 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
         if (incomingMs > 0 && currentMs > 0 && incomingMs < currentMs) {
           return prev;
         }
-        return { ...prev, ...fsSettings };
+        const next = { ...prev, ...fsSettings };
+        if (JSON.stringify(prev) === JSON.stringify(next)) {
+          return prev;
+        }
+        return next;
       });
     });
 
@@ -219,26 +246,47 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
     await signOutFirebase().catch(() => {});
   }, []);
 
+  const contextValue = useMemo<PlatformContextValue>(
+    () => ({
+      categories,
+      packages,
+      settings,
+      bootstrapLoading,
+      bootstrapError,
+      sessionLoading,
+      firebaseUser,
+      firebaseAuthReady,
+      refreshBootstrap,
+      refreshSession,
+      customerUser,
+      adminUser,
+      setCustomerSession,
+      setAdminSession,
+      logoutCustomer,
+      logoutAdmin,
+    }),
+    [
+      categories,
+      packages,
+      settings,
+      bootstrapLoading,
+      bootstrapError,
+      sessionLoading,
+      firebaseUser,
+      firebaseAuthReady,
+      refreshBootstrap,
+      refreshSession,
+      customerUser,
+      adminUser,
+      setCustomerSession,
+      setAdminSession,
+      logoutCustomer,
+      logoutAdmin,
+    ]
+  );
+
   return (
-    <PlatformContext.Provider
-      value={{
-        categories,
-        packages,
-        settings,
-        bootstrapLoading,
-        sessionLoading,
-        firebaseUser,
-        firebaseAuthReady,
-        refreshBootstrap,
-        refreshSession,
-        customerUser,
-        adminUser,
-        setCustomerSession,
-        setAdminSession,
-        logoutCustomer,
-        logoutAdmin,
-      }}
-    >
+    <PlatformContext.Provider value={contextValue}>
       {children}
     </PlatformContext.Provider>
   );

@@ -21,10 +21,26 @@ import { GiftBoxReveal } from './GiftBoxReveal';
 import { AudioController } from './AudioController';
 import { RomanticSensualOverlay } from './RomanticSensualOverlay';
 import { VinylVoiceNotePlayer } from './VoiceNoteStudio';
-import { EternalLoveLetterExperience } from './eternal-love-letter/EternalLoveLetterExperience';
-import { CelebrationBirthdayExperience } from './experiences/CelebrationBirthdayExperience';
-import { OurForeverStoryExperience } from './experiences/OurForeverStoryExperience';
-import { TheBigQuestionExperience } from './experiences/TheBigQuestionExperience';
+const EternalLoveLetterExperience = lazy(() =>
+  import('./eternal-love-letter/EternalLoveLetterExperience').then((m) => ({
+    default: m.EternalLoveLetterExperience,
+  }))
+);
+const CelebrationBirthdayExperience = lazy(() =>
+  import('./experiences/CelebrationBirthdayExperience').then((m) => ({
+    default: m.CelebrationBirthdayExperience,
+  }))
+);
+const OurForeverStoryExperience = lazy(() =>
+  import('./experiences/OurForeverStoryExperience').then((m) => ({
+    default: m.OurForeverStoryExperience,
+  }))
+);
+const TheBigQuestionExperience = lazy(() =>
+  import('./experiences/TheBigQuestionExperience').then((m) => ({
+    default: m.TheBigQuestionExperience,
+  }))
+);
 import {
   BirthdayChapterExperience,
   BirthdayChapterId,
@@ -133,9 +149,10 @@ export function SurpriseExperienceViewer({
   const exp = hydratedConfig.experience;
 
   useEffect(() => {
+    if (!shareId) return;
     const prefix = (hydratedConfig.occasionHeadlinePrefix || 'Special Surprise').replace(/,+$/, '');
-    document.title = `${prefix} ${hydratedConfig.recipientName} ✨ LoveWish`;
-  }, [hydratedConfig.occasionHeadlinePrefix, hydratedConfig.recipientName]);
+    document.title = `${prefix} ${hydratedConfig.recipientName} ✨ Lovewish`;
+  }, [shareId, hydratedConfig.occasionHeadlinePrefix, hydratedConfig.recipientName]);
 
   useEffect(() => {
     if (hydratedConfig.siteLockEnabled === false) {
@@ -464,46 +481,59 @@ export function SurpriseExperienceViewer({
               )}
             </div>
           </div>
-        ) : isBirthdayFilm ? (
-          <CelebrationBirthdayExperience
-            config={hydratedConfig}
-            readOnlyRecipient={readOnlyRecipient}
-            shareId={shareId}
-            onUpdateCoupons={onUpdateCoupons}
-            onSaveWish={onSaveWish}
-            onSavePhotoBoothStrip={readOnlyRecipient ? undefined : onSavePhotoBoothStrip}
-            onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
-            previewSkipIntro={Boolean(topBannerLabel && !readOnlyRecipient)}
-          />
-        ) : resolvedTheme === 'eternal-love-letter' ? (
-          <EternalLoveLetterExperience
-            config={hydratedConfig}
-            readOnlyRecipient={readOnlyRecipient}
-            shareId={shareId}
-            onSavePhotoBoothStrip={readOnlyRecipient ? undefined : onSavePhotoBoothStrip}
-            onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
-            previewSkipEnvelope={Boolean(topBannerLabel && !readOnlyRecipient)}
-          />
-        ) : resolvedTheme === 'our-forever-story' ? (
-          <OurForeverStoryExperience
-            config={hydratedConfig}
-            readOnlyRecipient={readOnlyRecipient}
-            shareId={shareId}
-            onUpdateCoupons={onUpdateCoupons}
-            onSavePhotoBoothStrip={readOnlyRecipient ? undefined : onSavePhotoBoothStrip}
-            onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
-            previewSkipIntro={Boolean(topBannerLabel && !readOnlyRecipient)}
-          />
         ) : (
-          <TheBigQuestionExperience
-            config={hydratedConfig}
-            readOnlyRecipient={readOnlyRecipient}
-            shareId={shareId}
-            onSavePhotoBoothStrip={readOnlyRecipient ? undefined : onSavePhotoBoothStrip}
-            onAnswerProposal={onAnswerProposal}
-            onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
-            previewSkipIntro={Boolean(topBannerLabel && !readOnlyRecipient)}
-          />
+          <Suspense
+            fallback={
+              <div className="min-h-screen flex items-center justify-center p-6">
+                <div className="flex flex-col items-center gap-3 text-center">
+                  <div className="w-8 h-8 rounded-full border-2 border-rose-200 border-t-rose-600 animate-spin" />
+                  <p className="text-xs font-medium opacity-75">Preparing your surprise...</p>
+                </div>
+              </div>
+            }
+          >
+            {isBirthdayFilm ? (
+              <CelebrationBirthdayExperience
+                config={hydratedConfig}
+                readOnlyRecipient={readOnlyRecipient}
+                shareId={shareId}
+                onUpdateCoupons={onUpdateCoupons}
+                onSaveWish={onSaveWish}
+                onSavePhotoBoothStrip={readOnlyRecipient ? undefined : onSavePhotoBoothStrip}
+                onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+                previewSkipIntro={Boolean(topBannerLabel && !readOnlyRecipient)}
+              />
+            ) : resolvedTheme === 'eternal-love-letter' ? (
+              <EternalLoveLetterExperience
+                config={hydratedConfig}
+                readOnlyRecipient={readOnlyRecipient}
+                shareId={shareId}
+                onSavePhotoBoothStrip={readOnlyRecipient ? undefined : onSavePhotoBoothStrip}
+                onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+                previewSkipEnvelope={Boolean(topBannerLabel && !readOnlyRecipient)}
+              />
+            ) : resolvedTheme === 'our-forever-story' ? (
+              <OurForeverStoryExperience
+                config={hydratedConfig}
+                readOnlyRecipient={readOnlyRecipient}
+                shareId={shareId}
+                onUpdateCoupons={onUpdateCoupons}
+                onSavePhotoBoothStrip={readOnlyRecipient ? undefined : onSavePhotoBoothStrip}
+                onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+                previewSkipIntro={Boolean(topBannerLabel && !readOnlyRecipient)}
+              />
+            ) : (
+              <TheBigQuestionExperience
+                config={hydratedConfig}
+                readOnlyRecipient={readOnlyRecipient}
+                shareId={shareId}
+                onSavePhotoBoothStrip={readOnlyRecipient ? undefined : onSavePhotoBoothStrip}
+                onAnswerProposal={onAnswerProposal}
+                onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+                previewSkipIntro={Boolean(topBannerLabel && !readOnlyRecipient)}
+              />
+            )}
+          </Suspense>
         )}
 
         {resolvedTheme === 'eternal-love-letter' &&

@@ -4,6 +4,13 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import { createServer as createViteServer } from "vite";
+import {
+  buildJsonLdForRoute,
+  getRouteSeoMeta,
+  normalizeSeoPathname,
+  OG_IMAGE_PATH,
+  SITEMAP_PUBLIC_PATHS,
+} from "./src/utils/seo";
 
 // Load Firebase client config (non-secret public config used for Identity Toolkit & public Firestore REST reads)
 const FIREBASE_CONFIG_PATH = path.join(process.cwd(), "firebase-applet-config.json");
@@ -292,16 +299,47 @@ function sanitizeSafeUrl(url: unknown): string {
   if (typeof url !== "string") return "";
   const trimmed = url.trim();
   if (!trimmed) return "";
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
+    lower.startsWith("data:text/html") ||
+    lower.startsWith("data:image/svg+xml")
+  ) {
+    return "";
+  }
   if (
     trimmed.startsWith("/api/media/") ||
     trimmed.startsWith("https://") ||
     trimmed.startsWith("http://") ||
-    trimmed.startsWith("data:image/") ||
+    lower.startsWith("data:image/") ||
+    lower.startsWith("data:audio/") ||
+    lower.startsWith("data:video/") ||
     trimmed.startsWith("default:")
   ) {
     return trimmed;
   }
   return "";
+}
+
+function sanitizeConfigUrlsDeep(value: any, keyName = ""): any {
+  if (typeof value === "string") {
+    if (/(url|src|href|link)$/i.test(keyName)) {
+      return value.trim() ? sanitizeSafeUrl(value) : "";
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeConfigUrlsDeep(item, keyName));
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = sanitizeConfigUrlsDeep(v, k);
+    }
+    return out;
+  }
+  return value;
 }
 
 function sanitizeText(val: unknown, maxLen = 200): string {
@@ -986,6 +1024,215 @@ async function startServer() {
   const PORT = 3000;
 
   app.set("trust proxy", true);
+
+  function getPublicOrigin(req: express.Request): string {
+    const envUrl = (process.env.APP_URL || "").trim();
+    if (envUrl && envUrl !== "MY_APP_URL") {
+      try {
+        const parsed = new URL(envUrl);
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+          return parsed.origin;
+        }
+      } catch {
+        // Fallback to request headers
+      }
+    }
+    const rawProto = String(req.headers["x-forwarded-proto"] || req.protocol || "https")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    const proto = rawProto === "http" ? "http" : "https";
+    const rawHost = String(req.headers["x-forwarded-host"] || req.get("host") || "localhost:3000")
+      .split(",")[0]
+      .trim();
+    const safeHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : "localhost:3000";
+    return `${proto}://${safeHost}`;
+  }
+
+  function isPrivateSeoPath(reqPath: string): boolean {
+    const p = normalizeSeoPathname(reqPath).toLowerCase();
+    return (
+      p === "/admin" ||
+      p.startsWith("/admin/") ||
+      p === "/dashboard" ||
+      p.startsWith("/dashboard/") ||
+      p === "/customize" ||
+      p.startsWith("/customize/") ||
+      p === "/pay" ||
+      p.startsWith("/pay/") ||
+      p === "/login" ||
+      p.startsWith("/login/") ||
+      p === "/setup-password" ||
+      p.startsWith("/setup-password/") ||
+      p === "/s" ||
+      p.startsWith("/s/") ||
+      p === "/api" ||
+      p.startsWith("/api/")
+    );
+  }
+
+  function escapeHtmlAttr(value: string): string {
+    return value
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  function injectRouteSeoIntoHtml(rawHtml: string, reqPath: string, origin: string): {
+    html: string;
+    status: number;
+    robots: string;
+  } {
+    const meta = getRouteSeoMeta(reqPath);
+    const canonicalUrl = meta.canonicalPath ? `${origin}${meta.canonicalPath}` : null;
+    const shareUrl = canonicalUrl || `${origin}${normalizeSeoPathname(reqPath)}`;
+    const ogImageUrl = `${origin}${OG_IMAGE_PATH}`;
+    const jsonLdObj = buildJsonLdForRoute(meta, origin);
+
+    let html = rawHtml;
+    const safeTitle = escapeHtmlAttr(meta.title);
+    const safeDesc = escapeHtmlAttr(meta.description);
+    const safeRobots = escapeHtmlAttr(meta.robots);
+    const safeShareUrl = escapeHtmlAttr(shareUrl);
+    const safeOgImage = escapeHtmlAttr(ogImageUrl);
+
+    html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
+    html = html.replace(
+      /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="description" content="${safeDesc}" />`
+    );
+    html = html.replace(
+      /<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="robots" content="${safeRobots}" />`
+    );
+    html = html.replace(
+      /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:title" content="${safeTitle}" />`
+    );
+    html = html.replace(
+      /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:description" content="${safeDesc}" />`
+    );
+    html = html.replace(
+      /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:image" content="${safeOgImage}" />`
+    );
+    html = html.replace(
+      /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="twitter:title" content="${safeTitle}" />`
+    );
+    html = html.replace(
+      /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="twitter:description" content="${safeDesc}" />`
+    );
+    html = html.replace(
+      /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="twitter:image" content="${safeOgImage}" />`
+    );
+
+    // Strip any existing canonical / og:url before inserting single authoritative tags
+    html = html.replace(/\s*<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/gi, "");
+    html = html.replace(/\s*<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/gi, "");
+    const headExtras: string[] = [];
+    if (canonicalUrl) {
+      headExtras.push(`    <link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`);
+    }
+    headExtras.push(`    <meta property="og:url" content="${safeShareUrl}" />`);
+    html = html.replace(/<\/head>/i, `${headExtras.join("\n")}\n  </head>`);
+
+    // Replace or strip structured data JSON-LD script
+    html = html.replace(
+      /\s*<script(?:\s+id="lw-jsonld")?\s+type="application\/ld\+json">[\s\S]*?<\/script>/gi,
+      ""
+    );
+    if (jsonLdObj) {
+      const safeJson = JSON.stringify(jsonLdObj).replace(/<\/script/gi, "<\\/script");
+      html = html.replace(
+        /<\/head>/i,
+        `    <script id="lw-jsonld" type="application/ld+json">${safeJson}</script>\n  </head>`
+      );
+    }
+
+    return {
+      html,
+      status: meta.isNotFound ? 404 : 200,
+      robots: meta.robots,
+    };
+  }
+
+  // Baseline browser security headers (no X-Frame-Options so preview iframe continues working)
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()");
+    next();
+  });
+
+  // Prevent search engines from indexing private, customer, admin, or recipient routes
+  app.use((req, res, next) => {
+    if (isPrivateSeoPath(req.path)) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+    }
+    next();
+  });
+
+  // Dynamic robots.txt with absolute Sitemap URL matching the live domain
+  app.get("/robots.txt", (req, res) => {
+    const origin = getPublicOrigin(req);
+    const body = [
+      "User-agent: *",
+      "Allow: /",
+      "Allow: /order",
+      "Allow: /demo/",
+      "Disallow: /admin",
+      "Disallow: /admin/",
+      "Disallow: /dashboard",
+      "Disallow: /customize/",
+      "Disallow: /pay/",
+      "Disallow: /login",
+      "Disallow: /setup-password",
+      "Disallow: /s/",
+      "Disallow: /api/",
+      "",
+      `Sitemap: ${origin}/sitemap.xml`,
+      "",
+    ].join("\n");
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.status(200).send(body);
+  });
+
+  // Dynamic sitemap.xml containing strictly canonical, indexable public URLs
+  app.get("/sitemap.xml", (req, res) => {
+    const origin = getPublicOrigin(req);
+    const lastmod = new Date().toISOString().split("T")[0];
+    const entries = SITEMAP_PUBLIC_PATHS.map((publicPath) => {
+      const priority = publicPath === "/" ? "1.0" : publicPath === "/order" ? "0.9" : "0.8";
+      const changefreq = publicPath === "/" ? "weekly" : "monthly";
+      return [
+        "  <url>",
+        `    <loc>${escapeHtmlAttr(`${origin}${publicPath}`)}</loc>`,
+        `    <lastmod>${lastmod}</lastmod>`,
+        `    <changefreq>${changefreq}</changefreq>`,
+        `    <priority>${priority}</priority>`,
+        "  </url>",
+      ].join("\n");
+    }).join("\n");
+
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      entries,
+      "</urlset>",
+      "",
+    ].join("\n");
+
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.status(200).send(xml);
+  });
+
   app.use(express.json({ limit: "55mb" }));
   app.use(express.urlencoded({ extended: true, limit: "55mb" }));
 
@@ -1215,7 +1462,9 @@ async function startServer() {
     const bearer = extractBearerToken(req);
     if (bearer) {
       const decoded = verifySessionToken(bearer, HMAC_SECRET);
-      if (decoded) return decoded;
+      if (decoded && (!preferredRole || decoded.role === preferredRole)) {
+        return decoded;
+      }
     }
     const cookies = parseCookies(req.headers.cookie);
     const cookieOrder =
@@ -1306,6 +1555,37 @@ async function startServer() {
     }
     return res.status(403).json({ success: false, error: "Blocked cross-origin mutation without CSRF verification." });
   });
+
+  // Lightweight in-memory sliding-window rate limiter to protect auth, unlock, and checkout routes
+  const rateBuckets = new Map<string, number[]>();
+  function createRateLimiter(bucketName: string, maxRequests: number, windowMs: number): express.RequestHandler {
+    return (req, res, next) => {
+      const now = Date.now();
+      const ip = String(req.ip || req.socket?.remoteAddress || "unknown").slice(0, 64);
+      const key = `${bucketName}:${ip}`;
+      const hits = (rateBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
+      if (hits.length >= maxRequests) {
+        const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - hits[0])) / 1000));
+        res.setHeader("Retry-After", String(retryAfterSec));
+        return res.status(429).json({
+          success: false,
+          error: "Too many attempts. Please wait a moment and try again.",
+        });
+      }
+      hits.push(now);
+      rateBuckets.set(key, hits);
+      if (rateBuckets.size > 2000) {
+        for (const [k, v] of rateBuckets.entries()) {
+          if (v.length === 0 || now - v[v.length - 1] > windowMs) rateBuckets.delete(k);
+        }
+      }
+      next();
+    };
+  }
+  const authRateLimiter = createRateLimiter("auth", 15, 10 * 60 * 1000);
+  const unlockRateLimiter = createRateLimiter("unlock", 20, 10 * 60 * 1000);
+  const orderRateLimiter = createRateLimiter("order", 12, 15 * 60 * 1000);
+  const interactRateLimiter = createRateLimiter("interact", 40, 5 * 60 * 1000);
 
   const requireCustomerOrAdmin: express.RequestHandler = (req, res, next) => {
     const payload = authenticateRequest(req, "customer") || authenticateRequest(req, "super_admin");
@@ -1430,10 +1710,26 @@ async function startServer() {
         return res.status(400).json({ success: false, error: "File size must be under 45 MB" });
       }
 
+      // Reject active markup/script payloads disguised as media files
+      const headSample = buffer.subarray(0, 256).toString("utf-8").trim().toLowerCase();
+      if (
+        headSample.startsWith("<svg") ||
+        headSample.startsWith("<!doctype html") ||
+        headSample.startsWith("<html") ||
+        headSample.startsWith("<script") ||
+        (mediaKind === "image" && headSample.startsWith("<?xml") && headSample.includes("<svg"))
+      ) {
+        return res.status(400).json({ success: false, error: "Unsafe or unsupported file content." });
+      }
+
       const rand = crypto.randomBytes(6).toString("hex");
       const safeBase = name.replace(/[^a-zA-Z0-9_-]/g, "_").substring(0, 20);
       const safeFilename = `${Date.now()}_${rand}_${safeBase}${finalExt}`;
-      const filePath = path.join(UPLOADS_DIR, safeFilename);
+      const uploadsRoot = path.resolve(UPLOADS_DIR);
+      const filePath = path.resolve(uploadsRoot, safeFilename);
+      if (!filePath.startsWith(uploadsRoot + path.sep)) {
+        return res.status(400).json({ success: false, error: "Invalid file path." });
+      }
 
       fs.writeFileSync(filePath, buffer);
       store.mediaOwners[safeFilename] = ownerUid;
@@ -1464,7 +1760,11 @@ async function startServer() {
   app.get("/api/media/:filename", (req, res) => {
     try {
       const filename = path.basename(req.params.filename);
-      const filePath = path.join(UPLOADS_DIR, filename);
+      const uploadsRoot = path.resolve(UPLOADS_DIR);
+      const filePath = path.resolve(uploadsRoot, filename);
+      if (!filePath.startsWith(uploadsRoot + path.sep)) {
+        return res.status(400).send("Invalid media path");
+      }
 
       if (!fs.existsSync(filePath)) {
         return res.status(404).send("Media file not found");
@@ -1612,11 +1912,16 @@ async function startServer() {
       if (authUser.role !== "super_admin" && owner !== authUser.uid) {
         return res.status(403).json({ success: false, error: "Not authorized to delete this media file" });
       }
-      const filePath = path.join(UPLOADS_DIR, filename);
+      const uploadsRoot = path.resolve(UPLOADS_DIR);
+      const filePath = path.resolve(uploadsRoot, filename);
+      if (!filePath.startsWith(uploadsRoot + path.sep)) {
+        return res.status(400).json({ success: false, error: "Invalid file path" });
+      }
       if (fs.existsSync(filePath)) {
         fs.unlinkSync(filePath);
       }
       delete store.mediaOwners[filename];
+      delete store.privateMedia[filename];
       persistStore();
       return res.json({ success: true, message: "File deleted successfully" });
     } catch {
@@ -1656,7 +1961,7 @@ async function startServer() {
     });
   });
 
-  app.post("/api/public/orders", async (req, res) => {
+  app.post("/api/public/orders", orderRateLimiter, async (req, res) => {
     await syncPublicCatalogFromFirestoreIfStale();
     const customerName = sanitizeText(req.body.customerName, 120);
     const customerMobile = sanitizeText(req.body.customerMobile, 30);
@@ -1667,10 +1972,35 @@ async function startServer() {
     const occasionDate = sanitizeText(req.body.occasionDate, 40);
     const relationshipNote = sanitizeText(req.body.relationshipNote, 1000);
 
-    if (!customerName || customerMobile.length < 7 || !partnerName || !categoryId || !packageId) {
+    const normalizedMobileDigits = customerMobile.replace(/\D+/g, "");
+    if (customerName.length < 2) {
       return res.status(400).json({
         success: false,
-        error: "Please fill in your name, mobile number, partner name, occasion category, and package.",
+        error: "Please enter your full name (at least 2 characters).",
+      });
+    }
+    if (normalizedMobileDigits.length < 8 || normalizedMobileDigits.length > 15) {
+      return res.status(400).json({
+        success: false,
+        error: "Please enter a valid 8–15 digit mobile number.",
+      });
+    }
+    if (!partnerName) {
+      return res.status(400).json({
+        success: false,
+        error: "Please enter your partner's name.",
+      });
+    }
+    if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(customerEmail)) {
+      return res.status(400).json({
+        success: false,
+        error: "Please enter a valid email address.",
+      });
+    }
+    if (!categoryId || !packageId) {
+      return res.status(400).json({
+        success: false,
+        error: "Please select an occasion category and package.",
       });
     }
 
@@ -1770,9 +2100,10 @@ async function startServer() {
     });
     persistStore();
 
+    const { orderAccessToken: _hiddenToken, ...safeOrder } = order;
     return res.json({
       success: true,
-      order,
+      order: safeOrder,
       payment,
       orderAccessToken,
     });
@@ -1832,6 +2163,12 @@ async function startServer() {
         error: "Please enter a UPI transaction / UTR reference number or upload a payment screenshot.",
       });
     }
+    if (utrNumber && !/^[a-zA-Z0-9_-]{6,40}$/.test(utrNumber)) {
+      return res.status(400).json({
+        success: false,
+        error: "Please enter a valid UPI UTR / Transaction Reference Number (at least 6 alphanumeric characters).",
+      });
+    }
 
     const payment = store.payments.find((p) => p.orderId === order.id);
     if (!payment) {
@@ -1864,9 +2201,10 @@ async function startServer() {
     });
     persistStore();
 
+    const { orderAccessToken: _hiddenToken, ...safeOrder } = order;
     return res.json({
       success: true,
-      order,
+      order: safeOrder,
       payment,
     });
   });
@@ -1968,7 +2306,7 @@ async function startServer() {
     });
   });
 
-  app.post("/api/public/surprises/:shareId/unlock", async (req, res) => {
+  app.post("/api/public/surprises/:shareId/unlock", unlockRateLimiter, async (req, res) => {
     const shareId = sanitizeText(req.params.shareId, 128);
     const entered = typeof req.body.password === "string" ? req.body.password.trim() : "";
     let project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
@@ -2025,7 +2363,7 @@ async function startServer() {
     return res.json({ success: true });
   });
 
-  app.post("/api/public/surprises/:shareId/interact", async (req, res) => {
+  app.post("/api/public/surprises/:shareId/interact", interactRateLimiter, async (req, res) => {
     const shareId = sanitizeText(req.params.shareId, 128);
     let project = store.surpriseProjects.find((p) => p.shareId === shareId || p.id === shareId);
 
@@ -2122,7 +2460,7 @@ async function startServer() {
   // =========================================================================
   // AUTHENTICATION ROUTES (Customer + Verified Firebase Exchange + Setup)
   // =========================================================================
-  app.post("/api/auth/login", (req, res) => {
+  app.post("/api/auth/login", authRateLimiter, (req, res) => {
     const identifier = sanitizeText(req.body.identifier, 200).toLowerCase();
     const password = typeof req.body.password === "string" ? req.body.password : "";
 
@@ -2347,13 +2685,13 @@ async function startServer() {
     });
   });
 
-  app.post("/api/auth/complete-setup", async (req, res) => {
+  app.post("/api/auth/complete-setup", authRateLimiter, async (req, res) => {
     const token = sanitizeText(req.body.token, 128);
     const password = typeof req.body.password === "string" ? req.body.password : "";
     const firebaseIdToken = typeof req.body.firebaseIdToken === "string" ? req.body.firebaseIdToken : "";
 
-    if (password.length < 6) {
-      return res.status(400).json({ success: false, error: "Password must be at least 6 characters long." });
+    if (password.trim().length < 6) {
+      return res.status(400).json({ success: false, error: "Password must be at least 6 non-space characters long." });
     }
 
     const entry = store.setupTokens[token];
@@ -2371,7 +2709,10 @@ async function startServer() {
 
     if (firebaseIdToken) {
       const verified = await verifyFirebaseIdTokenWithGoogle(firebaseIdToken);
-      if (verified && (user.email.toLowerCase() === verified.email.toLowerCase() || user.email.endsWith("@customer.lovewish.local"))) {
+      const isMatchingEmail = verified && user.email.toLowerCase() === verified.email.toLowerCase();
+      const canUpgradeSynthetic =
+        verified && verified.emailVerified && user.email.endsWith("@customer.lovewish.local");
+      if (verified && (isMatchingEmail || canUpgradeSynthetic)) {
         migrateCustomerUid(user.uid, verified.uid, verified.email);
       }
     }
@@ -2402,8 +2743,8 @@ async function startServer() {
     const currentPassword = typeof req.body.currentPassword === "string" ? req.body.currentPassword : "";
     const newPassword = typeof req.body.newPassword === "string" ? req.body.newPassword : "";
 
-    if (newPassword.length < 6) {
-      return res.status(400).json({ success: false, error: "New password must be at least 6 characters." });
+    if (newPassword.trim().length < 6) {
+      return res.status(400).json({ success: false, error: "New password must be at least 6 non-space characters." });
     }
 
     const user = store.users.find((u) => u.uid === authUser.uid);
@@ -2420,7 +2761,7 @@ async function startServer() {
     return res.json({ success: true, message: "Password updated successfully." });
   });
 
-  app.post("/api/auth/request-reset", (req, res) => {
+  app.post("/api/auth/request-reset", authRateLimiter, (req, res) => {
     const identifier = sanitizeText(req.body.identifier, 200).toLowerCase();
     const user = store.users.find(
       (u) => u.email.toLowerCase() === identifier || (u.mobile && u.mobile === identifier)
@@ -2483,7 +2824,16 @@ async function startServer() {
 
     const fullName = sanitizeText(req.body.fullName, 120);
     const mobile = sanitizeText(req.body.mobile, 30);
-    if (fullName) user.fullName = fullName;
+
+    if (fullName.length < 2) {
+      return res.status(400).json({ success: false, error: "Full name must be at least 2 characters." });
+    }
+    const mobileDigits = mobile.replace(/\D+/g, "");
+    if (mobile && (mobileDigits.length < 8 || mobileDigits.length > 15)) {
+      return res.status(400).json({ success: false, error: "Please enter a valid 8–15 digit mobile number." });
+    }
+
+    user.fullName = fullName;
     if (mobile) user.mobile = mobile;
     user.updatedAt = new Date().toISOString();
     persistStore();
@@ -2597,15 +2947,16 @@ async function startServer() {
         }
       }
 
-      nextConfig.customizationVersion =
+      const sanitizedConfig = sanitizeConfigUrlsDeep(nextConfig);
+      sanitizedConfig.customizationVersion =
         Math.max(
           getConfigCustomizationVersion(project.config),
           getConfigCustomizationVersion(config)
         ) + 1;
 
-      project.config = nextConfig;
-      project.siteLockPasswordHash = nextConfig.siteLockEnabled
-        ? sha256Hex(String(nextConfig.siteLockPassword || "Merijaan").trim().toLowerCase())
+      project.config = sanitizedConfig;
+      project.siteLockPasswordHash = sanitizedConfig.siteLockEnabled
+        ? sha256Hex(String(sanitizedConfig.siteLockPassword || "Merijaan").trim().toLowerCase())
         : "";
     }
     project.updatedAt = new Date().toISOString();
@@ -2640,7 +2991,7 @@ async function startServer() {
     });
   });
 
-  app.post("/api/admin/claim", (req, res) => {
+  app.post("/api/admin/claim", authRateLimiter, (req, res) => {
     if (store.adminPasscodeHash || process.env.ADMIN_PASSCODE) {
       return res.status(403).json({ success: false, error: "Admin passcode has already been configured." });
     }
@@ -2685,7 +3036,7 @@ async function startServer() {
     });
   });
 
-  app.post("/api/admin/login", (req, res) => {
+  app.post("/api/admin/login", authRateLimiter, (req, res) => {
     const passcode = typeof req.body.passcode === "string" ? req.body.passcode : "";
     if (!passcode) {
       return res.status(400).json({ success: false, error: "Passcode is required." });
@@ -2786,6 +3137,7 @@ async function startServer() {
     payment.updatedAt = now;
 
     if (action === "verify") {
+      const wasAlreadyVerified = payment.status === "verified";
       payment.status = "verified";
       order.status = "approved";
       order.paymentStatus = "verified";
@@ -2829,25 +3181,36 @@ async function startServer() {
         order.projectId = projectId;
       }
 
-      // Issue one-time password setup token (valid 72 hours)
-      const setupToken = crypto.randomBytes(20).toString("hex");
-      store.setupTokens[setupToken] = {
-        uid: order.customerUid,
-        orderCode: order.orderCode,
-        expiresAt: Date.now() + 72 * 3600 * 1000,
-      };
-      const setupLink = `/setup-password?token=${setupToken}`;
-      payment.setupToken = setupToken;
+      const existingSetupToken =
+        wasAlreadyVerified &&
+        payment.setupToken &&
+        store.setupTokens[payment.setupToken] &&
+        store.setupTokens[payment.setupToken].expiresAt > Date.now()
+          ? payment.setupToken
+          : "";
 
-      logActivity({
-        actorUid: authUser.uid,
-        actorEmail: authUser.email,
-        actorRole: "super_admin",
-        action: "PAYMENT_VERIFIED",
-        targetType: "payment",
-        targetId: payment.id,
-        details: `Verified ₹${payment.amount} for ${order.orderCode}. Activated ${order.customerName} & created project ${project.shareId}.`,
-      });
+      const setupToken = existingSetupToken || crypto.randomBytes(20).toString("hex");
+      if (!existingSetupToken) {
+        store.setupTokens[setupToken] = {
+          uid: order.customerUid,
+          orderCode: order.orderCode,
+          expiresAt: Date.now() + 72 * 3600 * 1000,
+        };
+        payment.setupToken = setupToken;
+      }
+      const setupLink = `/setup-password?token=${setupToken}`;
+
+      if (!wasAlreadyVerified) {
+        logActivity({
+          actorUid: authUser.uid,
+          actorEmail: authUser.email,
+          actorRole: "super_admin",
+          action: "PAYMENT_VERIFIED",
+          targetType: "payment",
+          targetId: payment.id,
+          details: `Verified ₹${payment.amount} for ${order.orderCode}. Activated ${order.customerName} & created project ${project.shareId}.`,
+        });
+      }
       persistStore();
 
       return res.json({
@@ -3006,16 +3369,27 @@ async function startServer() {
       });
     }
 
+    const parsedBasePrice = Number(basePrice);
+    if (!Number.isFinite(parsedBasePrice) || parsedBasePrice < 0) {
+      return res.status(400).json({ success: false, error: "Starting price must be 0 or greater." });
+    }
+    const cleanName = sanitizeText(name, 120);
+    if (!cleanName) {
+      return res.status(400).json({ success: false, error: "Category name cannot be empty." });
+    }
+
     cat.slug = cleanSlug;
-    cat.name = sanitizeText(name, 120);
+    cat.name = cleanName;
     cat.tagline = sanitizeText(tagline, 200);
     cat.description = sanitizeText(description, 1000);
     cat.icon = sanitizeText(icon, 40) || cat.icon || "Heart";
-    cat.basePrice = Number(basePrice) || cat.basePrice || 499;
+    cat.basePrice = parsedBasePrice;
     cat.defaultTheme = lockedTheme;
     cat.isActive = typeof isActive === "boolean" ? isActive : true;
-    cat.sortOrder = Number(sortOrder) || cat.sortOrder || 1;
-    cat.features = Array.isArray(features) ? features.slice(0, 12) : cat.features;
+    cat.sortOrder = Number.isFinite(Number(sortOrder)) && Number(sortOrder) >= 0 ? Number(sortOrder) : (cat.sortOrder || 1);
+    cat.features = Array.isArray(features)
+      ? features.map((f: unknown) => sanitizeText(f, 200)).filter(Boolean).slice(0, 12)
+      : cat.features;
     cat.updatedAt = now;
 
     logActivity({
@@ -3074,25 +3448,47 @@ async function startServer() {
       enablePhotoBooth,
       enableAllInteractiveModules,
     } = req.body;
-    if (!name || typeof price !== "number") {
-      return res.status(400).json({ success: false, error: "Package name and valid numeric price are required" });
+    const cleanPkgName = sanitizeText(name, 120);
+    const parsedPrice = Number(price);
+    const parsedMaxPhotos = Number(maxPhotos);
+    const parsedMaxVideos = Number(maxVideos);
+    const parsedValidityDays = Number(validityDays);
+
+    if (!cleanPkgName || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      return res.status(400).json({ success: false, error: "Package name and a valid non-negative price are required." });
     }
+    if (maxPhotos !== undefined && (!Number.isFinite(parsedMaxPhotos) || parsedMaxPhotos < 1)) {
+      return res.status(400).json({ success: false, error: "Max photos must be at least 1." });
+    }
+    if (maxVideos !== undefined && (!Number.isFinite(parsedMaxVideos) || parsedMaxVideos < 0)) {
+      return res.status(400).json({ success: false, error: "Max videos must be 0 or greater." });
+    }
+    if (validityDays !== undefined && (!Number.isFinite(parsedValidityDays) || parsedValidityDays < 1)) {
+      return res.status(400).json({ success: false, error: "Validity days must be at least 1." });
+    }
+
+    const safeMaxPhotos = Number.isFinite(parsedMaxPhotos) ? Math.floor(parsedMaxPhotos) : 10;
+    const safeMaxVideos = Number.isFinite(parsedMaxVideos) ? Math.floor(parsedMaxVideos) : 1;
+    const safeValidityDays = Number.isFinite(parsedValidityDays) ? Math.floor(parsedValidityDays) : 365;
+
     const cleanAllowedThemes = Array.isArray(allowedThemes)
       ? allowedThemes.map((t: unknown) => sanitizeText(t, 60)).filter(Boolean).slice(0, 35)
       : undefined;
     const now = new Date().toISOString();
     let pkg = id ? store.packages.find((p) => p.id === id) : null;
     if (pkg) {
-      pkg.name = sanitizeText(name, 120);
+      pkg.name = cleanPkgName;
       pkg.description = sanitizeText(description, 500);
-      pkg.price = Number(price);
-      pkg.maxPhotos = Number(maxPhotos) || 10;
-      pkg.maxVideos = Number(maxVideos) || 1;
+      pkg.price = parsedPrice;
+      pkg.maxPhotos = safeMaxPhotos;
+      pkg.maxVideos = safeMaxVideos;
       pkg.customAudio = typeof customAudio === "boolean" ? customAudio : true;
-      pkg.validityDays = Number(validityDays) || 365;
+      pkg.validityDays = safeValidityDays;
       pkg.isActive = typeof isActive === "boolean" ? isActive : true;
       pkg.isPopular = Boolean(isPopular);
-      pkg.features = Array.isArray(features) ? features.slice(0, 15) : pkg.features;
+      pkg.features = Array.isArray(features)
+        ? features.map((f: unknown) => sanitizeText(f, 200)).filter(Boolean).slice(0, 15)
+        : pkg.features;
       if (cleanAllowedThemes !== undefined) pkg.allowedThemes = cleanAllowedThemes;
       if (typeof maxOverlays === "number") pkg.maxOverlays = Math.max(1, Math.min(20, maxOverlays));
       if (typeof enable3DScenes === "boolean") pkg.enable3DScenes = enable3DScenes;
@@ -3105,16 +3501,18 @@ async function startServer() {
     } else {
       pkg = {
         id: `pkg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
-        name: sanitizeText(name, 120),
+        name: cleanPkgName,
         description: sanitizeText(description, 500),
-        price: Number(price),
-        maxPhotos: Number(maxPhotos) || 10,
-        maxVideos: Number(maxVideos) || 1,
+        price: parsedPrice,
+        maxPhotos: safeMaxPhotos,
+        maxVideos: safeMaxVideos,
         customAudio: typeof customAudio === "boolean" ? customAudio : true,
-        validityDays: Number(validityDays) || 365,
+        validityDays: safeValidityDays,
         isActive: typeof isActive === "boolean" ? isActive : true,
         isPopular: Boolean(isPopular),
-        features: Array.isArray(features) ? features.slice(0, 15) : [],
+        features: Array.isArray(features)
+          ? features.map((f: unknown) => sanitizeText(f, 200)).filter(Boolean).slice(0, 15)
+          : [],
         allowedThemes: cleanAllowedThemes || [],
         maxOverlays: typeof maxOverlays === "number" ? Math.max(1, Math.min(20, maxOverlays)) : 20,
         enable3DScenes: typeof enable3DScenes === "boolean" ? enable3DScenes : true,
@@ -3158,6 +3556,16 @@ async function startServer() {
   app.put("/api/admin/settings", requireAdmin, (req, res) => {
     const authUser = (req as any).authUser as TokenPayload;
     const s = req.body;
+    const cleanUpi = sanitizeText(s.upiId, 120);
+    const cleanSupportEmail = sanitizeText(s.supportEmail, 150);
+
+    if (cleanUpi && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(cleanUpi)) {
+      return res.status(400).json({ success: false, error: "Please enter a valid UPI ID (e.g. name@bank)." });
+    }
+    if (cleanSupportEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanSupportEmail)) {
+      return res.status(400).json({ success: false, error: "Please enter a valid support email address." });
+    }
+
     const cleanDisabledThemes = Array.isArray(s.disabledThemes)
       ? s.disabledThemes.map((t: unknown) => sanitizeText(t, 60)).filter(Boolean).slice(0, 35)
       : store.platformSettings.disabledThemes || [];
@@ -3165,14 +3573,14 @@ async function startServer() {
       ...store.platformSettings,
       brandName: sanitizeText(s.brandName, 100) || store.platformSettings.brandName,
       tagline: sanitizeText(s.tagline, 200),
-      upiId: sanitizeText(s.upiId, 120) || store.platformSettings.upiId,
+      upiId: cleanUpi || store.platformSettings.upiId,
       upiQrUrl: typeof s.upiQrUrl === "string" ? sanitizeSafeUrl(s.upiQrUrl) : store.platformSettings.upiQrUrl,
       upiMerchantName: sanitizeText(s.upiMerchantName, 120) || store.platformSettings.upiMerchantName,
       paymentInstructions:
         typeof s.paymentInstructions === "string"
           ? sanitizeText(s.paymentInstructions, 2000)
           : store.platformSettings.paymentInstructions,
-      supportEmail: sanitizeText(s.supportEmail, 150),
+      supportEmail: cleanSupportEmail,
       supportPhone: sanitizeText(s.supportPhone, 40),
       whatsappNumber: sanitizeText(s.whatsappNumber, 40),
       heroBannerTitle: sanitizeText(s.heroBannerTitle, 200),
@@ -3443,6 +3851,35 @@ async function startServer() {
     return res.json({ success: true, mergedCounts });
   });
 
+  // Return JSON 404 for unknown API routes instead of falling through to SPA HTML
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ success: false, error: "API endpoint not found." });
+  });
+
+  // Catch unexpected API/middleware errors and return honest JSON responses
+  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      return next(err);
+    }
+    console.error("Unhandled Express error:", err);
+    if (req.path.startsWith("/api")) {
+      const status =
+        typeof err?.status === "number" && err.status >= 400 && err.status < 600
+          ? err.status
+          : err?.type === "entity.parse.failed"
+          ? 400
+          : 500;
+      const message =
+        err?.type === "entity.parse.failed"
+          ? "Invalid JSON request body."
+          : status >= 500
+          ? "An unexpected server error occurred. Please try again."
+          : err?.message || "Request failed.";
+      return res.status(status).json({ success: false, error: message });
+    }
+    return next(err);
+  });
+
   const httpServer = http.createServer(app);
 
   // =========================================================================
@@ -3461,8 +3898,14 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
+    const distIndexPath = path.join(distPath, "index.html");
+    const cachedDistIndexHtml = fs.existsSync(distIndexPath)
+      ? fs.readFileSync(distIndexPath, "utf-8")
+      : "";
+
     app.use(
       express.static(distPath, {
+        index: false,
         setHeaders: (res, filePath) => {
           const base = path.basename(filePath);
           if (base === "index.html" || base === "sw.js" || base === "manifest.webmanifest") {
@@ -3472,10 +3915,21 @@ async function startServer() {
         },
       })
     );
-    app.get("*", (_req, res) => {
+    app.get("*", (req, res) => {
       res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.setHeader("Pragma", "no-cache");
-      res.sendFile(path.join(distPath, "index.html"));
+      const rawHtml =
+        cachedDistIndexHtml ||
+        (fs.existsSync(distIndexPath) ? fs.readFileSync(distIndexPath, "utf-8") : "");
+      if (!rawHtml) {
+        return res.status(500).send("Application build missing.");
+      }
+      const origin = getPublicOrigin(req);
+      const { html, status, robots } = injectRouteSeoIntoHtml(rawHtml, req.path, origin);
+      if (robots.includes("noindex")) {
+        res.setHeader("X-Robots-Tag", robots);
+      }
+      return res.status(status).type("html").send(html);
     });
   }
 

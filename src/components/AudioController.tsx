@@ -64,11 +64,7 @@ export function AudioController({ config }: AudioControllerProps) {
             func: command,
             args: [],
           }),
-          '*'
-        );
-        youtubePlayerRef.current.contentWindow.postMessage(
-          `{"event":"command","func":"${command}","args":""}`,
-          '*'
+          'https://www.youtube.com'
         );
       } catch (e) {
         console.warn('YouTube postMessage error:', e);

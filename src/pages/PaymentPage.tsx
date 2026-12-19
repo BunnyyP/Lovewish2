@@ -23,6 +23,8 @@ import {
 } from '../services/firestoreService';
 import { uploadMediaToServer } from '../services/mediaCloudService';
 import { usePlatform } from '../context/PlatformContext';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { validateFileUpload } from '../utils/validation';
 import { navigateTo, useAppRoute } from '../utils/router';
 
 interface PaymentPageProps {
@@ -35,12 +37,23 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     const qToken = query.get('token');
     if (qToken) {
       if (typeof window !== 'undefined') {
-        sessionStorage.setItem(`lovewish_order_token_${orderId}`, qToken);
+        try {
+          sessionStorage.setItem(`lovewish_order_token_${orderId}`, qToken);
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('token');
+          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+        } catch {
+          // Ignore storage/history restrictions
+        }
       }
       return qToken;
     }
     if (typeof window !== 'undefined') {
-      return sessionStorage.getItem(`lovewish_order_token_${orderId}`) || '';
+      try {
+        return sessionStorage.getItem(`lovewish_order_token_${orderId}`) || '';
+      } catch {
+        return '';
+      }
     }
     return '';
   });
@@ -51,6 +64,8 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [upiPaymentLink, setUpiPaymentLink] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [utrNumber, setUtrNumber] = useState('');
@@ -64,7 +79,11 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
 
   const { firebaseAuthReady, firebaseUser, settings: contextSettings } = usePlatform();
 
-  const loadOrderData = useCallback(async () => {
+  const loadOrderData = useCallback(async (isManualRefresh = false) => {
+    if (isManualRefresh) {
+      setRefreshing(true);
+      setRefreshFeedback(null);
+    }
     try {
       setError(null);
       const [res, fsSettings] = await Promise.all([
@@ -100,15 +119,20 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         color: { dark: '#1c1917', light: '#ffffff' },
       });
       setQrDataUrl(qr);
+      if (isManualRefresh) {
+        setRefreshFeedback('Payment status refreshed.');
+        setTimeout(() => setRefreshFeedback(null), 3000);
+      }
     } catch (err: any) {
       setError(err?.message || 'Unable to load payment details for this order.');
     } finally {
       setLoading(false);
+      if (isManualRefresh) setRefreshing(false);
     }
   }, [orderId, accessToken, contextSettings]);
 
   useEffect(() => {
-    loadOrderData();
+    loadOrderData(false);
   }, [loadOrderData]);
 
   useEffect(() => {
@@ -119,8 +143,12 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     });
   }, [firebaseAuthReady, firebaseUser?.uid, payment?.id, payment?.customerUid]);
 
-  const handleCopy = (val: string, type: 'upi' | 'order' | 'link') => {
-    navigator.clipboard.writeText(val);
+  const handleCopy = async (val: string, type: 'upi' | 'order' | 'link') => {
+    const ok = await copyTextToClipboard(val);
+    if (!ok) {
+      setError('Clipboard access is unavailable here. Please select and copy the text manually.');
+      return;
+    }
     if (type === 'upi') {
       setCopiedUpi(true);
       setTimeout(() => setCopiedUpi(false), 2500);
@@ -134,6 +162,11 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
   };
 
   const handleScreenshotUpload = async (file: File) => {
+    const check = validateFileUpload(file, { accept: 'image', maxBytes: 15 * 1024 * 1024 });
+    if (!check.valid) {
+      setError(check.error || 'Please upload a valid payment screenshot image (max 15 MB).');
+      return;
+    }
     setUploadingProof(true);
     setError(null);
     try {
@@ -155,11 +188,17 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
 
   const handleSubmitProof = async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingProof || uploadingProof) return;
     setError(null);
     setSubmitMessage(null);
 
-    if (!utrNumber.trim() && !screenshotUrl) {
+    const trimmedUtr = utrNumber.trim();
+    if (!trimmedUtr && !screenshotUrl) {
       setError('Please enter your UPI UTR / Transaction Reference Number or upload a payment screenshot.');
+      return;
+    }
+    if (trimmedUtr && !/^[a-zA-Z0-9_-]{6,40}$/.test(trimmedUtr)) {
+      setError('Please enter a valid UPI UTR / Transaction Reference Number (at least 6 alphanumeric characters).');
       return;
     }
 
@@ -167,7 +206,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     try {
       const res = await api.submitPaymentProof(orderId, {
         accessToken,
-        utrNumber: utrNumber.trim() || undefined,
+        utrNumber: trimmedUtr || undefined,
         screenshotUrl: screenshotUrl || undefined,
       });
       setOrder(res.order);
@@ -243,13 +282,23 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
               Unable to Open Payment Page
             </h2>
             <p className="text-sm text-rose-800">{error}</p>
-            <button
-              type="button"
-              onClick={() => navigateTo('/order')}
-              className="px-5 py-2.5 rounded-xl bg-rose-700 text-white text-sm font-semibold cursor-pointer"
-            >
-              Start a New Order
-            </button>
+            <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+              <button
+                type="button"
+                onClick={() => loadOrderData(false)}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Try Again</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('/order')}
+                className="px-5 py-2.5 min-h-[44px] rounded-xl border border-rose-200 bg-white hover:bg-rose-100/60 text-rose-900 text-sm font-semibold cursor-pointer"
+              >
+                Start a New Order
+              </button>
+            </div>
           </div>
         ) : order && payment && settings ? (
           <div className="space-y-6">
@@ -291,14 +340,21 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                 </div>
                 <button
                   type="button"
-                  onClick={loadOrderData}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
+                  disabled={refreshing}
+                  onClick={() => loadOrderData(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 hover:bg-stone-50 disabled:opacity-50 text-xs font-semibold text-stone-700 cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Refresh Status</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                  <span>{refreshing ? 'Refreshing...' : 'Refresh Status'}</span>
                 </button>
               </div>
             </div>
+
+            {refreshFeedback && (
+              <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800">
+                {refreshFeedback}
+              </div>
+            )}
 
             {/* Verified Banner with Setup CTA */}
             {payment.status === 'verified' && (
@@ -360,12 +416,16 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                   <div className="p-3 sm:p-4 rounded-2xl border border-stone-200 bg-white shadow-xs max-w-full">
                     {settings.upiQrUrl ? (
                       <img
+                        loading="lazy"
+                        decoding="async"
                         src={settings.upiQrUrl}
                         alt="LoveWish UPI QR Code"
                         className="w-48 h-48 sm:w-56 sm:h-56 max-w-full object-contain"
                       />
                     ) : qrDataUrl ? (
                       <img
+                        loading="lazy"
+                        decoding="async"
                         src={qrDataUrl}
                         alt="UPI Payment QR Code"
                         className="w-48 h-48 sm:w-56 sm:h-56 max-w-full object-contain"
@@ -508,6 +568,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                         disabled={uploadingProof || payment.status === 'verified'}
                         onChange={(e) => {
                           const file = e.target.files?.[0];
+                          e.currentTarget.value = '';
                           if (file) handleScreenshotUpload(file);
                         }}
                         className="hidden"
@@ -517,6 +578,8 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                     {screenshotUrl && (
                       <div className="mt-3 rounded-xl overflow-hidden border border-stone-200 bg-stone-50 p-2">
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={screenshotUrl}
                           alt="Uploaded UPI Payment Proof"
                           className="max-h-48 mx-auto rounded-lg object-contain"

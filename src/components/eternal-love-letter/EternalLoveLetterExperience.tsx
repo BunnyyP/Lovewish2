@@ -528,6 +528,8 @@ export function EternalLoveLetterExperience({
                     className="rounded-2xl bg-[#FFFDF9] border border-[#DFC9A6] p-3 space-y-2 text-center shadow-xs"
                   >
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={strip.url}
                       alt={strip.caption || 'Saved keepsake strip'}
                       referrerPolicy="no-referrer"

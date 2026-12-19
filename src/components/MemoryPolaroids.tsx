@@ -134,6 +134,8 @@ export function MemoryPolaroids({
                     >
                       <div className="relative w-full h-[220px] bg-stone-100 dark:bg-stone-900 rounded-xs overflow-hidden shadow-inner border border-stone-200/50">
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={resolveAssetUrl(photo.url, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                           alt={photo.caption}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
@@ -235,6 +237,8 @@ export function MemoryPolaroids({
                 className={`${themeStyles.photoFrameClass} flex-1 min-w-0 max-w-md w-full cursor-pointer`}
               >
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={resolveAssetUrl(photos[slideIdx % photos.length].url, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                   alt={photos[slideIdx % photos.length].caption}
                   className="w-full h-56 sm:h-72 object-cover rounded-lg"
@@ -289,6 +293,8 @@ export function MemoryPolaroids({
             >
               <div className="w-20 h-5 bg-amber-300/60 -mt-8 mx-auto mb-3 rotate-[-2deg] shadow-xs" />
               <img
+                loading="lazy"
+                decoding="async"
                 src={resolveAssetUrl(photo.url, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                 alt={photo.caption}
                 className="w-full h-60 object-cover rounded-lg mb-4 shadow-md"
@@ -318,6 +324,8 @@ export function MemoryPolaroids({
               className={`break-inside-avoid ${themeStyles.photoFrameClass} cursor-pointer group overflow-hidden`}
             >
               <img
+                loading="lazy"
+                decoding="async"
                 src={resolveAssetUrl(photo.url, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                 alt={photo.caption}
                 className={`w-full object-cover rounded-lg group-hover:scale-105 transition-transform duration-500 ${
@@ -395,6 +403,8 @@ export function MemoryPolaroids({
             >
               <div className="w-32 h-32 sm:w-44 sm:h-44 lg:w-48 lg:h-48 max-w-full aspect-square rounded-full p-1.5 sm:p-2 bg-gradient-to-tr from-rose-400/50 via-white/40 to-amber-300/50 border-2 border-white/60 shadow-2xl overflow-hidden group-hover:scale-105 transition-transform">
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={resolveAssetUrl(photo.url, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                   alt={photo.caption}
                   className="w-full h-full object-cover rounded-full"
@@ -428,6 +438,8 @@ export function MemoryPolaroids({
                     style={{ backfaceVisibility: 'hidden' }}
                   >
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={resolveAssetUrl(photo.url, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                       alt={photo.caption}
                       className="w-full h-56 object-cover rounded-xl"
@@ -467,6 +479,8 @@ export function MemoryPolaroids({
             >
               <div className={`md:col-span-5 ${idx % 2 === 1 ? 'md:order-2' : ''}`}>
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={resolveAssetUrl(photo.url, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                   alt={photo.caption}
                   className="w-full h-56 object-cover rounded-xl shadow-md"
@@ -541,6 +555,8 @@ export function MemoryPolaroids({
 
               <div className="w-full max-h-[60vh] bg-black flex items-center justify-center">
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={resolveAssetUrl(selectedPhoto.url, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                   alt={selectedPhoto.caption}
                   className="max-h-[60vh] w-auto object-contain"

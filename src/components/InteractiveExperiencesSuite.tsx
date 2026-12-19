@@ -200,6 +200,8 @@ export function StorybookFlipSection({ config }: { config: BirthdayConfig }) {
               <div className="md:col-span-5">
                 <div className={themeStyles.photoFrameClass}>
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={current.imageUrl}
                     alt={current.title}
                     className="w-full h-56 object-cover rounded-lg"
@@ -320,6 +322,8 @@ export function LoveTimelineSection({ config }: { config: BirthdayConfig }) {
                 <p className={`text-sm leading-relaxed ${themeStyles.cardBodyColor}`}>{item.description}</p>
                 {item.imageUrl && (
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={item.imageUrl}
                     alt={item.title}
                     className="w-full h-36 object-cover rounded-xl mt-2"
@@ -509,6 +513,8 @@ export function FoggyRevealSection({ config }: { config: BirthdayConfig }) {
         <div className="relative max-w-md mx-auto h-56 rounded-2xl overflow-hidden border border-stone-300/60 bg-stone-900 flex items-center justify-center">
           {imgUrl && (
             <img
+              loading="lazy"
+              decoding="async"
               src={imgUrl}
               alt="Hidden surprise"
               className="absolute inset-0 w-full h-full object-cover"
@@ -657,6 +663,13 @@ export function SpinWheelSection({ config }: { config: BirthdayConfig }) {
   const [rotation, setRotation] = useState(0);
   const [isSpinning, setIsSpinning] = useState(false);
   const [winner, setWinner] = useState<SpinWheelOption | null>(null);
+  const spinTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (spinTimerRef.current) clearTimeout(spinTimerRef.current);
+    };
+  }, []);
 
   const handleSpin = () => {
     if (isSpinning) return;
@@ -667,7 +680,8 @@ export function SpinWheelSection({ config }: { config: BirthdayConfig }) {
     const targetDeg = 360 * 5 + (360 - chosenIdx * sliceDeg - sliceDeg / 2);
     setRotation((prev) => prev + targetDeg);
 
-    window.setTimeout(() => {
+    if (spinTimerRef.current) clearTimeout(spinTimerRef.current);
+    spinTimerRef.current = window.setTimeout(() => {
       setIsSpinning(false);
       setWinner(options[chosenIdx]);
       sound.playCelebrationPop();

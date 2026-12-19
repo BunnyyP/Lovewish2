@@ -123,6 +123,8 @@ export function EternalPhotoGallerySection({ config }: EternalPhotoGallerySectio
                     <div className="space-y-3">
                       <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-[#F5ECE0]">
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={photo.url}
                           alt={photo.caption || `Memory ${idx + 1}`}
                           onClick={() => setLightboxIdx(idx)}
@@ -220,6 +222,8 @@ export function EternalPhotoGallerySection({ config }: EternalPhotoGallerySectio
                 >
                   <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-[#F5ECE0]">
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={photos[safeStackIdx].url}
                       alt={photos[safeStackIdx].caption || `Memory ${safeStackIdx + 1}`}
                       onClick={() => setLightboxIdx(safeStackIdx)}
@@ -296,6 +300,8 @@ export function EternalPhotoGallerySection({ config }: EternalPhotoGallerySectio
               >
                 <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-[#F5ECE0]">
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={photo.url}
                     alt={photo.caption || `Photo ${idx + 1}`}
                     onClick={() => setLightboxIdx(idx)}
@@ -342,6 +348,8 @@ export function EternalPhotoGallerySection({ config }: EternalPhotoGallerySectio
 
               <div className="relative max-h-[70vh] flex items-center justify-center bg-[#F5ECE0] rounded-xl overflow-hidden">
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={photos[lightboxIdx].url}
                   alt={photos[lightboxIdx].caption || 'Memory'}
                   className="max-h-[68vh] w-auto object-contain"

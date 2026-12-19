@@ -1,0 +1,13 @@
+User-agent: *
+Allow: /
+Allow: /order
+Allow: /demo/
+Disallow: /admin
+Disallow: /admin/
+Disallow: /dashboard
+Disallow: /customize/
+Disallow: /pay/
+Disallow: /login
+Disallow: /setup-password
+Disallow: /s/
+Disallow: /api/

@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Gift, Heart, Sparkles, Award, Share2, Check, Film, Image as ImageIcon, Maximize2, X, Play, Volume2 } from 'lucide-react';
+import { Gift, Heart, Sparkles, Award, Share2, Check, Maximize2, X } from 'lucide-react';
 import { BirthdayConfig } from '../types';
 import { sound } from '../utils/audio';
 import { fireHeartConfetti, fireFireworks } from '../utils/confetti';
@@ -8,6 +8,7 @@ import { generateShareUrl, generateProjectShareUrl } from '../utils/storage';
 import { resolveAssetUrl, DEFAULT_MEDIA_ASSETS } from '../utils/defaultAssets';
 import { getThemeStyles } from '../utils/themeStyles';
 import { dataUrlToBlobUrl, getStreamableMediaUrlAsync, getGoogleDriveEmbedUrl, isGoogleDriveUrl } from '../utils/media';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 interface GiftBoxRevealProps {
   config: BirthdayConfig;
@@ -30,19 +31,33 @@ export function GiftBoxReveal({ config, onOpenCustomizer, readOnlyRecipient = fa
   const themeStyles = getThemeStyles(config.theme);
   const [isOpen, setIsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [shareError, setShareError] = useState('');
   const [isPhotoZoomed, setIsPhotoZoomed] = useState(false);
+  const fireworksTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+    };
+  }, []);
 
   const handleOpenGift = () => {
     if (isOpen) return;
     setIsOpen(true);
     sound.playCelebrationPop();
     fireHeartConfetti();
-    setTimeout(() => fireFireworks(), 600);
+    if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+    fireworksTimerRef.current = window.setTimeout(() => fireFireworks(), 600);
   };
 
-  const handleShare = () => {
+  const handleShare = async () => {
+    setShareError('');
     const url = shareId ? generateProjectShareUrl(shareId) : generateShareUrl(config);
-    navigator.clipboard.writeText(url);
+    const ok = await copyTextToClipboard(url);
+    if (!ok) {
+      setShareError('Clipboard copy was blocked by your browser. Please copy the link from your address bar.');
+      return;
+    }
     setCopied(true);
     sound.playSparkleChime();
     setTimeout(() => setCopied(false), 3000);
@@ -188,6 +203,8 @@ export function GiftBoxReveal({ config, onOpenCustomizer, readOnlyRecipient = fa
                   <div className="relative flex flex-col items-center">
                     <div className="relative w-full max-h-[420px] overflow-hidden bg-stone-950 flex items-center justify-center">
                       <img
+                        loading="lazy"
+                        decoding="async"
                         src={resolveAssetUrl(config.surpriseBoxMediaUrl, DEFAULT_MEDIA_ASSETS.surpriseRosesImg)}
                         alt={config.surpriseBoxMediaName || 'Surprise Gift Photo'}
                         className="w-full h-auto max-h-[420px] object-contain cursor-pointer hover:scale-102 transition-transform duration-300"
@@ -369,6 +386,9 @@ export function GiftBoxReveal({ config, onOpenCustomizer, readOnlyRecipient = fa
                 </button>
               )}
             </div>
+            {shareError && (
+              <p className="mt-3 text-xs text-rose-500 text-center">{shareError}</p>
+            )}
           </motion.div>
         )}
       </div>
@@ -398,6 +418,8 @@ export function GiftBoxReveal({ config, onOpenCustomizer, readOnlyRecipient = fa
                 <X className="w-6 h-6" />
               </button>
               <img
+                loading="lazy"
+                decoding="async"
                 src={resolveAssetUrl(config.surpriseBoxMediaUrl, DEFAULT_MEDIA_ASSETS.surpriseRosesImg)}
                 alt="Surprise Zoom"
                 className="max-w-full max-h-[80vh] object-contain rounded-2xl shadow-2xl border border-white/20"

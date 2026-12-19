@@ -32,18 +32,49 @@ export function setAdminToken(token: string | null) {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status = 500) {
+  isNetworkError: boolean;
+  isTimeout: boolean;
+  constructor(
+    message: string,
+    status = 500,
+    options?: { isNetworkError?: boolean; isTimeout?: boolean }
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.isNetworkError = Boolean(options?.isNetworkError);
+    this.isTimeout = Boolean(options?.isTimeout);
   }
 }
+
+export function isAuthApiError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return err.status === 401;
+  }
+  const msg = String((err as Error)?.message || '').toLowerCase();
+  return (
+    msg.includes('authentication required') ||
+    msg.includes('unauthorized') ||
+    msg.includes('account not found') ||
+    msg.includes('invalid session')
+  );
+}
+
+const REQUEST_TIMEOUT_MS = 20_000;
 
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
   tokenType: 'customer' | 'admin' | 'none' = 'none'
 ): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new ApiError(
+      'You appear to be offline. Please check your internet connection and try again.',
+      0,
+      { isNetworkError: true }
+    );
+  }
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-Requested-With': 'LoveWish-SPA',
@@ -61,17 +92,76 @@ async function apiRequest<T>(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const res = await fetch(path, {
-    cache: 'no-store',
-    ...options,
-    credentials: 'include',
-    headers,
-  });
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data?.success === false) {
-    throw new ApiError(data?.error || `Request failed (${res.status})`, res.status);
+  // Respect an external AbortSignal if provided by the caller
+  const externalSignal = options.signal;
+  const forwardAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', forwardAbort, { once: true });
+    }
   }
+
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      cache: 'no-store',
+      ...options,
+      credentials: 'include',
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      if (externalSignal?.aborted) {
+        throw new ApiError('Request was cancelled.', 0, { isNetworkError: true });
+      }
+      throw new ApiError(
+        'The request timed out. Please check your connection and try again.',
+        0,
+        { isNetworkError: true, isTimeout: true }
+      );
+    }
+    throw new ApiError(
+      'Unable to reach LoveWish right now. Please check your internet connection and try again.',
+      0,
+      { isNetworkError: true }
+    );
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', forwardAbort);
+    }
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  const data = contentType.includes('application/json')
+    ? await res.json().catch(() => null)
+    : null;
+
+  if (!res.ok || data?.success === false) {
+    let fallbackMessage = `Request failed (${res.status})`;
+    if (res.status === 429) {
+      fallbackMessage = 'Too many attempts. Please wait a moment and try again.';
+    } else if (res.status >= 502 && res.status <= 504) {
+      fallbackMessage = 'The server is temporarily unavailable. Please try again in a moment.';
+    } else if (res.status === 500) {
+      fallbackMessage = 'A server error occurred while processing your request. Please try again.';
+    }
+    throw new ApiError(data?.error || fallbackMessage, res.status);
+  }
+
+  if (data === null) {
+    throw new ApiError(
+      'Received an unexpected response from the server. Please try again.',
+      res.status
+    );
+  }
+
   return data as T;
 }
 

@@ -27,7 +27,10 @@ export function PublicNavbar() {
         {/* Left: Wordmark */}
         <button
           type="button"
-          onClick={() => navigateTo('/')}
+          onClick={() => {
+            setMobileOpen(false);
+            navigateTo('/');
+          }}
           className="flex items-center gap-2.5 text-left cursor-pointer group shrink-0"
         >
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-700 to-rose-900 text-white flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform duration-200">

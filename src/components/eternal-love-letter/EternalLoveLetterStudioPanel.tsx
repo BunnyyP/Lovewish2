@@ -38,6 +38,7 @@ import {
 } from './loveLetterHelpers';
 import { CinematicEngineSettingsCard } from '../ExperienceStudioControls';
 import { isCanonicalOccasionSlug } from '../../utils/catalogLock';
+import { validateFileUpload } from '../../utils/validation';
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -99,6 +100,11 @@ export function EternalLoveLetterStudioPanel({
     onDone: (url: string) => void
   ) => {
     setUploadNotice(null);
+    const check = validateFileUpload(file, { accept: 'image', maxBytes: 15 * 1024 * 1024 });
+    if (!check.valid) {
+      setUploadNotice(check.error || 'Please choose a valid JPG/PNG image under 15 MB.');
+      return;
+    }
     setUploadingKey(uploadId);
     try {
       const dataUrl = await fileToDataUrl(file);
@@ -413,6 +419,8 @@ export function EternalLoveLetterStudioPanel({
             <div className="flex items-center gap-2.5">
               {exp.songArtworkUrl && (
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={exp.songArtworkUrl}
                   alt="Song artwork"
                   className="w-10 h-10 rounded-lg object-cover border border-stone-300 shrink-0"
@@ -429,6 +437,7 @@ export function EternalLoveLetterStudioPanel({
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
+                    e.currentTarget.value = '';
                     if (f) {
                       handleImageUpload(f, 'song-art', (url) =>
                         setFormData(patchExp(formData, { songArtworkUrl: url }))
@@ -684,6 +693,8 @@ export function EternalLoveLetterStudioPanel({
               <div className="flex items-center gap-2">
                 {pg.imageUrl && (
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={pg.imageUrl}
                     alt={pg.title}
                     className="w-10 h-10 rounded-lg object-cover border border-stone-300 shrink-0"
@@ -698,6 +709,7 @@ export function EternalLoveLetterStudioPanel({
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
+                      e.currentTarget.value = '';
                       if (f) {
                         handleImageUpload(f, `sp-${idx}`, (url) => {
                           const next = [...storyPages];
@@ -889,6 +901,8 @@ export function EternalLoveLetterStudioPanel({
               <div className="flex items-center gap-2">
                 {place.imageUrl && (
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={place.imageUrl}
                     alt={place.name}
                     className="w-9 h-9 rounded-lg object-cover border border-stone-300 shrink-0"
@@ -903,6 +917,7 @@ export function EternalLoveLetterStudioPanel({
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
+                      e.currentTarget.value = '';
                       if (f) {
                         handleImageUpload(f, `pl-${idx}`, (url) => {
                           const next = [...places];
@@ -1046,6 +1061,8 @@ export function EternalLoveLetterStudioPanel({
                 <div className="flex items-center gap-2">
                   {dream.imageUrl && (
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={dream.imageUrl}
                       alt={dream.title}
                       className="w-8 h-8 rounded-lg object-cover border border-stone-300 shrink-0"
@@ -1060,6 +1077,7 @@ export function EternalLoveLetterStudioPanel({
                       className="hidden"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
+                        e.currentTarget.value = '';
                         if (f) {
                           handleImageUpload(f, `dr-${idx}`, (url) => {
                             const next = [...dreams];

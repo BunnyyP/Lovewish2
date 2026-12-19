@@ -48,6 +48,8 @@ import { usePlatform } from '../context/PlatformContext';
 import { OCCASION_PRESETS } from '../utils/occasionTemplates';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { generateProjectShareUrl } from '../utils/storage';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { isValidEmail, isValidUpiId, validateFileUpload } from '../utils/validation';
 import { navigateTo } from '../utils/router';
 import { EXCLUSIVE_THEMES_CATALOG } from '../utils/themeStyles';
 import {
@@ -87,6 +89,7 @@ export function SuperAdminDashboard() {
   } = usePlatform();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [syncingCloud, setSyncingCloud] = useState(false);
@@ -134,6 +137,20 @@ export function SuperAdminDashboard() {
   // Settings draft
   const [settingsDraft, setSettingsDraft] = useState<PlatformSettings | null>(null);
   const [uploadingQr, setUploadingQr] = useState(false);
+
+  // Busy / double-submit locks and inline delete confirm
+  const [refreshingOverview, setRefreshingOverview] = useState(false);
+  const [reviewingPaymentId, setReviewingPaymentId] = useState<string | null>(null);
+  const [busyCustomerUid, setBusyCustomerUid] = useState<string | null>(null);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [busyCategoryId, setBusyCategoryId] = useState<string | null>(null);
+  const [confirmDeleteCategoryId, setConfirmDeleteCategoryId] = useState<string | null>(null);
+  const [savingPackage, setSavingPackage] = useState(false);
+  const [busyPackageId, setBusyPackageId] = useState<string | null>(null);
+  const [confirmDeletePackageId, setConfirmDeletePackageId] = useState<string | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
 
   const cloudReconciledRef = useRef(false);
   const overviewSnapshotRef = useRef<{
@@ -302,8 +319,9 @@ export function SuperAdminDashboard() {
     [refreshBootstrap]
   );
 
-  const fetchOverview = useCallback(async () => {
+  const fetchOverview = useCallback(async (isManualRefresh = false) => {
     if (sessionLoading) return;
+    if (isManualRefresh) setRefreshingOverview(true);
     try {
       setError(null);
       const res = await api.getAdminOverview();
@@ -317,6 +335,7 @@ export function SuperAdminDashboard() {
       setSettings(res.settings);
       setSettingsDraft(res.settings);
       setActivityLogs(res.activityLogs || []);
+      setLoadFailed(false);
 
       const snapshotData = {
         categories: res.categories || [],
@@ -334,20 +353,28 @@ export function SuperAdminDashboard() {
         await reconcileBidirectionalCloud(snapshotData);
       }
     } catch (err: any) {
+      const status = typeof err?.status === 'number' ? err.status : 0;
       const msg = String(err?.message || '').toLowerCase();
       if (
+        status === 401 ||
+        status === 403 ||
         msg.includes('unauthorized') ||
         msg.includes('forbidden') ||
-        msg.includes('super admin access required') ||
-        msg.includes('403')
+        msg.includes('super admin access required')
       ) {
         await logoutAdmin();
         navigateTo('/admin/login', true);
         return;
       }
-      setError(err?.message || 'Admin session invalid.');
+      if (!isManualRefresh) {
+        setLoadFailed(true);
+      }
+      setError(
+        err?.message || 'Unable to load the Super Admin overview right now. Please try again.'
+      );
     } finally {
       setLoading(false);
+      if (isManualRefresh) setRefreshingOverview(false);
     }
   }, [sessionLoading, logoutAdmin, reconcileBidirectionalCloud]);
 
@@ -441,6 +468,9 @@ export function SuperAdminDashboard() {
     payment: PaymentRecord,
     action: 'verify' | 'reject' | 'refund'
   ) => {
+    if (reviewingPaymentId) return;
+    setReviewingPaymentId(payment.id);
+    setError(null);
     try {
       const res = await api.verifyPaymentAdmin(payment.id, {
         action,
@@ -474,11 +504,16 @@ export function SuperAdminDashboard() {
       }
     } catch (err: any) {
       setError(err?.message || 'Payment review action failed.');
+    } finally {
+      setReviewingPaymentId(null);
     }
   };
 
   // Customer management handlers
   const handleCustomerStatus = async (uid: string, status: UserProfile['status']) => {
+    if (busyCustomerUid) return;
+    setBusyCustomerUid(uid);
+    setError(null);
     try {
       const res = await api.updateCustomerStatusAdmin(uid, { status });
       await runCloudMutation('customer status', async () => {
@@ -491,10 +526,15 @@ export function SuperAdminDashboard() {
       showNotice(`Customer account updated to ${status}.`);
     } catch (err: any) {
       setError(err?.message || 'Unable to update customer status.');
+    } finally {
+      setBusyCustomerUid(null);
     }
   };
 
   const handleResetCustomerPassword = async (customer: UserProfile) => {
+    if (busyCustomerUid) return;
+    setBusyCustomerUid(customer.uid);
+    setError(null);
     try {
       const res = await api.resetCustomerPasswordAdmin(customer.uid);
       const fullLink = `${window.location.origin}${res.setupLink}`;
@@ -507,18 +547,32 @@ export function SuperAdminDashboard() {
       await fetchOverview();
     } catch (err: any) {
       setError(err?.message || 'Unable to issue password reset link.');
+    } finally {
+      setBusyCustomerUid(null);
     }
   };
 
   // Category CRUD
   const handleSaveCategory = async (e: FormEvent) => {
     e.preventDefault();
-    if (!catForm || !catForm.name || !catForm.slug) return;
+    if (savingCategory || !catForm) return;
+    if (!catForm.name?.trim() || !catForm.slug?.trim()) {
+      setError('Category name and slug are required.');
+      return;
+    }
+    const basePrice = Number(catForm.basePrice);
+    if (!Number.isFinite(basePrice) || basePrice < 0) {
+      setError('Starting price must be 0 or greater.');
+      return;
+    }
+    setSavingCategory(true);
+    setError(null);
     try {
       const res = await api.upsertCategoryAdmin({
         ...catForm,
-        name: catForm.name,
-        slug: catForm.slug,
+        name: catForm.name.trim(),
+        slug: catForm.slug.trim() as CategoryItem['slug'],
+        basePrice,
       });
       const cloudSynced = await runCloudMutation('category save', () =>
         upsertCategoryToFirestore(res.category)
@@ -533,22 +587,33 @@ export function SuperAdminDashboard() {
       );
     } catch (err: any) {
       setError(err?.message || 'Failed to save category.');
+    } finally {
+      setSavingCategory(false);
     }
   };
 
   const handleToggleCategory = async (cat: CategoryItem) => {
+    if (busyCategoryId) return;
+    setBusyCategoryId(cat.id);
+    setError(null);
     try {
       const res = await api.upsertCategoryAdmin({ ...cat, isActive: !cat.isActive });
       await runCloudMutation('category toggle', () => upsertCategoryToFirestore(res.category));
       await fetchOverview();
       await refreshBootstrap();
+      showNotice(`Category "${cat.name}" ${res.category.isActive ? 'enabled' : 'disabled'}.`);
     } catch (err: any) {
       setError(err?.message || 'Unable to toggle category.');
+    } finally {
+      setBusyCategoryId(null);
     }
   };
 
   const handleDeleteCategory = async (id: string) => {
-    if (!window.confirm('Delete this category?')) return;
+    if (busyCategoryId) return;
+    setBusyCategoryId(id);
+    setConfirmDeleteCategoryId(null);
+    setError(null);
     try {
       await api.deleteCategoryAdmin(id);
       await runCloudMutation('category delete', () => deleteCategoryFromFirestore(id));
@@ -557,18 +622,51 @@ export function SuperAdminDashboard() {
       showNotice('Category deleted.');
     } catch (err: any) {
       setError(err?.message || 'Failed to delete category.');
+    } finally {
+      setBusyCategoryId(null);
     }
   };
 
   // Package CRUD
   const handleSavePackage = async (e: FormEvent) => {
     e.preventDefault();
-    if (!pkgForm || !pkgForm.name || pkgForm.price === undefined) return;
+    if (savingPackage || !pkgForm) return;
+    if (!pkgForm.name?.trim()) {
+      setError('Package name is required.');
+      return;
+    }
+    const parsedPrice = Number(pkgForm.price);
+    const parsedValidity = Number(pkgForm.validityDays ?? 365);
+    const parsedPhotos = Number(pkgForm.maxPhotos ?? 12);
+    const parsedVideos = Number(pkgForm.maxVideos ?? 3);
+
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setError('Package price must be 0 or greater.');
+      return;
+    }
+    if (!Number.isFinite(parsedValidity) || parsedValidity < 1) {
+      setError('Validity must be at least 1 day.');
+      return;
+    }
+    if (!Number.isFinite(parsedPhotos) || parsedPhotos < 1) {
+      setError('Max photos must be at least 1.');
+      return;
+    }
+    if (!Number.isFinite(parsedVideos) || parsedVideos < 0) {
+      setError('Max videos must be 0 or greater.');
+      return;
+    }
+
+    setSavingPackage(true);
+    setError(null);
     try {
       const res = await api.upsertPackageAdmin({
         ...pkgForm,
-        name: pkgForm.name,
-        price: Number(pkgForm.price),
+        name: pkgForm.name.trim(),
+        price: parsedPrice,
+        validityDays: Math.floor(parsedValidity),
+        maxPhotos: Math.floor(parsedPhotos),
+        maxVideos: Math.floor(parsedVideos),
       });
       const cloudSynced = await runCloudMutation('package save', () =>
         upsertPackageToFirestore(res.package)
@@ -583,11 +681,16 @@ export function SuperAdminDashboard() {
       );
     } catch (err: any) {
       setError(err?.message || 'Failed to save package.');
+    } finally {
+      setSavingPackage(false);
     }
   };
 
   const handleDeletePackage = async (id: string) => {
-    if (!window.confirm('Delete this pricing package?')) return;
+    if (busyPackageId) return;
+    setBusyPackageId(id);
+    setConfirmDeletePackageId(null);
+    setError(null);
     try {
       await api.deletePackageAdmin(id);
       await runCloudMutation('package delete', () => deletePackageFromFirestore(id));
@@ -596,12 +699,20 @@ export function SuperAdminDashboard() {
       showNotice('Package deleted.');
     } catch (err: any) {
       setError(err?.message || 'Failed to delete package.');
+    } finally {
+      setBusyPackageId(null);
     }
   };
 
   // Platform Settings save + QR upload
   const handleQrImageUpload = async (file: File) => {
+    const check = validateFileUpload(file, { accept: 'image', maxBytes: 10 * 1024 * 1024 });
+    if (!check.valid) {
+      setError(check.error || 'Please upload a valid QR image (max 10 MB).');
+      return;
+    }
     setUploadingQr(true);
+    setError(null);
     try {
       const res = await uploadMediaToServer(file, file.name, file.type);
       if (res.url && !res.url.startsWith('blob:') && !res.url.startsWith('data:') && settingsDraft) {
@@ -619,9 +730,30 @@ export function SuperAdminDashboard() {
 
   const handleSaveSettings = async (e: FormEvent) => {
     e.preventDefault();
-    if (!settingsDraft) return;
+    if (savingSettings || !settingsDraft) return;
+    setError(null);
+
+    if (!isValidUpiId(settingsDraft.upiId)) {
+      setError('Please enter a valid UPI ID (e.g. merchant@okaxis).');
+      return;
+    }
+    if (!settingsDraft.brandName.trim()) {
+      setError('Brand Name is required.');
+      return;
+    }
+    if (settingsDraft.supportEmail.trim() && !isValidEmail(settingsDraft.supportEmail)) {
+      setError('Please enter a valid Support Email address or clear the field.');
+      return;
+    }
+
+    setSavingSettings(true);
     try {
-      const res = await api.updatePlatformSettingsAdmin(settingsDraft);
+      const res = await api.updatePlatformSettingsAdmin({
+        ...settingsDraft,
+        upiId: settingsDraft.upiId.trim(),
+        brandName: settingsDraft.brandName.trim(),
+        supportEmail: settingsDraft.supportEmail.trim(),
+      });
       const cloudSynced = await runCloudMutation('platform settings', () =>
         savePlatformSettingsToFirestore(res.settings)
       );
@@ -634,6 +766,8 @@ export function SuperAdminDashboard() {
       );
     } catch (err: any) {
       setError(err?.message || 'Failed to save settings.');
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -695,12 +829,13 @@ export function SuperAdminDashboard() {
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={fetchOverview}
+            disabled={refreshingOverview}
+            onClick={() => fetchOverview(true)}
             aria-label="Refresh"
-            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[38px] rounded-lg bg-stone-800 hover:bg-stone-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[38px] rounded-lg bg-stone-800 hover:bg-stone-700 disabled:opacity-50 text-xs font-semibold cursor-pointer whitespace-nowrap"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Refresh</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshingOverview ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">{refreshingOverview ? 'Refreshing...' : 'Refresh'}</span>
           </button>
           <button
             type="button"
@@ -747,12 +882,22 @@ export function SuperAdminDashboard() {
         </div>
       )}
 
-      {error && (
-        <div className="bg-rose-50 border-b border-rose-200 text-rose-800 px-4 py-2.5 text-xs font-semibold flex items-center justify-between">
+      {error && !loadFailed && (
+        <div className="bg-rose-50 border-b border-rose-200 text-rose-800 px-4 py-2.5 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
           <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} className="cursor-pointer">
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={refreshingOverview}
+              onClick={() => fetchOverview(true)}
+              className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white cursor-pointer"
+            >
+              Retry
+            </button>
+            <button type="button" onClick={() => setError(null)} className="cursor-pointer" aria-label="Dismiss error">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -793,6 +938,40 @@ export function SuperAdminDashboard() {
         <main className="lg:col-span-9 space-y-6 min-w-0">
           {loading ? (
             <div className="h-72 rounded-2xl border border-stone-200 bg-white animate-pulse" />
+          ) : loadFailed ? (
+            <div className="rounded-2xl border border-rose-200 bg-white p-8 sm:p-10 text-center space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center mx-auto">
+                <ShieldAlert className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="font-serif-romantic text-2xl font-bold text-stone-950">
+                  Could not load admin overview
+                </h2>
+                <p className="text-sm text-stone-600 max-w-md mx-auto">
+                  {error || 'Please check your internet connection and try again.'}
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoading(true);
+                    fetchOverview(false);
+                  }}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Try Again</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/admin/login')}
+                  className="px-5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 text-stone-700 hover:bg-stone-50 text-sm font-semibold cursor-pointer"
+                >
+                  Admin Login
+                </button>
+              </div>
+            </div>
           ) : (
             <>
               {/* A. OVERVIEW */}
@@ -908,10 +1087,11 @@ export function SuperAdminDashboard() {
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
+                                  disabled={reviewingPaymentId === pay.id}
                                   onClick={() => handlePaymentReview(pay, 'verify')}
-                                  className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                                 >
-                                  Approve Payment
+                                  {reviewingPaymentId === pay.id ? 'Approving...' : 'Approve Payment'}
                                 </button>
                                 <button
                                   type="button"
@@ -1049,28 +1229,33 @@ export function SuperAdminDashboard() {
                           <div className="flex flex-wrap items-center gap-2 pt-1">
                             <button
                               type="button"
+                              disabled={reviewingPaymentId === pay.id}
                               onClick={() => handlePaymentReview(pay, 'verify')}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                             >
                               <Check className="w-3.5 h-3.5" />
                               <span>
-                                {pay.status === 'verified'
+                                {reviewingPaymentId === pay.id
+                                  ? 'Processing...'
+                                  : pay.status === 'verified'
                                   ? 'Re-Generate Setup Link'
                                   : 'Approve Payment & Activate Account'}
                               </span>
                             </button>
                             <button
                               type="button"
+                              disabled={reviewingPaymentId === pay.id}
                               onClick={() => handlePaymentReview(pay, 'reject')}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-300 text-rose-700 hover:bg-rose-50 disabled:opacity-50 text-xs font-semibold cursor-pointer"
                             >
                               <X className="w-3.5 h-3.5" />
                               <span>Reject</span>
                             </button>
                             <button
                               type="button"
+                              disabled={reviewingPaymentId === pay.id}
                               onClick={() => handlePaymentReview(pay, 'refund')}
-                              className="px-3.5 py-2 rounded-xl border border-stone-300 text-stone-700 hover:bg-stone-50 text-xs font-semibold cursor-pointer"
+                              className="px-3.5 py-2 rounded-xl border border-stone-300 text-stone-700 hover:bg-stone-50 disabled:opacity-50 text-xs font-semibold cursor-pointer"
                             >
                               Mark Refunded
                             </button>
@@ -1153,10 +1338,15 @@ export function SuperAdminDashboard() {
                             <td className="py-3 px-4">
                               <select
                                 value={ord.status}
+                                disabled={busyOrderId === ord.id}
                                 onChange={async (e) => {
+                                  const nextStatus = e.target.value as OrderRecord['status'];
+                                  if (busyOrderId) return;
+                                  setBusyOrderId(ord.id);
+                                  setError(null);
                                   try {
                                     const res = await api.updateOrderStatusAdmin(ord.id, {
-                                      status: e.target.value as OrderRecord['status'],
+                                      status: nextStatus,
                                     });
                                     await runCloudMutation('order status', () =>
                                       syncOrderToFirestore(res.order)
@@ -1165,9 +1355,11 @@ export function SuperAdminDashboard() {
                                     showNotice(`Order ${ord.orderCode} updated.`);
                                   } catch (err: any) {
                                     setError(err?.message || 'Unable to update order status.');
+                                  } finally {
+                                    setBusyOrderId(null);
                                   }
                                 }}
-                                className="px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-semibold"
+                                className="px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white disabled:opacity-50 text-xs font-semibold"
                               >
                                 <option value="pending_payment">pending_payment</option>
                                 <option value="payment_submitted">payment_submitted</option>
@@ -1244,27 +1436,34 @@ export function SuperAdminDashboard() {
                               <div className="flex flex-wrap items-center gap-2 text-xs">
                                 <button
                                   type="button"
+                                  disabled={busyCustomerUid === cust.uid}
                                   onClick={() =>
                                     handleCustomerStatus(
                                       cust.uid,
                                       cust.status === 'active' ? 'suspended' : 'active'
                                     )
                                   }
-                                  className="px-3 py-1.5 rounded-lg border border-stone-300 hover:bg-stone-50 font-semibold cursor-pointer"
+                                  className="px-3 py-1.5 rounded-lg border border-stone-300 hover:bg-stone-50 disabled:opacity-50 font-semibold cursor-pointer"
                                 >
-                                  {cust.status === 'active' ? 'Suspend' : 'Activate'}
+                                  {busyCustomerUid === cust.uid
+                                    ? 'Updating...'
+                                    : cust.status === 'active'
+                                    ? 'Suspend'
+                                    : 'Activate'}
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={busyCustomerUid === cust.uid}
                                   onClick={() => handleCustomerStatus(cust.uid, 'deactivated')}
-                                  className="px-3 py-1.5 rounded-lg border border-stone-300 hover:bg-stone-50 font-semibold cursor-pointer"
+                                  className="px-3 py-1.5 rounded-lg border border-stone-300 hover:bg-stone-50 disabled:opacity-50 font-semibold cursor-pointer"
                                 >
                                   Deactivate
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={busyCustomerUid === cust.uid}
                                   onClick={() => handleResetCustomerPassword(cust)}
-                                  className="px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white font-semibold cursor-pointer"
+                                  className="px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white font-semibold cursor-pointer"
                                 >
                                   Reset Password
                                 </button>
@@ -1410,9 +1609,10 @@ export function SuperAdminDashboard() {
                         </button>
                         <button
                           type="submit"
-                          className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                          disabled={savingCategory}
+                          className="px-4 py-2 rounded-xl bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                         >
-                          Save Category
+                          {savingCategory ? 'Saving...' : 'Save Category'}
                         </button>
                       </div>
                     </form>
@@ -1452,12 +1652,17 @@ export function SuperAdminDashboard() {
                                 <div className="pt-3 border-t border-stone-100 flex items-center justify-between text-xs">
                                   <button
                                     type="button"
+                                    disabled={busyCategoryId === cat.id}
                                     onClick={() => handleToggleCategory(cat)}
-                                    className={`font-semibold cursor-pointer ${
+                                    className={`font-semibold cursor-pointer disabled:opacity-50 ${
                                       cat.isActive ? 'text-emerald-700' : 'text-stone-400'
                                     }`}
                                   >
-                                    {cat.isActive ? 'Enabled on Storefront' : 'Disabled'}
+                                    {busyCategoryId === cat.id
+                                      ? 'Updating...'
+                                      : cat.isActive
+                                      ? 'Enabled on Storefront'
+                                      : 'Disabled'}
                                   </button>
                                   <button
                                     type="button"
@@ -1494,14 +1699,35 @@ export function SuperAdminDashboard() {
                                       {cat.slug} · {cat.defaultTheme}
                                     </div>
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteCategory(cat.id)}
-                                    className="p-1.5 text-stone-400 hover:text-rose-700 cursor-pointer"
-                                    title="Remove archived record"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
+                                  {confirmDeleteCategoryId === cat.id ? (
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={busyCategoryId === cat.id}
+                                        onClick={() => handleDeleteCategory(cat.id)}
+                                        className="px-2 py-1 rounded bg-rose-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                                      >
+                                        Delete
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteCategoryId(null)}
+                                        className="px-2 py-1 rounded border border-stone-300 text-stone-600 cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={busyCategoryId === cat.id}
+                                      onClick={() => setConfirmDeleteCategoryId(cat.id)}
+                                      className="p-1.5 text-stone-400 hover:text-rose-700 disabled:opacity-50 cursor-pointer"
+                                      title="Remove archived record"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  )}
                                 </div>
                               ))}
                             </div>
@@ -1714,9 +1940,10 @@ export function SuperAdminDashboard() {
                         </button>
                         <button
                           type="submit"
-                          className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                          disabled={savingPackage}
+                          className="px-4 py-2 rounded-xl bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                         >
-                          Save Package
+                          {savingPackage ? 'Saving...' : 'Save Package'}
                         </button>
                       </div>
                     </form>
@@ -1747,13 +1974,34 @@ export function SuperAdminDashboard() {
                           >
                             Edit Price & Limits
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeletePackage(pkg.id)}
-                            className="p-1.5 text-stone-400 hover:text-rose-700 cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {confirmDeletePackageId === pkg.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busyPackageId === pkg.id}
+                                onClick={() => handleDeletePackage(pkg.id)}
+                                className="px-2.5 py-1 rounded bg-rose-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                {busyPackageId === pkg.id ? 'Deleting...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeletePackageId(null)}
+                                className="px-2.5 py-1 rounded border border-stone-300 text-stone-600 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busyPackageId === pkg.id}
+                              onClick={() => setConfirmDeletePackageId(pkg.id)}
+                              className="p-1.5 text-stone-400 hover:text-rose-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1912,8 +2160,10 @@ export function SuperAdminDashboard() {
                         <input
                           type="file"
                           accept="image/*"
+                          disabled={uploadingQr}
                           onChange={(e) => {
                             const f = e.target.files?.[0];
+                            e.currentTarget.value = '';
                             if (f) handleQrImageUpload(f);
                           }}
                           className="hidden"
@@ -1931,6 +2181,8 @@ export function SuperAdminDashboard() {
                     </div>
                     {settingsDraft.upiQrUrl && (
                       <img
+                        loading="lazy"
+                        decoding="async"
                         src={settingsDraft.upiQrUrl}
                         alt="Merchant QR Preview"
                         className="h-32 w-32 object-contain rounded-lg border border-stone-200 bg-white p-1"
@@ -2037,9 +2289,10 @@ export function SuperAdminDashboard() {
 
                   <button
                     type="submit"
-                    className="px-6 py-3 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer"
+                    disabled={savingSettings || uploadingQr}
+                    className="px-6 py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
                   >
-                    Save Platform Settings
+                    {savingSettings ? 'Saving Settings...' : 'Save Platform Settings'}
                   </button>
                 </form>
               )}
@@ -2090,7 +2343,11 @@ export function SuperAdminDashboard() {
                                 <td className="py-3 px-4">
                                   <button
                                     type="button"
+                                    disabled={busyProjectId === p.id}
                                     onClick={async () => {
+                                      if (busyProjectId) return;
+                                      setBusyProjectId(p.id);
+                                      setError(null);
                                       try {
                                         const res = await api.toggleProjectActiveAdmin(p.id, {
                                           isActive: !p.isActive,
@@ -2104,15 +2361,21 @@ export function SuperAdminDashboard() {
                                         );
                                       } catch (err: any) {
                                         setError(err?.message || 'Unable to update project status.');
+                                      } finally {
+                                        setBusyProjectId(null);
                                       }
                                     }}
-                                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer disabled:opacity-50 ${
                                       p.isActive
                                         ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                                         : 'bg-rose-50 text-rose-800 border border-rose-200'
                                     }`}
                                   >
-                                    {p.isActive ? 'Active (Click to Deactivate)' : 'Deactivated (Click to Enable)'}
+                                    {busyProjectId === p.id
+                                      ? 'Updating...'
+                                      : p.isActive
+                                      ? 'Active (Click to Deactivate)'
+                                      : 'Deactivated (Click to Enable)'}
                                   </button>
                                 </td>
                               </tr>
@@ -2174,6 +2437,8 @@ export function SuperAdminDashboard() {
               </button>
             </div>
             <img
+              loading="lazy"
+              decoding="async"
               src={previewProofUrl}
               alt="Customer payment proof"
               className="w-full max-h-[70vh] object-contain rounded-xl bg-stone-100"
@@ -2205,9 +2470,13 @@ export function SuperAdminDashboard() {
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(issuedLinkModal.link);
-                  showNotice('Setup link copied to clipboard.');
+                onClick={async () => {
+                  const ok = await copyTextToClipboard(issuedLinkModal.link);
+                  if (ok) {
+                    showNotice('Setup link copied to clipboard.');
+                  } else {
+                    setError('Clipboard copy unavailable here. Please select and copy the link above.');
+                  }
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-stone-900 text-white text-xs font-semibold cursor-pointer"
               >

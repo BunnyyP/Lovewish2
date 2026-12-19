@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowRight,
@@ -32,6 +32,7 @@ import { RomanticTouchOverlayCanvas } from '../cinematic/RomanticTouchOverlayCan
 import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymbols';
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
 import { RomanticEnvelopeOpening } from '../RomanticEnvelopeOpening';
+import { copyTextToClipboard } from '../../utils/clipboard';
 
 interface TheBigQuestionExperienceProps {
   config: SurpriseConfig;
@@ -132,6 +133,8 @@ export function TheBigQuestionExperience({
   const [flippedPhotoIds, setFlippedPhotoIds] = useState<Record<string, boolean>>({});
   const [showPhotoBooth, setShowPhotoBooth] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [copyError, setCopyError] = useState('');
+  const fireworksTimerRef = useRef<number | null>(null);
 
   const [countdown, setCountdown] = useState(() =>
     getCountdownParts(exp.proposalCountdownIso || exp.countdownTargetIso, config.birthdayDate)
@@ -212,11 +215,19 @@ export function TheBigQuestionExperience({
     });
   };
 
+  useEffect(() => {
+    return () => {
+      if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+    };
+  }, []);
+
   const handleSayYes = () => {
+    if (answerState === 'yes') return;
     setAnswerState('yes');
     sound.playCelebrationPop();
     fireHeartConfetti();
-    setTimeout(() => fireFireworks(), 280);
+    if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+    fireworksTimerRef.current = window.setTimeout(() => fireFireworks(), 280);
     onAnswerProposal?.('yes');
   };
 
@@ -238,9 +249,14 @@ export function TheBigQuestionExperience({
     onAnswerProposal?.('thinking');
   };
 
-  const handleCopyShare = () => {
+  const handleCopyShare = async () => {
+    setCopyError('');
     const url = shareId ? generateProjectShareUrl(shareId) : generateShareUrl(config);
-    navigator.clipboard.writeText(url);
+    const ok = await copyTextToClipboard(url);
+    if (!ok) {
+      setCopyError('Clipboard copy was blocked. Please copy the URL from your browser bar.');
+      return;
+    }
     setCopiedShare(true);
     sound.playSparkleChime();
     setTimeout(() => setCopiedShare(false), 2600);
@@ -589,6 +605,8 @@ export function TheBigQuestionExperience({
             {config.surpriseBoxMediaType === 'image' && config.surpriseBoxMediaUrl && (
               <div className="rounded-2xl overflow-hidden bg-black/40 border border-white/10 max-w-xl mx-auto">
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={resolveAssetUrl(config.surpriseBoxMediaUrl, DEFAULT_MEDIA_ASSETS.surpriseRosesImg)}
                   alt="Proposal keepsake memory"
                   referrerPolicy="no-referrer"
@@ -722,6 +740,8 @@ export function TheBigQuestionExperience({
                           ) : (
                             <>
                               <img
+                                loading="lazy"
+                                decoding="async"
                                 src={photo.url}
                                 alt={photo.caption || `Memory ${idx + 1}`}
                                 referrerPolicy="no-referrer"
@@ -782,6 +802,8 @@ export function TheBigQuestionExperience({
                         className="rounded-xl bg-[#121038] border border-[#818CF8]/35 p-3 space-y-2 text-center"
                       >
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={strip.url}
                           alt={strip.caption || 'Saved photo booth strip'}
                           referrerPolicy="no-referrer"
@@ -947,6 +969,7 @@ export function TheBigQuestionExperience({
               <span>Seal &amp; Replay Envelope</span>
             </button>
           </div>
+          {copyError && <p className="text-xs text-rose-300 font-medium">{copyError}</p>}
         </div>
       </section>
 
@@ -973,6 +996,8 @@ export function TheBigQuestionExperience({
                 <X className="w-4 h-4" />
               </button>
               <img
+                loading="lazy"
+                decoding="async"
                 src={photos[lightboxIdx].url}
                 alt={photos[lightboxIdx].caption || 'Proposal memory'}
                 referrerPolicy="no-referrer"

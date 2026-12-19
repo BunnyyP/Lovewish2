@@ -386,6 +386,8 @@ function BookPageSurface({
                 <div className="mx-auto max-w-[230px] sm:max-w-[260px] bg-white p-2 pb-3 rounded-sm shadow-[0_6px_18px_rgba(28,25,23,0.12)] border border-black/10 -rotate-[0.8deg]">
                   {!imgFailed ? (
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={page.photoUrl}
                       alt={page.photoCaption || page.title}
                       referrerPolicy="no-referrer"

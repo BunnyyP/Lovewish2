@@ -37,6 +37,7 @@ import { RomanticTouchOverlayCanvas } from '../cinematic/RomanticTouchOverlayCan
 import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymbols';
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
 import { RomanticEnvelopeOpening } from '../RomanticEnvelopeOpening';
+import { copyTextToClipboard } from '../../utils/clipboard';
 
 interface CelebrationBirthdayExperienceProps {
   config: SurpriseConfig;
@@ -331,17 +332,23 @@ export function CelebrationBirthdayExperience({
   const [giftOpened, setGiftOpened] = useState(false);
   const [wishInput, setWishInput] = useState(config.sealedWish || '');
   const [wishSaved, setWishSaved] = useState(Boolean(config.sealedWish));
+  const [wishError, setWishError] = useState('');
+  const [micError, setMicError] = useState('');
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [showPhotoBooth, setShowPhotoBooth] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [copyError, setCopyError] = useState('');
   const [countdown, setCountdown] = useState(() =>
     getCountdownParts(exp.birthdayCountdownIso, config.birthdayDate)
   );
 
-  // Mic cleanup refs
+  // Mic & timer cleanup refs
   const audioCtxRef = useRef<AudioContext | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const animFrameRef = useRef<number | null>(null);
+  const fireworksTimerRef = useRef<number | null>(null);
+  const replayTimerRef = useRef<number | null>(null);
+  const enterMusicTimerRef = useRef<number | null>(null);
 
   const personalized = useMemo(() => {
     const recipient = config.recipientName?.trim() || 'you';
@@ -467,14 +474,22 @@ export function CelebrationBirthdayExperience({
     setMicListening(false);
   };
 
-  useEffect(() => () => stopMic(), []);
+  useEffect(() => {
+    return () => {
+      stopMic();
+      if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+      if (replayTimerRef.current) clearTimeout(replayTimerRef.current);
+      if (enterMusicTimerRef.current) clearTimeout(enterMusicTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (litCandles.length > 0 && litCandles.every((lit) => !lit) && !allCandlesBlown) {
       setAllCandlesBlown(true);
       sound.playCelebrationPop();
       fireHeartConfetti();
-      setTimeout(() => fireFireworks(), 350);
+      if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+      fireworksTimerRef.current = window.setTimeout(() => fireFireworks(), 350);
       stopMic();
     }
   }, [litCandles, allCandlesBlown]);
@@ -1942,8 +1957,13 @@ export function CelebrationBirthdayExperience({
 
   const toggleMicBlow = async () => {
     sound.primeAudio();
+    setMicError('');
     if (micListening) {
       stopMic();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicError('Microphone detection is not supported in this browser. Tap candles or Blow All instead.');
       return;
     }
     try {
@@ -1972,6 +1992,7 @@ export function CelebrationBirthdayExperience({
       scan();
     } catch {
       setMicListening(false);
+      setMicError('Microphone permission denied or unavailable. Tap candles or Blow All instead.');
     }
   };
 
@@ -1985,14 +2006,21 @@ export function CelebrationBirthdayExperience({
 
   const handleSaveWishSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!wishInput.trim()) return;
+    const cleaned = wishInput.trim();
+    if (!cleaned) {
+      setWishError('Please write your birthday wish before saving.');
+      return;
+    }
+    setWishError('');
     setWishSaved(true);
     sound.playSparkleChime();
-    onSaveWish?.(wishInput.trim());
+    onSaveWish?.(cleaned);
   };
 
   const handleRedeemCoupon = (id: string) => {
     if (!onUpdateCoupons) return;
+    const target = (config.coupons || []).find((c) => c.id === id);
+    if (!target || target.redeemed) return;
     sound.playCelebrationPop();
     fireHeartConfetti();
     const updated = (config.coupons || []).map((c) =>
@@ -2001,9 +2029,14 @@ export function CelebrationBirthdayExperience({
     onUpdateCoupons(updated);
   };
 
-  const handleCopyShare = () => {
+  const handleCopyShare = async () => {
+    setCopyError('');
     const url = shareId ? generateProjectShareUrl(shareId) : generateShareUrl(config);
-    navigator.clipboard.writeText(url);
+    const ok = await copyTextToClipboard(url);
+    if (!ok) {
+      setCopyError('Clipboard copy was blocked. Please copy the link from your browser address bar.');
+      return;
+    }
     setCopiedShare(true);
     sound.playSparkleChime();
     setTimeout(() => setCopiedShare(false), 2600);
@@ -2016,7 +2049,8 @@ export function CelebrationBirthdayExperience({
 
   const handleReplayCupidFilm = () => {
     document.getElementById('bday-film')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    setTimeout(() => {
+    if (replayTimerRef.current) clearTimeout(replayTimerRef.current);
+    replayTimerRef.current = window.setTimeout(() => {
       resetFilmRef.current?.();
     }, 350);
   };
@@ -2051,7 +2085,8 @@ export function CelebrationBirthdayExperience({
         onEnterExperience={(withMusic) => {
           setEnvelopeOpened(true);
           if (withMusic) {
-            setTimeout(() => startMusicOnInteraction(), 80);
+            if (enterMusicTimerRef.current) clearTimeout(enterMusicTimerRef.current);
+            enterMusicTimerRef.current = window.setTimeout(() => startMusicOnInteraction(), 80);
           }
         }}
         onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
@@ -2711,6 +2746,9 @@ export function CelebrationBirthdayExperience({
                     <span>Birthday Video</span>
                   </button>
                 </div>
+                {micError && (
+                  <p className="text-xs font-medium text-[#A80F43]">{micError}</p>
+                )}
               </div>
             </section>
           )}
@@ -2842,6 +2880,8 @@ export function CelebrationBirthdayExperience({
                 {config.surpriseBoxMediaType === 'image' && config.surpriseBoxMediaUrl && (
                   <div className="rounded-2xl overflow-hidden bg-[#FFF3EB]">
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={resolveAssetUrl(
                         config.surpriseBoxMediaUrl,
                         DEFAULT_MEDIA_ASSETS.surpriseRosesImg
@@ -2927,21 +2967,27 @@ export function CelebrationBirthdayExperience({
                   Seal Your Birthday Wish
                 </div>
                 {!wishSaved ? (
-                  <form onSubmit={handleSaveWishSubmit} className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="text"
-                      value={wishInput}
-                      onChange={(e) => setWishInput(e.target.value)}
-                      placeholder={config.secretWishPrompt || 'Write your birthday wish here...'}
-                      className="flex-1 px-4 py-2.5 rounded-xl border border-[#D4235C]/25 bg-[#FFF6EE]/60 text-sm text-[#3A1422] focus:outline-none focus:ring-2 focus:ring-[#D4235C]"
-                    />
-                    <button
-                      type="submit"
-                      className="px-5 py-2.5 rounded-xl bg-[#D4235C] hover:bg-[#A80F43] text-white text-xs font-semibold cursor-pointer min-h-[44px]"
-                    >
-                      Save Wish
-                    </button>
-                  </form>
+                  <div className="space-y-2">
+                    <form onSubmit={handleSaveWishSubmit} className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={wishInput}
+                        onChange={(e) => {
+                          setWishInput(e.target.value);
+                          if (wishError) setWishError('');
+                        }}
+                        placeholder={config.secretWishPrompt || 'Write your birthday wish here...'}
+                        className="flex-1 px-4 py-2.5 rounded-xl border border-[#D4235C]/25 bg-[#FFF6EE]/60 text-sm text-[#3A1422] focus:outline-none focus:ring-2 focus:ring-[#D4235C]"
+                      />
+                      <button
+                        type="submit"
+                        className="px-5 py-2.5 rounded-xl bg-[#D4235C] hover:bg-[#A80F43] text-white text-xs font-semibold cursor-pointer min-h-[44px]"
+                      >
+                        Save Wish
+                      </button>
+                    </form>
+                    {wishError && <p className="text-xs font-medium text-[#A80F43]">{wishError}</p>}
+                  </div>
                 ) : (
                   <div className="p-3.5 rounded-xl bg-[#FFF3EB] border border-[#D4235C]/20 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 text-sm text-[#3A1422]">
                     <span className="break-words min-w-0">
@@ -3009,6 +3055,8 @@ export function CelebrationBirthdayExperience({
                     >
                       <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#FFF3EB]">
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={photo.url}
                           alt={photo.caption || `Memory ${idx + 1}`}
                           referrerPolicy="no-referrer"
@@ -3188,6 +3236,7 @@ export function CelebrationBirthdayExperience({
                   <span>Seal &amp; Replay Envelope</span>
                 </button>
               </div>
+              {copyError && <p className="text-xs text-[#FDE68A] font-medium">{copyError}</p>}
             </div>
           </section>
 
@@ -3214,6 +3263,8 @@ export function CelebrationBirthdayExperience({
                     <X className="w-4 h-4" />
                   </button>
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={photos[lightboxIdx].url}
                     alt={photos[lightboxIdx].caption || 'Birthday Memory'}
                     referrerPolicy="no-referrer"

@@ -30,6 +30,7 @@ import { RomanticTouchOverlayCanvas } from '../cinematic/RomanticTouchOverlayCan
 import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymbols';
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
 import { RomanticEnvelopeOpening } from '../RomanticEnvelopeOpening';
+import { copyTextToClipboard } from '../../utils/clipboard';
 
 interface OurForeverStoryExperienceProps {
   config: SurpriseConfig;
@@ -107,6 +108,7 @@ export function OurForeverStoryExperience({
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [showPhotoBooth, setShowPhotoBooth] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [copyError, setCopyError] = useState('');
 
   const weddingDateValue = exp.weddingDate || config.birthdayDate;
   const duration = useMemo(() => getMarriageDuration(weddingDateValue), [weddingDateValue]);
@@ -143,6 +145,8 @@ export function OurForeverStoryExperience({
 
   const handleRedeemPromise = (id: string) => {
     if (!onUpdateCoupons) return;
+    const target = (config.coupons || []).find((c) => c.id === id);
+    if (!target || target.redeemed) return;
     sound.playSparkleChime();
     fireHeartConfetti();
     const updated = (config.coupons || []).map((c) =>
@@ -151,9 +155,14 @@ export function OurForeverStoryExperience({
     onUpdateCoupons(updated);
   };
 
-  const handleCopyShare = () => {
+  const handleCopyShare = async () => {
+    setCopyError('');
     const url = shareId ? generateProjectShareUrl(shareId) : generateShareUrl(config);
-    navigator.clipboard.writeText(url);
+    const ok = await copyTextToClipboard(url);
+    if (!ok) {
+      setCopyError('Clipboard copy was blocked. Please copy the URL from your browser bar.');
+      return;
+    }
     setCopiedShare(true);
     sound.playSparkleChime();
     setTimeout(() => setCopiedShare(false), 2500);
@@ -326,6 +335,8 @@ export function OurForeverStoryExperience({
             >
               <div className="lg:col-span-6 bg-[#D1FAE5] min-h-[260px]">
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={resolveAssetUrl(timeline[activeStageIdx].imageUrl, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                   alt={timeline[activeStageIdx].title}
                   referrerPolicy="no-referrer"
@@ -436,6 +447,8 @@ export function OurForeverStoryExperience({
                 >
                   <div className="relative aspect-[4/3] overflow-hidden bg-[#ECFDF5]">
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={photo.url}
                       alt={photo.caption || `Anniversary moment ${idx + 1}`}
                       referrerPolicy="no-referrer"
@@ -650,6 +663,7 @@ export function OurForeverStoryExperience({
               <span>Seal &amp; Replay Envelope</span>
             </button>
           </div>
+          {copyError && <p className="text-xs text-rose-700 font-medium">{copyError}</p>}
         </div>
       </section>
 
@@ -673,6 +687,8 @@ export function OurForeverStoryExperience({
                 <X className="w-4 h-4" />
               </button>
               <img
+                loading="lazy"
+                decoding="async"
                 src={photos[lightboxIdx].url}
                 alt={photos[lightboxIdx].caption || 'Wedding memory'}
                 referrerPolicy="no-referrer"

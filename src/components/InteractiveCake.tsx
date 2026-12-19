@@ -124,16 +124,24 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
   const themeStyles = getThemeStyles(config.theme);
   const [selectedFlavor, setSelectedFlavor] = useState<CakeFlavor>('strawberry');
 
-  const [candles, setCandles] = useState([
-    { id: 1, lit: true, height: 50, emberDrift: '-4px' },
-    { id: 2, lit: true, height: 60, emberDrift: '6px' },
-    { id: 3, lit: true, height: 54, emberDrift: '-2px' },
-    { id: 4, lit: true, height: 58, emberDrift: '5px' },
-    { id: 5, lit: true, height: 48, emberDrift: '-5px' },
-  ]);
+  const targetCandleCount = Math.max(3, Math.min(9, config.experience?.candleCount || 5));
+  const createCandles = useCallback((count: number) => {
+    const heights = [50, 60, 54, 58, 48, 56, 52, 59, 49];
+    const drifts = ['-4px', '6px', '-2px', '5px', '-5px', '4px', '-3px', '5px', '-4px'];
+    return Array.from({ length: count }, (_, idx) => ({
+      id: idx + 1,
+      lit: true,
+      height: heights[idx % heights.length],
+      emberDrift: drifts[idx % drifts.length],
+    }));
+  }, []);
+
+  const [candles, setCandles] = useState(() => createCandles(targetCandleCount));
 
   const [wishText, setWishText] = useState(config.sealedWish || '');
   const [wishSaved, setWishSaved] = useState(Boolean(config.sealedWish));
+  const [wishError, setWishError] = useState('');
+  const [micError, setMicError] = useState('');
   const [allBlownOut, setAllBlownOut] = useState(false);
   const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
   const [isListeningMic, setIsListeningMic] = useState(false);
@@ -145,12 +153,20 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
   const analyserRef = useRef<AnalyserNode | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const animFrameRef = useRef<number | null>(null);
+  const fireworksTimerRef = useRef<number | null>(null);
+  const videoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCandles(createCandles(targetCandleCount));
+    setAllBlownOut(false);
+  }, [targetCandleCount, createCandles]);
 
   // Sync sealed wish from config
   useEffect(() => {
     if (config.sealedWish) {
       setWishText(config.sealedWish);
       setWishSaved(true);
+      setWishError('');
     }
   }, [config.sealedWish]);
 
@@ -173,23 +189,27 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
   useEffect(() => {
     return () => {
       stopMic();
+      if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+      if (videoTimerRef.current) clearTimeout(videoTimerRef.current);
     };
   }, []);
 
   // Check if all candles are blown out
   useEffect(() => {
     const unlitCount = candles.filter((c) => !c.lit).length;
-    if (unlitCount === candles.length && !allBlownOut) {
+    if (candles.length > 0 && unlitCount === candles.length && !allBlownOut) {
       setAllBlownOut(true);
       sound.playCelebrationPop();
       fireHeartConfetti();
-      setTimeout(() => fireFireworks(), 400);
+      if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+      fireworksTimerRef.current = window.setTimeout(() => fireFireworks(), 400);
       stopMic();
 
       // Trigger Celebration Video Modal when candles are blown out
       const autoplayVideo = config.celebrationVideoAutoplay !== false;
       if (autoplayVideo) {
-        setTimeout(() => {
+        if (videoTimerRef.current) clearTimeout(videoTimerRef.current);
+        videoTimerRef.current = window.setTimeout(() => {
           setIsVideoModalOpen(true);
         }, 800);
       }
@@ -221,6 +241,8 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
 
   // Relight all candles
   const relightCandles = useCallback(() => {
+    if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+    if (videoTimerRef.current) clearTimeout(videoTimerRef.current);
     sound.playSparkleChime();
     setCandles((prev) => prev.map((c) => ({ ...c, lit: true })));
     setAllBlownOut(false);
@@ -251,11 +273,16 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
   // Save birthday wish
   const handleSaveWish = (e: FormEvent) => {
     e.preventDefault();
-    if (!wishText.trim()) return;
+    const cleaned = wishText.trim();
+    if (!cleaned) {
+      setWishError('Please type your birthday wish before sealing it.');
+      return;
+    }
+    setWishError('');
     setWishSaved(true);
     sound.playSparkleChime();
     if (onSaveWish) {
-      onSaveWish(wishText.trim());
+      onSaveWish(cleaned);
     }
     blowAllCandles();
   };
@@ -263,8 +290,14 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
   // Optional manual microphone blow detection toggle
   const toggleMicDetection = async () => {
     sound.primeAudio();
+    setMicError('');
     if (isListeningMic) {
       stopMic();
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicError('Microphone detection is not supported in this browser. Tap candles or Blow All instead.');
       return;
     }
 
@@ -312,6 +345,7 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
       checkBlow();
     } catch {
       setIsListeningMic(false);
+      setMicError('Microphone permission denied or unavailable. Tap individual candles or Blow All instead.');
     }
   };
 
@@ -632,8 +666,8 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
         <div className="mt-6 flex items-center justify-center gap-2">
           <span className="text-xs font-semibold px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 border border-amber-300/80 shadow-2xs">
             {litCandleCount > 0
-              ? `🔥 ${litCandleCount} of 5 Candles Glowing`
-              : '✨ All 5 Candles Blown Out! All Wishes Granted!'}
+              ? `🔥 ${litCandleCount} of ${candles.length} Candles Glowing`
+              : `✨ All ${candles.length} Candles Blown Out! All Wishes Granted!`}
           </span>
         </div>
 
@@ -735,6 +769,10 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
           )}
         </div>
 
+        {micError && (
+          <p className="mt-3 text-xs font-medium text-rose-500 text-center">{micError}</p>
+        )}
+
         {/* Secret Birthday Wish Input Form */}
         <div className="mt-8 pt-6 border-t border-stone-200/60 dark:border-stone-700/60 text-left">
           <div
@@ -745,21 +783,27 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
           </div>
 
           {!wishSaved ? (
-            <form onSubmit={handleSaveWish} className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={wishText}
-                onChange={(e) => setWishText(e.target.value)}
-                placeholder={config.secretWishPrompt || 'Type your secret wish here before blowing...'}
-                className={`flex-1 min-w-0 px-4 py-2.5 rounded-xl ${themeStyles.cardHighlightBg} border ${themeStyles.cardBorder} text-sm focus:outline-none focus:ring-2 focus:ring-rose-400 ${themeStyles.isDark ? 'text-stone-100 placeholder-stone-400' : 'text-stone-900 placeholder-stone-500'}`}
-              />
-              <button
-                type="submit"
-                className={`px-5 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-xs sm:text-sm font-semibold transition-all cursor-pointer shrink-0 hover:scale-105 shadow-md`}
-              >
-                Seal Wish ✨
-              </button>
-            </form>
+            <div className="space-y-2">
+              <form onSubmit={handleSaveWish} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={wishText}
+                  onChange={(e) => {
+                    setWishText(e.target.value);
+                    if (wishError) setWishError('');
+                  }}
+                  placeholder={config.secretWishPrompt || 'Type your secret wish here before blowing...'}
+                  className={`flex-1 min-w-0 px-4 py-2.5 rounded-xl ${themeStyles.cardHighlightBg} border ${themeStyles.cardBorder} text-sm focus:outline-none focus:ring-2 focus:ring-rose-400 ${themeStyles.isDark ? 'text-stone-100 placeholder-stone-400' : 'text-stone-900 placeholder-stone-500'}`}
+                />
+                <button
+                  type="submit"
+                  className={`px-5 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-xs sm:text-sm font-semibold transition-all cursor-pointer shrink-0 hover:scale-105 shadow-md`}
+                >
+                  Seal Wish ✨
+                </button>
+              </form>
+              {wishError && <p className="text-xs font-medium text-rose-500">{wishError}</p>}
+            </div>
           ) : (
             <div
               className={`p-3.5 rounded-xl ${themeStyles.cardHighlightBg} border ${themeStyles.cardBorder} flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 text-xs sm:text-sm ${themeStyles.isDark ? 'text-emerald-300' : 'text-emerald-800'}`}

@@ -14,6 +14,8 @@ import {
   Camera,
   Gift,
   Lock,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { PublicNavbar } from '../components/PublicNavbar';
 import { OccasionLivePreview } from '../components/OccasionLivePreview';
@@ -125,10 +127,21 @@ const FAQS = [
 ];
 
 export function LandingPage() {
-  const { categories, packages, settings, bootstrapLoading } = usePlatform();
+  const { categories, packages, settings, bootstrapLoading, bootstrapError, refreshBootstrap } = usePlatform();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [activeHeroWorld, setActiveHeroWorld] = useState<number>(0);
+  const [retryingCatalog, setRetryingCatalog] = useState(false);
   const reducedMotion = useReducedMotion();
+
+  const handleRetryCatalog = async () => {
+    if (retryingCatalog) return;
+    setRetryingCatalog(true);
+    try {
+      await refreshBootstrap();
+    } finally {
+      setRetryingCatalog(false);
+    }
+  };
 
   const brandName = settings?.brandName || 'LoveWish';
   const heroTitle =
@@ -164,6 +177,8 @@ export function LandingPage() {
             src={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
             alt=""
             aria-hidden="true"
+            decoding="async"
+            fetchPriority="high"
             className="absolute inset-0 w-full h-full object-cover opacity-40"
           />
         )}
@@ -291,6 +306,8 @@ export function LandingPage() {
                   <img
                     src={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
                     alt={currentHeroWorld.title}
+                    decoding="async"
+                    fetchPriority="high"
                     className="w-full h-full object-cover"
                   />
                 )}
@@ -358,6 +375,29 @@ export function LandingPage() {
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="h-96 rounded-2xl border border-rose-200/70 bg-white animate-pulse p-6" />
             ))}
+          </div>
+        ) : categories.length === 0 ? (
+          <div className="rounded-2xl border border-rose-200 bg-white p-8 sm:p-10 text-center space-y-4">
+            <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center mx-auto">
+              <AlertCircle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="font-fraunces text-xl font-bold text-[#2B0D18]">
+                {bootstrapError ? 'Unable to load surprise themes' : 'No surprise categories available right now'}
+              </h3>
+              <p className="text-sm text-[#5C444D] max-w-md mx-auto">
+                {bootstrapError || 'Please check back in a moment or refresh to see the latest themes.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={retryingCatalog}
+              onClick={handleRetryCatalog}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer transition-colors"
+            >
+              <RefreshCw className={`w-4 h-4 ${retryingCatalog ? 'animate-spin' : ''}`} />
+              <span>{retryingCatalog ? 'Retrying...' : 'Try Again'}</span>
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-7">
@@ -471,8 +511,30 @@ export function LandingPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {packages.map((pkg) => (
+          {bootstrapLoading && packages.length === 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-80 rounded-2xl border border-rose-200/70 bg-white animate-pulse" />
+              ))}
+            </div>
+          ) : packages.length === 0 ? (
+            <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center space-y-3">
+              <p className="text-sm font-semibold text-[#2B0D18]">
+                {bootstrapError ? 'Unable to load pricing packages.' : 'No pricing packages are currently published.'}
+              </p>
+              <button
+                type="button"
+                disabled={retryingCatalog}
+                onClick={handleRetryCatalog}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${retryingCatalog ? 'animate-spin' : ''}`} />
+                <span>{retryingCatalog ? 'Retrying...' : 'Reload Pricing'}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {packages.map((pkg) => (
               <div
                 key={pkg.id}
                 className={`rounded-2xl p-7 flex flex-col justify-between bg-white transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1 ${
@@ -542,8 +604,9 @@ export function LandingPage() {
                   Select {pkg.name}
                 </button>
               </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -731,8 +794,27 @@ export function LandingPage() {
           </div>
         </div>
 
-        <div className="border-t border-rose-200/70 py-4 px-4 text-center text-xs text-[#6B5059]">
-          © {new Date().getFullYear()} {brandName}. All personalized surprises remain private to their creators and recipients.
+        <div className="border-t border-rose-200/70 py-4 px-4 text-center text-xs text-[#6B5059] space-y-2">
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <button
+              type="button"
+              onClick={() => navigateTo('/privacy')}
+              className="hover:text-rose-800 underline underline-offset-2 cursor-pointer transition-colors"
+            >
+              Privacy Policy
+            </button>
+            <span aria-hidden="true" className="text-rose-300">·</span>
+            <button
+              type="button"
+              onClick={() => navigateTo('/terms')}
+              className="hover:text-rose-800 underline underline-offset-2 cursor-pointer transition-colors"
+            >
+              Terms of Service
+            </button>
+          </div>
+          <div>
+            © {new Date().getFullYear()} {brandName}. All personalized surprises remain private to their creators and recipients.
+          </div>
         </div>
       </footer>
     </div>

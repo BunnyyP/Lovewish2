@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react';
-import { api } from '../services/apiClient';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { api, isAuthApiError } from '../services/apiClient';
 import { usePlatform } from '../context/PlatformContext';
 import { SurpriseConfig, LoveCoupon, SurpriseProject } from '../types';
 import { SurpriseExperienceViewer } from '../components/SurpriseExperienceViewer';
-import { CustomizerModal } from '../components/CustomizerModal';
+
+const CustomizerModal = lazy(() =>
+  import('../components/CustomizerModal').then((m) => ({ default: m.CustomizerModal }))
+);
 import { sanitizeConfigMediaForCloud, syncProjectToFirestore } from '../services/firestoreService';
 import { uploadMediaToCloudStorage } from '../services/mediaCloudService';
 import { hydrateSurpriseConfig } from '../utils/defaultAssets';
@@ -21,42 +25,31 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(true);
 
-  useEffect(() => {
+  const loadProject = useCallback(async () => {
     if (sessionLoading) return;
-    let cancelled = false;
-
-    api
-      .getCustomerProject(projectId)
-      .then((res) => {
-        if (cancelled) return;
-        setProject({
-          ...res.project,
-          config: hydrateSurpriseConfig(res.project.config),
-        });
-      })
-      .catch(async (err) => {
-        if (cancelled) return;
-        const msg = String(err?.message || '').toLowerCase();
-        if (
-          msg.includes('authentication required') ||
-          msg.includes('unauthorized') ||
-          msg.includes('account not found') ||
-          msg.includes('401')
-        ) {
-          await logoutCustomer();
-          navigateTo('/login', true);
-          return;
-        }
-        setError(err?.message || 'Could not load this surprise project.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.getCustomerProject(projectId);
+      setProject({
+        ...res.project,
+        config: hydrateSurpriseConfig(res.project.config),
       });
-
-    return () => {
-      cancelled = true;
-    };
+    } catch (err: any) {
+      if (isAuthApiError(err)) {
+        await logoutCustomer();
+        navigateTo('/login', true);
+        return;
+      }
+      setError(err?.message || 'Could not load this surprise project.');
+    } finally {
+      setLoading(false);
+    }
   }, [projectId, sessionLoading, logoutCustomer]);
+
+  useEffect(() => {
+    loadProject();
+  }, [loadProject]);
 
   const handleSaveCloud = async (
     nextConfig: SurpriseConfig
@@ -170,18 +163,28 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
   if (error || !project) {
     return (
       <div className="min-h-screen bg-[#FFFDFB] flex items-center justify-center p-6 text-center font-sans-clean">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-stone-200 p-8 space-y-4">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-stone-200 p-8 space-y-4 shadow-sm">
           <h2 className="font-serif-romantic text-2xl font-bold text-stone-950">
             Unable to Open Studio
           </h2>
           <p className="text-sm text-stone-600">{error || 'Project not found.'}</p>
-          <button
-            type="button"
-            onClick={() => navigateTo('/dashboard')}
-            className="px-5 py-2.5 rounded-xl bg-rose-700 text-white text-sm font-semibold cursor-pointer"
-          >
-            Back to My Dashboard
-          </button>
+          <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+            <button
+              type="button"
+              onClick={loadProject}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Try Again</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('/dashboard')}
+              className="px-5 py-2.5 min-h-[44px] rounded-xl border border-stone-200 text-stone-700 hover:bg-stone-50 text-sm font-semibold cursor-pointer"
+            >
+              Back to My Dashboard
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -214,15 +217,19 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
         topBannerLabel={`Studio Preview • ${project.title} (/s/${project.shareId})`}
       />
 
-      <CustomizerModal
-        config={project.config}
-        isOpen={isCustomizerOpen}
-        onClose={() => setIsCustomizerOpen(false)}
-        onSave={(newCfg) => setProject({ ...project, config: hydrateSurpriseConfig(newCfg) })}
-        ownerAuthenticated={true}
-        projectShareId={project.shareId}
-        onSaveAsync={handleSaveCloud}
-      />
+      {isCustomizerOpen && (
+        <Suspense fallback={null}>
+          <CustomizerModal
+            config={project.config}
+            isOpen={isCustomizerOpen}
+            onClose={() => setIsCustomizerOpen(false)}
+            onSave={(newCfg) => setProject({ ...project, config: hydrateSurpriseConfig(newCfg) })}
+            ownerAuthenticated={true}
+            projectShareId={project.shareId}
+            onSaveAsync={handleSaveCloud}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

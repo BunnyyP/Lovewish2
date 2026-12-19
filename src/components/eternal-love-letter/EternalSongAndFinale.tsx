@@ -86,6 +86,8 @@ export function EternalSongSection({ config, audio }: EternalSongSectionProps) {
                 {/* Center Artwork */}
                 {artwork ? (
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={artwork}
                     alt={songTitle}
                     className="w-20 h-20 rounded-full object-cover border-2 border-[#D4AF37]"

@@ -193,6 +193,7 @@ export function RomanticEnvelopeOpening({
   const [stage, setStage] = useState<'sealed' | 'cracking' | 'emerging'>('sealed');
   const [countdownLeft, setCountdownLeft] = useState<number | null>(null);
   const timerRef = useRef<number | null>(null);
+  const emergeRef = useRef<number | null>(null);
   const advanceRef = useRef<number | null>(null);
   const completedRef = useRef(false);
 
@@ -201,6 +202,7 @@ export function RomanticEnvelopeOpening({
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (emergeRef.current) clearTimeout(emergeRef.current);
       if (advanceRef.current) clearTimeout(advanceRef.current);
     };
   }, []);
@@ -209,6 +211,7 @@ export function RomanticEnvelopeOpening({
     if (completedRef.current) return;
     completedRef.current = true;
     if (timerRef.current) clearInterval(timerRef.current);
+    if (emergeRef.current) clearTimeout(emergeRef.current);
     if (advanceRef.current) clearTimeout(advanceRef.current);
     sound.stopIntroMusic();
     onEnterExperience(withMusic);
@@ -223,7 +226,8 @@ export function RomanticEnvelopeOpening({
     fireHeartConfetti();
     fireMultiColorConfetti(palette.confetti);
 
-    setTimeout(() => {
+    if (emergeRef.current) clearTimeout(emergeRef.current);
+    emergeRef.current = window.setTimeout(() => {
       setStage('emerging');
       sound.playSparkleChime();
     }, 480);

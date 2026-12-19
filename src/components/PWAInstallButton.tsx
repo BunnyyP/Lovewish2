@@ -61,6 +61,8 @@ export function PWAInstallButton({
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-rose-600 to-amber-500 p-0.5 shrink-0">
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src="/pwa-192x192.png"
                     alt="LoveWish App Icon"
                     className="w-full h-full rounded-[10px] object-cover"

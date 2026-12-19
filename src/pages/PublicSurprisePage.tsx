@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Heart, Lock } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Heart, Lock, RefreshCw } from 'lucide-react';
 import { api, ApiError } from '../services/apiClient';
 import {
   fetchPublicShareFromFirestore,
@@ -39,9 +39,12 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
+
+  const loadSurprise = useCallback(() => {
     setLoading(true);
     setError(null);
+    setErrorStatus(null);
     setFirestorePasswordHash('');
 
     if (demoSlug) {
@@ -55,94 +58,118 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
         siteLockEnabled: false,
       });
       setLoading(false);
-      return;
+      return () => {};
     }
 
-    if (shareId) {
-      let cancelled = false;
-      Promise.allSettled([
-        api.getPublicSurprise(shareId),
-        fetchPublicShareFromFirestore(shareId),
-      ])
-        .then(([serverRes, fsRes]) => {
-          if (cancelled) return;
+    if (!shareId) {
+      setError('This surprise link is incomplete or missing its share code.');
+      setErrorStatus(404);
+      setLoading(false);
+      return () => {};
+    }
 
-          // Respect explicit server 403 (Admin/Customer paused or deactivated the link)
-          if (
-            serverRes.status === 'rejected' &&
-            serverRes.reason instanceof ApiError &&
-            serverRes.reason.status === 403
-          ) {
-            setError(
-              serverRes.reason.message ||
-                'This surprise link is currently deactivated or awaiting activation.'
-            );
-            return;
-          }
+    let cancelled = false;
+    Promise.allSettled([
+      api.getPublicSurprise(shareId),
+      fetchPublicShareFromFirestore(shareId),
+    ])
+      .then(([serverRes, fsRes]) => {
+        if (cancelled) return;
 
-          const serverProj =
-            serverRes.status === 'fulfilled' ? serverRes.value.project : null;
-          const fsShare =
-            fsRes.status === 'fulfilled' &&
-            fsRes.value &&
-            fsRes.value.project.isPublic &&
-            fsRes.value.project.isActive
-              ? fsRes.value
-              : null;
-
-          const chosen = pickFresherProject(serverProj, fsShare?.project || null);
-          if (chosen) {
-            const serverHash =
-              serverRes.status === 'fulfilled'
-                ? serverRes.value.siteLockPasswordHash || ''
-                : '';
-            const fsHash = fsShare?.siteLockPasswordHash || '';
-            const passwordHash =
-              chosen === fsShare?.project
-                ? fsHash || serverHash
-                : serverHash || fsHash;
-            setFirestorePasswordHash(chosen.config?.siteLockEnabled ? passwordHash : '');
-            setProject({
-              ...chosen,
-              config: hydrateSurpriseConfig(chosen.config),
-            });
-            return;
-          }
-
-          const errMessage =
-            serverRes.status === 'rejected'
-              ? serverRes.reason?.message
-              : undefined;
+        // Respect explicit server 403 (Admin/Customer paused or deactivated the link)
+        if (
+          serverRes.status === 'rejected' &&
+          serverRes.reason instanceof ApiError &&
+          serverRes.reason.status === 403
+        ) {
+          setErrorStatus(403);
           setError(
-            errMessage ||
-              'This surprise link is unavailable or has been paused by its creator.'
+            serverRes.reason.message ||
+              'This surprise link is currently deactivated or awaiting activation.'
           );
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
+          return;
+        }
 
-      return () => {
-        cancelled = true;
-      };
-    }
+        const serverProj =
+          serverRes.status === 'fulfilled' ? serverRes.value.project : null;
+        const fsShare =
+          fsRes.status === 'fulfilled' &&
+          fsRes.value &&
+          fsRes.value.project.isPublic &&
+          fsRes.value.project.isActive
+            ? fsRes.value
+            : null;
+
+        const chosen = pickFresherProject(serverProj, fsShare?.project || null);
+        if (chosen) {
+          const serverHash =
+            serverRes.status === 'fulfilled'
+              ? serverRes.value.siteLockPasswordHash || ''
+              : '';
+          const fsHash = fsShare?.siteLockPasswordHash || '';
+          const passwordHash =
+            chosen === fsShare?.project
+              ? fsHash || serverHash
+              : serverHash || fsHash;
+          setFirestorePasswordHash(chosen.config?.siteLockEnabled ? passwordHash : '');
+          setProject({
+            ...chosen,
+            config: hydrateSurpriseConfig(chosen.config),
+          });
+          return;
+        }
+
+        const errReason = serverRes.status === 'rejected' ? serverRes.reason : null;
+        setErrorStatus(errReason instanceof ApiError ? errReason.status : null);
+        setError(
+          errReason?.message ||
+            'This surprise link is unavailable or has been paused by its creator.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [shareId, demoSlug]);
+
+  useEffect(() => {
+    return loadSurprise();
+  }, [loadSurprise]);
+
+  const [interactionError, setInteractionError] = useState<string | null>(null);
+  const [interactionBusy, setInteractionBusy] = useState(false);
 
   const handleRecipientCoupons = (updatedCoupons: LoveCoupon[]) => {
     if (demoSlug && demoConfig) {
       setDemoConfig({ ...demoConfig, coupons: updatedCoupons });
       return;
     }
-    if (!project || !shareId) return;
+    if (!project || !shareId || interactionBusy) return;
+    const prevCoupons = project.config.coupons;
     const redeemedCouponIds = updatedCoupons.filter((c) => c.redeemed).map((c) => c.id);
+    setInteractionError(null);
+    setInteractionBusy(true);
     setProject({
       ...project,
       config: { ...project.config, coupons: updatedCoupons },
     });
-    api.interactPublicSurprise(shareId, { redeemedCouponIds }).catch(() => {});
+    api
+      .interactPublicSurprise(shareId, { redeemedCouponIds })
+      .catch((err: any) => {
+        setProject((curr) =>
+          curr ? { ...curr, config: { ...curr.config, coupons: prevCoupons } } : curr
+        );
+        setInteractionError(err?.message || 'Unable to save coupon redemption. Please try again.');
+      })
+      .finally(() => setInteractionBusy(false));
   };
 
   const handleRecipientWish = (wish: string) => {
+    const trimmed = wish.trim();
+    if (!trimmed) return;
     const todayStr = new Date().toLocaleDateString('en-US', {
       month: 'short',
       day: 'numeric',
@@ -153,10 +180,10 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
 
     if (demoSlug && demoConfig) {
       const prevHistory = demoConfig.savedWishesHistory || demoConfig.sealedWishesHistory || [];
-      const entry = { id: Date.now().toString(), wish, date: todayStr };
+      const entry = { id: Date.now().toString(), wish: trimmed, date: todayStr };
       setDemoConfig({
         ...demoConfig,
-        sealedWish: wish,
+        sealedWish: trimmed,
         sealedWishDate: todayStr,
         savedWishesHistory: [entry, ...prevHistory],
         sealedWishesHistory: [entry, ...prevHistory],
@@ -164,14 +191,17 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
       return;
     }
 
-    if (!project || !shareId) return;
+    if (!project || !shareId || interactionBusy) return;
+    const prevConfig = project.config;
     const prevHistory = project.config.savedWishesHistory || project.config.sealedWishesHistory || [];
-    const entry = { id: Date.now().toString(), wish, date: todayStr };
+    const entry = { id: Date.now().toString(), wish: trimmed, date: todayStr };
+    setInteractionError(null);
+    setInteractionBusy(true);
     setProject({
       ...project,
       config: {
         ...project.config,
-        sealedWish: wish,
+        sealedWish: trimmed,
         sealedWishDate: todayStr,
         savedWishesHistory: [entry, ...prevHistory],
         sealedWishesHistory: [entry, ...prevHistory],
@@ -179,10 +209,14 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
     });
     api
       .interactPublicSurprise(shareId, {
-        sealedWish: wish,
+        sealedWish: trimmed,
         sealedWishDate: todayStr,
       })
-      .catch(() => {});
+      .catch((err: any) => {
+        setProject((curr) => (curr ? { ...curr, config: prevConfig } : curr));
+        setInteractionError(err?.message || 'Unable to seal your wish right now. Please try again.');
+      })
+      .finally(() => setInteractionBusy(false));
   };
 
   const handleProposalAnswer = (answer: 'yes' | 'thinking') => {
@@ -198,7 +232,10 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
       });
       return;
     }
-    if (!project || !shareId) return;
+    if (!project || !shareId || interactionBusy) return;
+    const prevConfig = project.config;
+    setInteractionError(null);
+    setInteractionBusy(true);
     setProject({
       ...project,
       config: {
@@ -212,7 +249,11 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
     });
     api
       .interactPublicSurprise(shareId, { proposalAnswered: answer })
-      .catch(() => {});
+      .catch((err: any) => {
+        setProject((curr) => (curr ? { ...curr, config: prevConfig } : curr));
+        setInteractionError(err?.message || 'Unable to save your response. Please try again.');
+      })
+      .finally(() => setInteractionBusy(false));
   };
 
   if (loading) {
@@ -242,6 +283,7 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
   }
 
   if (error || !project) {
+    const canRetry = Boolean(shareId) && errorStatus !== 403 && errorStatus !== 404;
     return (
       <div className="min-h-screen bg-[#FFFDFB] flex items-center justify-center p-6 text-center font-sans-clean">
         <div className="max-w-md w-full bg-white rounded-2xl border border-stone-200 p-8 space-y-4 shadow-sm">
@@ -254,27 +296,57 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
           <p className="text-sm text-stone-600 leading-relaxed">
             {error || 'We could not find a surprise for this link.'}
           </p>
-          <button
-            type="button"
-            onClick={() => navigateTo('/')}
-            className="px-5 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer"
-          >
-            Visit LoveWish
-          </button>
+          <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
+            {canRetry && (
+              <button
+                type="button"
+                onClick={loadSurprise}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Try Again</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigateTo('/')}
+              className={`px-5 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold cursor-pointer ${
+                canRetry
+                  ? 'border border-stone-200 text-stone-700 hover:bg-stone-50'
+                  : 'bg-rose-700 hover:bg-rose-600 text-white'
+              }`}
+            >
+              Visit LoveWish
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <SurpriseExperienceViewer
-      config={project.config}
-      readOnlyRecipient={true}
-      shareId={project.shareId}
-      siteLockPasswordHash={firestorePasswordHash}
-      onUpdateCoupons={handleRecipientCoupons}
-      onSaveWish={handleRecipientWish}
-      onAnswerProposal={handleProposalAnswer}
-    />
+    <>
+      {interactionError && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 max-w-md w-[calc(100%-2rem)] px-4 py-3 rounded-xl bg-rose-900 text-white text-xs font-medium shadow-xl flex items-center justify-between gap-3">
+          <span>{interactionError}</span>
+          <button
+            type="button"
+            onClick={() => setInteractionError(null)}
+            className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      <SurpriseExperienceViewer
+        config={project.config}
+        readOnlyRecipient={true}
+        shareId={project.shareId}
+        siteLockPasswordHash={firestorePasswordHash}
+        onUpdateCoupons={handleRecipientCoupons}
+        onSaveWish={handleRecipientWish}
+        onAnswerProposal={handleProposalAnswer}
+      />
+    </>
   );
 }

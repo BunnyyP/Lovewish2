@@ -7,6 +7,8 @@ import {
   detectMediaType,
 } from '../services/mediaCloudService';
 import { sound } from '../utils/audio';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { validateFileUpload } from '../utils/validation';
 import {
   Folder,
   Music,
@@ -51,6 +53,9 @@ export function MediaFolderManager({
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
@@ -58,13 +63,21 @@ export function MediaFolderManager({
   // Combine config.mediaLibrary with server files
   const mediaList: MediaLibraryItem[] = config.mediaLibrary || [];
 
-  // Refresh media list from server on mount
+  // Refresh media list from server on mount & clean up preview audio on unmount
   useEffect(() => {
     refreshMediaFiles();
+    return () => {
+      if (audioPreviewRef.current) {
+        audioPreviewRef.current.pause();
+        audioPreviewRef.current.src = '';
+        audioPreviewRef.current = null;
+      }
+    };
   }, []);
 
   const refreshMediaFiles = async () => {
     setIsRefreshing(true);
+    setActionError('');
     try {
       const serverFiles = await fetchMediaListFromServer();
       if (serverFiles.length > 0) {
@@ -86,6 +99,7 @@ export function MediaFolderManager({
       }
     } catch (err) {
       console.warn('Error refreshing media list:', err);
+      setActionError('Could not refresh media folder from the server.');
     } finally {
       setIsRefreshing(false);
     }
@@ -105,6 +119,12 @@ export function MediaFolderManager({
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
+      const check = validateFileUpload(file, { accept: 'media', maxBytes: 45 * 1024 * 1024 });
+      if (!check.valid) {
+        failedNames.push(`${file.name} (${check.error || 'invalid file'})`);
+        continue;
+      }
+
       setUploadProgress(`Uploading ${file.name} (${i + 1}/${files.length})...`);
 
       try {
@@ -141,7 +161,7 @@ export function MediaFolderManager({
 
     if (failedNames.length > 0) {
       setUploadError(
-        `Could not upload: ${failedNames.join(', ')}. Make sure you are logged in and the file is under 45 MB.`
+        `Could not upload: ${failedNames.join(', ')}. Make sure you are logged in and each file is a supported type under 45 MB.`
       );
     }
 
@@ -151,29 +171,43 @@ export function MediaFolderManager({
   };
 
   const handleDeleteItem = async (item: MediaLibraryItem) => {
-    if (!window.confirm(`Are you sure you want to delete "${item.name}" from Media Folder?`)) {
-      return;
-    }
+    const key = item.id || item.url;
+    if (deletingId === key) return;
+    setActionError('');
+    setDeletingId(key);
 
-    // If it's a server file, call delete
-    if (item.url.startsWith('/api/media/')) {
-      const filename = item.url.replace('/api/media/', '');
-      await deleteMediaFromServer(filename);
-    }
+    try {
+      if (item.url.startsWith('/api/media/')) {
+        const filename = item.url.replace('/api/media/', '');
+        const deleted = await deleteMediaFromServer(filename);
+        if (!deleted) {
+          setActionError(`Could not delete "${item.name}" from server storage.`);
+          return;
+        }
+      }
 
-    onUpdateConfig((prev) => ({
-      ...prev,
-      mediaLibrary: (prev.mediaLibrary || []).filter((m) => m.id !== item.id && m.url !== item.url),
-    }));
+      onUpdateConfig((prev) => ({
+        ...prev,
+        mediaLibrary: (prev.mediaLibrary || []).filter((m) => m.id !== item.id && m.url !== item.url),
+      }));
+      setConfirmDeleteId(null);
 
-    if (playingAudioId === item.id) {
-      stopAudioPreview();
+      if (playingAudioId === item.id) {
+        stopAudioPreview();
+      }
+    } finally {
+      setDeletingId(null);
     }
   };
 
-  const handleCopyLink = (url: string, id: string) => {
+  const handleCopyLink = async (url: string, id: string) => {
+    setActionError('');
     const fullUrl = url.startsWith('http') ? url : `${window.location.origin}${url}`;
-    navigator.clipboard.writeText(fullUrl);
+    const copiedOk = await copyTextToClipboard(fullUrl);
+    if (!copiedOk) {
+      setActionError('Could not copy media link automatically. Please copy it manually.');
+      return;
+    }
     setCopiedId(id);
     sound.playPop();
     setTimeout(() => setCopiedId(null), 2500);
@@ -349,9 +383,19 @@ export function MediaFolderManager({
         </div>
       </div>
 
-      {uploadError && (
-        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
-          {uploadError}
+      {(uploadError || actionError) && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium flex items-center justify-between gap-2">
+          <span>{uploadError || actionError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setUploadError('');
+              setActionError('');
+            }}
+            className="text-rose-700 hover:text-rose-900 font-bold"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -442,7 +486,7 @@ export function MediaFolderManager({
                     }`}
                   >
                     {isImage ? (
-                      <img src={item.url} alt={item.name} className="w-full h-full object-cover" />
+                      <img loading="lazy" decoding="async" src={item.url} alt={item.name} className="w-full h-full object-cover" />
                     ) : isAudio ? (
                       <Music className="w-6 h-6" />
                     ) : (
@@ -550,19 +594,41 @@ export function MediaFolderManager({
 
                   <div className="flex items-center gap-1">
                     <button
+                      type="button"
                       onClick={() => handleCopyLink(item.url, item.id)}
                       className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 transition-colors"
                       title="Copy URL"
                     >
                       {copiedId === item.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
-                    <button
-                      onClick={() => handleDeleteItem(item)}
-                      className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                      title="Delete from Media Folder"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {confirmDeleteId === (item.id || item.url) ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={deletingId === (item.id || item.url)}
+                          onClick={() => handleDeleteItem(item)}
+                          className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold disabled:opacity-50"
+                        >
+                          {deletingId === (item.id || item.url) ? '...' : 'Confirm'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-1 rounded-lg bg-stone-200 text-stone-700 text-[10px] font-semibold"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(item.id || item.url)}
+                        className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                        title="Delete from Media Folder"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

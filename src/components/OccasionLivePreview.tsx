@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { getCanonicalSpec } from '../utils/catalogLock';
 
@@ -36,7 +37,7 @@ const GOLDEN_EMBERS = [
   { id: 6, left: '84%', delay: 1.7, dur: 5.2, size: 4 },
 ];
 
-export function OccasionLivePreview({ slug }: OccasionLivePreviewProps) {
+export const OccasionLivePreview = memo(function OccasionLivePreview({ slug }: OccasionLivePreviewProps) {
   const reducedMotion = useReducedMotion();
   const spec = getCanonicalSpec(slug);
 
@@ -550,4 +551,4 @@ export function OccasionLivePreview({ slug }: OccasionLivePreviewProps) {
       </div>
     </div>
   );
-}
+});

@@ -68,6 +68,8 @@ import { EternalLoveLetterStudioPanel } from './eternal-love-letter/EternalLoveL
 import { useOptionalPlatform } from '../context/PlatformContext';
 import { getCanonicalSpec, getLockedThemeForCategory, isCanonicalOccasionSlug } from '../utils/catalogLock';
 import { buildSurpriseConfigForOccasion } from '../utils/occasionTemplates';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { isValidMediaUrl, validateFileUpload } from '../utils/validation';
 
 interface CustomizerModalProps {
   config: BirthdayConfig;
@@ -169,6 +171,13 @@ export function CustomizerModal({
   const [userCouponFilter, setUserCouponFilter] = useState<'all' | 'redeemed' | 'unredeemed'>('all');
   const [isEditingWish, setIsEditingWish] = useState(false);
   const [tempWishText, setTempWishText] = useState(formData.sealedWish || '');
+  const [passwordErrorMessage, setPasswordErrorMessage] = useState('Incorrect password. Please try again.');
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [confirmingClearWish, setConfirmingClearWish] = useState(false);
+  const [manualWishOpen, setManualWishOpen] = useState(false);
+  const [manualWishDraft, setManualWishDraft] = useState('Forever happiness, peace, and endless love together!');
+  const [photoUploadError, setPhotoUploadError] = useState<string | null>(null);
+  const inFlightSaveRef = useRef(false);
   const tabsContainerRef = useRef<HTMLDivElement | null>(null);
   const introTimerIntervalRef = useRef<number | null>(null);
   const prevIsOpenRef = useRef(false);
@@ -296,6 +305,10 @@ export function CustomizerModal({
       setVideoUploadError(null);
       setSurprisePhotoUploadError(null);
       setSurpriseVideoUploadError(null);
+      setPhotoUploadError(null);
+      setConfirmingReset(false);
+      setConfirmingClearWish(false);
+      setManualWishOpen(false);
       setTempWishText(config.sealedWish || '');
       setIsEditingWish(false);
     }
@@ -319,6 +332,12 @@ export function CustomizerModal({
   const handlePasswordSubmit = (e: FormEvent) => {
     e.preventDefault();
     const entered = enteredPassword.trim().toLowerCase();
+    if (!entered) {
+      setPasswordErrorMessage('Please enter your customization password.');
+      setPasswordError(true);
+      sound.playPop();
+      return;
+    }
     const expected = (config.customizationPassword || 'HoneyBunny').trim().toLowerCase();
     
     // Always accept 'HoneyBunny' (with or without spaces/casing) as master customization password, plus any configured password
@@ -330,6 +349,7 @@ export function CustomizerModal({
       setPasswordError(false);
       sound.playSparkleChime();
     } else {
+      setPasswordErrorMessage('Incorrect password. Please try again.');
       setPasswordError(true);
       sound.playPop();
     }
@@ -346,12 +366,40 @@ export function CustomizerModal({
       : cfg;
 
   const handleSave = async (options?: { keepOpen?: boolean }): Promise<boolean> => {
+    if (inFlightSaveRef.current) return false;
     if (activeUploadsCount > 0) {
       setCloudSyncStatus({
         type: 'error',
         message: 'Please wait a moment while your media file finishes uploading.',
       });
       return false;
+    }
+
+    if (!formData.recipientName.trim() || !formData.senderName.trim()) {
+      setActiveTab('profile');
+      setCloudSyncStatus({
+        type: 'error',
+        message: 'Please fill in both Recipient Name and Your Name before saving.',
+      });
+      return false;
+    }
+
+    const urlChecks: Array<{ label: string; value?: string; tab: StudioTabId }> = [
+      { label: 'Background audio URL', value: formData.musicAudioUrl, tab: 'bg-music' },
+      { label: 'Intro music URL', value: formData.introMusicAudioUrl, tab: 'intro-music' },
+      { label: 'Celebration video URL', value: formData.celebrationVideoUrl, tab: 'video' },
+      { label: 'Gift box media URL', value: formData.surpriseBoxMediaUrl, tab: 'surprise-box' },
+      { label: 'Cinematic backdrop URL', value: formData.experience?.cinematicVideoUrl, tab: 'profile' },
+    ];
+    for (const check of urlChecks) {
+      if (check.value && check.value.trim() && !isValidMediaUrl(check.value)) {
+        setActiveTab(check.tab);
+        setCloudSyncStatus({
+          type: 'error',
+          message: `${check.label} must start with https://, http://, or /api/media/.`,
+        });
+        return false;
+      }
     }
 
     if (isTestingAudio) {
@@ -365,11 +413,16 @@ export function CustomizerModal({
       if (introTimerIntervalRef.current) clearInterval(introTimerIntervalRef.current);
     }
 
+    inFlightSaveRef.current = true;
     setIsSaving(true);
     setSaveSuccess(false);
     setCloudSyncStatus(null);
 
-    const payloadToSave = normalizePayloadForSave(formData);
+    const payloadToSave = normalizePayloadForSave({
+      ...formData,
+      recipientName: formData.recipientName.trim(),
+      senderName: formData.senderName.trim(),
+    });
 
     try {
       const syncRes = onSaveAsync
@@ -410,6 +463,7 @@ export function CustomizerModal({
       });
       return false;
     } finally {
+      inFlightSaveRef.current = false;
       setIsSaving(false);
     }
   };
@@ -418,36 +472,37 @@ export function CustomizerModal({
     ? generateProjectShareUrl(projectShareId)
     : generateShareUrl(formData);
 
-  const handleResetDefaults = () => {
-    if (window.confirm('Are you sure you want to reset all customizations back to category defaults?')) {
-      const resetConfig: BirthdayConfig = isCanonicalOccasionSlug(formData.occasionCategory)
-        ? {
-            ...buildSurpriseConfigForOccasion({
-              occasionSlug: formData.occasionCategory,
-              recipientName: formData.recipientName,
-              senderName: formData.senderName,
-              occasionDate: formData.birthdayDate,
-              relationshipStartDate: formData.relationshipStartDate,
-            }),
-            siteLockEnabled: formData.siteLockEnabled,
-            siteLockPassword: formData.siteLockPassword,
-            customizationPassword: formData.customizationPassword || 'HoneyBunny',
-          }
-        : {
-            ...DEFAULT_BIRTHDAY_CONFIG,
-            occasionCategory: formData.occasionCategory || 'birthday',
-            occasionTitle: formData.occasionTitle,
-            customizationPassword: formData.customizationPassword || 'HoneyBunny',
-          };
-      setFormData(resetConfig);
-      if (!projectShareId) {
-        saveConfig(resetConfig);
-      }
-      onSave(resetConfig);
-      sound.playSparkleChime();
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 2000);
+  const performResetDefaults = () => {
+    const resetConfig: BirthdayConfig = isCanonicalOccasionSlug(formData.occasionCategory)
+      ? {
+          ...buildSurpriseConfigForOccasion({
+            occasionSlug: formData.occasionCategory,
+            recipientName: formData.recipientName,
+            senderName: formData.senderName,
+            occasionDate: formData.birthdayDate,
+            relationshipStartDate: formData.relationshipStartDate,
+          }),
+          siteLockEnabled: formData.siteLockEnabled,
+          siteLockPassword: formData.siteLockPassword,
+          customizationPassword: formData.customizationPassword || 'HoneyBunny',
+        }
+      : {
+          ...DEFAULT_BIRTHDAY_CONFIG,
+          occasionCategory: formData.occasionCategory || 'birthday',
+          occasionTitle: formData.occasionTitle,
+          customizationPassword: formData.customizationPassword || 'HoneyBunny',
+        };
+    setFormData(resetConfig);
+    setConfirmingReset(false);
+    if (!projectShareId) {
+      saveConfig(resetConfig);
     }
+    onSave(resetConfig);
+    sound.playSparkleChime();
+    setCloudSyncStatus({
+      type: 'success',
+      message: 'Customizations reset to category defaults.',
+    });
   };
 
   const handleCopyLink = async () => {
@@ -455,12 +510,12 @@ export function CustomizerModal({
       const savedOk = await handleSave({ keepOpen: true });
       if (!savedOk) return;
     }
-    try {
-      await navigator.clipboard.writeText(resolvedShareUrl);
+    const ok = await copyTextToClipboard(resolvedShareUrl);
+    if (ok) {
       setCopied(true);
       sound.playSparkleChime();
       setTimeout(() => setCopied(false), 3000);
-    } catch {
+    } else {
       setCloudSyncStatus({
         type: 'error',
         message: 'Could not copy automatically. Please copy the link manually from the box.',
@@ -479,8 +534,9 @@ export function CustomizerModal({
   // Intro Audio Upload Handler (MP3, WAV, M4A, OGG)
   const handleIntroAudioUpload = (file: File) => {
     setIntroAudioUploadError(null);
-    if (!file.type.startsWith('audio/') && !file.name.match(/\.(mp3|wav|m4a|ogg|aac)$/i)) {
-      setIntroAudioUploadError('Please select a valid audio file (MP3, WAV, M4A, OGG).');
+    const check = validateFileUpload(file, { accept: 'audio', maxBytes: 45 * 1024 * 1024 });
+    if (!check.valid) {
+      setIntroAudioUploadError(check.error || 'Please select a valid audio file (MP3, WAV, M4A, OGG) under 45 MB.');
       return;
     }
     setActiveUploadsCount((c) => c + 1);
@@ -513,6 +569,10 @@ export function CustomizerModal({
       setIntroCountdown(null);
       if (introTimerIntervalRef.current) clearInterval(introTimerIntervalRef.current);
     } else {
+      if (formData.introMusicType === 'upload' && !formData.introMusicAudioUrl?.trim()) {
+        setIntroAudioUploadError('Please upload an intro audio file first.');
+        return;
+      }
       if (isTestingAudio) {
         sound.stopBackgroundMusic();
         setIsTestingAudio(false);
@@ -560,8 +620,9 @@ export function CustomizerModal({
   // Audio Upload Handler (MP3, WAV, M4A, OGG)
   const handleAudioUpload = (file: File) => {
     setAudioUploadError(null);
-    if (!file.type.startsWith('audio/') && !file.name.match(/\.(mp3|wav|m4a|ogg|aac)$/i)) {
-      setAudioUploadError('Please select a valid audio file (MP3, WAV, M4A, OGG).');
+    const check = validateFileUpload(file, { accept: 'audio', maxBytes: 45 * 1024 * 1024 });
+    if (!check.valid) {
+      setAudioUploadError(check.error || 'Please select a valid audio file (MP3, WAV, M4A, OGG) under 45 MB.');
       return;
     }
     setActiveUploadsCount((c) => c + 1);
@@ -589,8 +650,9 @@ export function CustomizerModal({
   // Video Upload Handler (MP4, WebM, MOV)
   const handleVideoUpload = (file: File) => {
     setVideoUploadError(null);
-    if (!file.type.startsWith('video/') && !file.name.match(/\.(mp4|webm|mov|m4v)$/i)) {
-      setVideoUploadError('Please select a valid video file (MP4, WebM, MOV).');
+    const check = validateFileUpload(file, { accept: 'video', maxBytes: 45 * 1024 * 1024 });
+    if (!check.valid) {
+      setVideoUploadError(check.error || 'Please select a valid video file (MP4, WebM, MOV) under 45 MB.');
       return;
     }
     setActiveUploadsCount((c) => c + 1);
@@ -618,8 +680,9 @@ export function CustomizerModal({
   // Surprise Box Photo Upload Handler
   const handleSurprisePhotoUpload = (file: File) => {
     setSurprisePhotoUploadError(null);
-    if (!file.type.startsWith('image/') && !file.name.match(/\.(jpg|jpeg|png|webp|gif)$/i)) {
-      setSurprisePhotoUploadError('Please select a valid image file (JPG, PNG, WebP).');
+    const check = validateFileUpload(file, { accept: 'image', maxBytes: 15 * 1024 * 1024 });
+    if (!check.valid) {
+      setSurprisePhotoUploadError(check.error || 'Please select a valid image file (JPG, PNG, WebP) under 15 MB.');
       return;
     }
     setActiveUploadsCount((c) => c + 1);
@@ -667,8 +730,9 @@ export function CustomizerModal({
   // Surprise Box Video Upload Handler
   const handleSurpriseVideoUpload = (file: File) => {
     setSurpriseVideoUploadError(null);
-    if (!file.type.startsWith('video/') && !file.name.match(/\.(mp4|webm|mov|m4v)$/i)) {
-      setSurpriseVideoUploadError('Please select a valid video file (MP4, WebM, MOV).');
+    const check = validateFileUpload(file, { accept: 'video', maxBytes: 45 * 1024 * 1024 });
+    if (!check.valid) {
+      setSurpriseVideoUploadError(check.error || 'Please select a valid video file (MP4, WebM, MOV) under 45 MB.');
       return;
     }
     setActiveUploadsCount((c) => c + 1);
@@ -695,10 +759,15 @@ export function CustomizerModal({
 
   // Toggle in-modal audio preview testing
   const toggleTestAudio = () => {
+    setAudioUploadError(null);
     if (isTestingAudio) {
       sound.stopBackgroundMusic();
       setIsTestingAudio(false);
     } else {
+      if ((formData.musicType === 'upload' || formData.musicType === 'url') && !formData.musicAudioUrl?.trim()) {
+        setAudioUploadError('Please upload an audio file or enter an audio URL before testing.');
+        return;
+      }
       if (isTestingIntro) {
         sound.stopIntroMusic();
         setIsTestingIntro(false);
@@ -715,14 +784,12 @@ export function CustomizerModal({
         });
       } else if (formData.musicType === 'upload' || formData.musicType === 'url') {
         sound.setMusicMode(formData.musicType);
-        if (formData.musicAudioUrl) {
-          sound.setCustomAudio(formData.musicAudioUrl);
-          sound.startBackgroundMusic({
-            startTime: formData.bgMusicStartTime ?? 0,
-            endTime: formData.bgMusicEndTime ?? 0,
-            loop: formData.bgMusicLoop !== false,
-          });
-        }
+        sound.setCustomAudio(formData.musicAudioUrl!);
+        sound.startBackgroundMusic({
+          startTime: formData.bgMusicStartTime ?? 0,
+          endTime: formData.bgMusicEndTime ?? 0,
+          loop: formData.bgMusicLoop !== false,
+        });
       } else {
         sound.setMusicMode('synth');
         sound.setCustomAudio(null);
@@ -737,6 +804,12 @@ export function CustomizerModal({
 
   // Photo Upload Handler (Compress + Upload to Server Media Storage)
   const handlePhotoUpload = (index: number, file: File) => {
+    setPhotoUploadError(null);
+    const check = validateFileUpload(file, { accept: 'image', maxBytes: 15 * 1024 * 1024 });
+    if (!check.valid) {
+      setPhotoUploadError(check.error || 'Please choose a valid JPG/PNG/WebP photo under 15 MB.');
+      return;
+    }
     setActiveUploadsCount((c) => c + 1);
     const reader = new FileReader();
     reader.onload = async (e) => {
@@ -782,11 +855,14 @@ export function CustomizerModal({
             // Keep compressed image fallback in local draft state
           }
         }
+      } catch {
+        setPhotoUploadError('Could not process that image file. Please try another photo.');
       } finally {
         setActiveUploadsCount((c) => Math.max(0, c - 1));
       }
     };
     reader.onerror = () => {
+      setPhotoUploadError('Could not read the selected photo file.');
       setActiveUploadsCount((c) => Math.max(0, c - 1));
     };
     reader.readAsDataURL(file);
@@ -914,7 +990,7 @@ export function CustomizerModal({
                   animate={{ opacity: 1, y: 0 }}
                   className="text-xs text-rose-600 dark:text-rose-400 font-medium mt-2"
                 >
-                  Incorrect password. Please try again.
+                  {passwordErrorMessage}
                 </motion.p>
               )}
             </div>
@@ -1023,7 +1099,7 @@ export function CustomizerModal({
 
               <button
                 type="button"
-                onClick={handleResetDefaults}
+                onClick={() => setConfirmingReset(true)}
                 title="Reset all content and theme to defaults"
                 className="px-2 py-1.5 text-stone-500 hover:text-rose-600 rounded-lg hover:bg-rose-100/70 dark:hover:bg-stone-800 text-[11px] font-medium hidden sm:flex items-center gap-1 border border-stone-200 dark:border-stone-700 cursor-pointer"
               >
@@ -1577,6 +1653,7 @@ export function CustomizerModal({
                             className="hidden"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
+                              e.currentTarget.value = '';
                               if (file) handleIntroAudioUpload(file);
                             }}
                           />
@@ -2258,6 +2335,7 @@ export function CustomizerModal({
                             className="hidden"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
+                              e.currentTarget.value = '';
                               if (file) handleAudioUpload(file);
                             }}
                           />
@@ -2738,6 +2816,7 @@ export function CustomizerModal({
                             className="hidden"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
+                              e.currentTarget.value = '';
                               if (file) handleVideoUpload(file);
                             }}
                           />
@@ -3133,6 +3212,7 @@ export function CustomizerModal({
                             className="hidden"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
+                              e.currentTarget.value = '';
                               if (file) handleSurprisePhotoUpload(file);
                             }}
                           />
@@ -3196,7 +3276,7 @@ export function CustomizerModal({
                                     : 'bg-white dark:bg-stone-800 border-stone-200 dark:border-stone-700'
                                 }`}
                               >
-                                <img src={item.url} alt={item.name} className="w-8 h-8 rounded-lg object-cover" />
+                                <img loading="lazy" decoding="async" src={item.url} alt={item.name} className="w-8 h-8 rounded-lg object-cover" />
                                 <span className="text-xs text-stone-700 dark:text-stone-300 truncate max-w-[100px]">{item.name}</span>
                               </button>
                             ))}
@@ -3268,6 +3348,8 @@ export function CustomizerModal({
                                 }`}
                               >
                                 <img
+                                  loading="lazy"
+                                  decoding="async"
                                   src={preset.url}
                                   alt={preset.name}
                                   className="w-full h-16 object-cover rounded-lg"
@@ -3306,6 +3388,8 @@ export function CustomizerModal({
                           </span>
                           <div className="max-h-48 overflow-hidden rounded-xl bg-stone-950 flex items-center justify-center">
                             <img
+                              loading="lazy"
+                              decoding="async"
                               src={formData.surpriseBoxMediaUrl}
                               alt="Preview"
                               className="max-h-48 w-auto object-contain rounded-lg"
@@ -3342,6 +3426,7 @@ export function CustomizerModal({
                             className="hidden"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
+                              e.currentTarget.value = '';
                               if (file) handleSurpriseVideoUpload(file);
                             }}
                           />
@@ -3622,6 +3707,8 @@ export function CustomizerModal({
                         className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-stone-700 border border-stone-300 dark:border-stone-600 text-[11px] font-semibold text-stone-800 dark:text-stone-200 shrink-0 hover:bg-rose-50 dark:hover:bg-stone-600 transition-colors"
                       >
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={p.url}
                           alt=""
                           className="w-4 h-4 rounded-md object-cover"
@@ -3660,6 +3747,8 @@ export function CustomizerModal({
                       {/* Photo thumbnail & upload trigger */}
                       <div className="flex gap-3 items-center">
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={photo.url}
                           alt="preview"
                           className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-stone-300 dark:border-stone-700 shrink-0 shadow-xs"
@@ -3675,10 +3764,14 @@ export function CustomizerModal({
                               className="hidden"
                               onChange={(e) => {
                                 const file = e.target.files?.[0];
+                                e.currentTarget.value = '';
                                 if (file) handlePhotoUpload(idx, file);
                               }}
                             />
                           </label>
+                          {photoUploadError && (
+                            <p className="text-[11px] text-rose-600 font-medium">{photoUploadError}</p>
+                          )}
                           <input
                             type="text"
                             value={photo.url}
@@ -4253,23 +4346,42 @@ export function CustomizerModal({
                             <span>Edit / Modify Wish</span>
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (confirm('Are you sure you want to clear this sealed wish?')) {
-                                setFormData({
-                                  ...formData,
-                                  sealedWish: '',
-                                  sealedWishDate: '',
-                                });
-                                sound.playPop();
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 hover:underline font-semibold cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Clear Sealed Wish</span>
-                          </button>
+                          {confirmingClearWish ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] text-stone-600 dark:text-stone-300 font-medium">Clear wish?</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormData({
+                                    ...formData,
+                                    sealedWish: '',
+                                    sealedWishDate: '',
+                                  });
+                                  setConfirmingClearWish(false);
+                                  sound.playPop();
+                                }}
+                                className="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmingClearWish(false)}
+                                className="px-2 py-0.5 rounded bg-stone-200 text-stone-700 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmingClearWish(true)}
+                              className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 hover:underline font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Clear Sealed Wish</span>
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -4314,35 +4426,63 @@ export function CustomizerModal({
                       </div>
 
                       {/* Manual Add Wish for Testing */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const sample = prompt('Enter a secret birthday wish to save:', 'Forever happiness, peace, and endless love together!');
-                          if (sample && sample.trim()) {
-                            const nowStr = new Date().toLocaleDateString('en-US', {
-                              month: 'short',
-                              day: 'numeric',
-                              year: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            });
-                            setFormData({
-                              ...formData,
-                              sealedWish: sample.trim(),
-                              sealedWishDate: nowStr,
-                              savedWishesHistory: [
-                                ...(formData.savedWishesHistory || []),
-                                { id: Date.now().toString(), wish: sample.trim(), date: nowStr },
-                              ],
-                            });
-                            sound.playSparkleChime();
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-200 text-xs font-semibold border border-amber-300 dark:border-amber-700 cursor-pointer transition-colors"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Manually Set a Sealed Wish for Testing</span>
-                      </button>
+                      {manualWishOpen ? (
+                        <div className="max-w-md mx-auto space-y-2 text-left pt-1">
+                          <input
+                            type="text"
+                            value={manualWishDraft}
+                            onChange={(e) => setManualWishDraft(e.target.value)}
+                            placeholder="Enter a secret wish..."
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 text-xs"
+                          />
+                          <div className="flex justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!manualWishDraft.trim()) return;
+                                const nowStr = new Date().toLocaleDateString('en-US', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                });
+                                setFormData({
+                                  ...formData,
+                                  sealedWish: manualWishDraft.trim(),
+                                  sealedWishDate: nowStr,
+                                  savedWishesHistory: [
+                                    ...(formData.savedWishesHistory || []),
+                                    { id: Date.now().toString(), wish: manualWishDraft.trim(), date: nowStr },
+                                  ],
+                                });
+                                setManualWishOpen(false);
+                                sound.playSparkleChime();
+                              }}
+                              disabled={!manualWishDraft.trim()}
+                              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              Save Sealed Wish
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setManualWishOpen(false)}
+                              className="px-3 py-1.5 rounded-xl border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300 text-xs font-semibold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setManualWishOpen(true)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-200 text-xs font-semibold border border-amber-300 dark:border-amber-700 cursor-pointer transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Manually Set a Sealed Wish for Testing</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -4664,12 +4804,35 @@ export function CustomizerModal({
             </div>
           )}
 
+          {/* INLINE RESET CONFIRMATION BAR */}
+          {confirmingReset && (
+            <div className="px-4 py-2.5 text-xs bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border-t border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">Reset all customizations back to category defaults?</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={performResetDefaults}
+                  className="px-3 py-1 rounded-lg bg-rose-600 text-white font-semibold cursor-pointer"
+                >
+                  Confirm Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReset(false)}
+                  className="px-3 py-1 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-200 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* STICKY FOOTER WITH SAVE, PREV/NEXT & RESET */}
           <div className="p-3 sm:p-4 border-t border-rose-100 dark:border-stone-800 bg-rose-50/95 dark:bg-stone-850/95 backdrop-blur-md flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleResetDefaults}
+                onClick={() => setConfirmingReset(true)}
                 aria-label="Reset to defaults"
                 className="flex items-center gap-1 px-2.5 py-2 min-h-[38px] rounded-xl border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300 text-xs font-medium hover:bg-rose-50 dark:hover:bg-stone-800 hover:text-rose-600 cursor-pointer"
               >

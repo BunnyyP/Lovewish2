@@ -500,6 +500,8 @@ export function EternalMemoryMapSection({ config }: EternalMemoryMapSectionProps
             {activePlace.imageUrl && (
               <div className="h-52 sm:h-60 overflow-hidden bg-[#F5ECE0] border-b border-[#E6D7C3]">
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={activePlace.imageUrl}
                   alt={activePlace.name}
                   className="w-full h-full object-cover"
@@ -612,6 +614,8 @@ export function EternalDreamsSection({ config }: EternalDreamsSectionProps) {
                 {dream.imageUrl && (
                   <div className="h-44 overflow-hidden bg-[#F5ECE0] border-b border-[#E6D7C3]">
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={dream.imageUrl}
                       alt={dream.title}
                       className="w-full h-full object-cover"

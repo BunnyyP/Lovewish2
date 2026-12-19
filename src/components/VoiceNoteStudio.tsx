@@ -5,6 +5,7 @@ import { BirthdayConfig } from '../types';
 import { getThemeStyles } from '../utils/themeStyles';
 import { uploadMediaToCloudStorage } from '../services/mediaCloudService';
 import { dataUrlToBlobUrl } from '../utils/media';
+import { validateFileUpload } from '../utils/validation';
 
 interface VinylVoiceNotePlayerProps {
   config: BirthdayConfig;
@@ -22,9 +23,11 @@ export function VinylVoiceNotePlayer({
   const title = config.experience?.voiceNoteTitle || `A Voice Note from ${config.senderName}`;
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [playError, setPlayError] = useState('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
+    setPlayError('');
     if (!voiceUrl) {
       if (audioRef.current) {
         audioRef.current.pause();
@@ -44,25 +47,37 @@ export function VinylVoiceNotePlayer({
       setIsPlaying(false);
       setProgress(0);
     };
+    const onAudioError = () => {
+      setIsPlaying(false);
+      setPlayError('Unable to load or play this voice note audio.');
+    };
     el.addEventListener('timeupdate', onTime);
     el.addEventListener('ended', onEnd);
+    el.addEventListener('error', onAudioError);
     audioRef.current = el;
 
     return () => {
       el.pause();
       el.removeEventListener('timeupdate', onTime);
       el.removeEventListener('ended', onEnd);
+      el.removeEventListener('error', onAudioError);
     };
   }, [voiceUrl]);
 
   const togglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
+    setPlayError('');
     if (isPlaying) {
       el.pause();
       setIsPlaying(false);
     } else {
-      el.play().then(() => setIsPlaying(true)).catch(() => {});
+      el.play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {
+          setIsPlaying(false);
+          setPlayError('Tap Play again to start audio playback.');
+        });
     }
   };
 
@@ -149,6 +164,7 @@ export function VinylVoiceNotePlayer({
             </button>
             <Volume2 className={`w-4 h-4 ${isPlaying ? 'text-rose-500 animate-pulse' : themeStyles.cardMutedColor}`} />
           </div>
+          {playError && <p className="text-xs text-rose-500 font-medium">{playError}</p>}
         </div>
       </motion.div>
     </section>
@@ -176,6 +192,7 @@ export function VoiceNoteRecorderControl({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
 
@@ -185,13 +202,21 @@ export function VoiceNoteRecorderControl({
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
       }
+      micStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+      micStreamRef.current = null;
     };
   }, []);
 
   const startRecording = async () => {
+    if (isRecording || uploading) return;
     setError('');
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setError('Voice recording is not supported in this browser. Upload an audio file instead.');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
       const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       chunksRef.current = [];
@@ -203,6 +228,7 @@ export function VoiceNoteRecorderControl({
 
       recorder.onstop = async () => {
         stream.getTracks().forEach((tr) => tr.stop());
+        if (micStreamRef.current === stream) micStreamRef.current = null;
         if (timerRef.current) clearInterval(timerRef.current);
         const blob = new Blob(chunksRef.current, { type: mimeType || 'audio/webm' });
         if (blob.size < 256) return;
@@ -313,10 +339,17 @@ export function VoiceNoteRecorderControl({
           <input
             type="file"
             accept="audio/*"
+            disabled={uploading}
             className="hidden"
             onChange={async (e) => {
               const file = e.target.files?.[0];
+              e.currentTarget.value = '';
               if (!file) return;
+              const validation = validateFileUpload(file, { accept: 'audio', maxBytes: 45 * 1024 * 1024 });
+              if (!validation.valid) {
+                setError(validation.error || 'Invalid audio file.');
+                return;
+              }
               setError('');
               setUploading(true);
               try {

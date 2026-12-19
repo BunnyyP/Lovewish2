@@ -8,6 +8,8 @@
       name="description"
       content="Craft personalized interactive digital surprises for Birthdays, Valentine's Day, Anniversaries, and Proposals with Lovewish — make every wish special."
     />
+    <meta name="robots" content="index, follow" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="application-name" content="Lovewish" />
     <meta name="theme-color" content="#881337" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -19,12 +21,16 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Lovewish" />
+    <meta property="og:locale" content="en_IN" />
     <meta property="og:title" content="Lovewish | Make Every Wish Special" />
     <meta
       property="og:description"
       content="Craft personalized interactive digital surprises for Birthdays, Valentine's Day, Anniversaries, and Proposals with Lovewish — make every wish special."
     />
-    <meta property="og:image" content="/pwa-512x512.png" />
+    <meta property="og:image" content="/og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Lovewish — Make Every Wish Special" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Lovewish | Make Every Wish Special" />
@@ -32,21 +38,82 @@
       name="twitter:description"
       content="Craft personalized interactive digital surprises for Birthdays, Valentine's Day, Anniversaries, and Proposals with Lovewish — make every wish special."
     />
-    <meta name="twitter:image" content="/pwa-512x512.png" />
-    <script type="application/ld+json">
+    <meta name="twitter:image" content="/og-image.jpg" />
+    <meta name="twitter:image:alt" content="Lovewish — Make Every Wish Special" />
+    <script id="lw-jsonld" type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "Lovewish",
-        "alternateName": "Lovewish | Make Every Wish Special",
-        "applicationCategory": "LifestyleApplication",
-        "operatingSystem": "All",
-        "description": "Craft personalized interactive digital surprises for Birthdays, Valentine's Day, Anniversaries, and Proposals with Lovewish — make every wish special."
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "Lovewish",
+            "description": "Craft personalized interactive digital surprises for Birthdays, Valentine's Day, Anniversaries, and Proposals with Lovewish — make every wish special."
+          },
+          {
+            "@type": "WebSite",
+            "name": "Lovewish",
+            "alternateName": "Lovewish | Make Every Wish Special"
+          },
+          {
+            "@type": "WebApplication",
+            "name": "Lovewish",
+            "alternateName": "Lovewish | Make Every Wish Special",
+            "applicationCategory": "LifestyleApplication",
+            "operatingSystem": "All",
+            "description": "Craft personalized interactive digital surprises for Birthdays, Valentine's Day, Anniversaries, and Proposals with Lovewish — make every wish special."
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Why does LoveWish have exactly four categories and four themes?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Instead of recycling one generic card across twenty templates, we crafted four completely independent experiences—Blossom & Celebration Experience for Birthdays, Eternal Love Letter for Valentine’s Day, Our Forever Story for Marriage Anniversaries, and The Big Question for Proposals."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does my partner need an account or app to view the surprise?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. Every published surprise generates one private sharing URL (for example, /s/your-code). Your partner simply opens it on any phone or computer—no app download or login needed."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I customize photos, voice notes, music, and letters?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Your Studio is tailored specifically to your occasion and includes our Media Folder Vault for photos, Photo Booth snapshots, recorded voice messages, MP3 tracks, and videos."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How long does UPI payment verification take?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Payments are manually reviewed by our team to keep every order protected. Once your UTR or screenshot is submitted, approval unlocks your private password setup link right away."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I preview every experience before placing an order?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Click Preview Experience on any of the four signature categories above to explore its full interactive visuals, animations, audio, and recipient controls live."
+                }
+              }
+            ]
+          }
+        ]
       }
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..800;1,6..96,400..700&family=Bricolage+Grotesque:wght@400..800&family=Caveat:wght@400..700&family=Cinzel:wght@500..800&family=Cormorant+Garamond:ital,wght@0,400..700;1,400..700&family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Dancing+Script:wght@400..700&family=Fraunces:ital,opsz,wght@0,9..144,400..900;1,9..144,400..700&family=Fredoka:wght@500;600;700&family=Great+Vibes&family=Lora:ital,wght@0,400..700;1,400..700&family=Manrope:wght@400..700&family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Plus+Jakarta+Sans:ital,wght@0,300..800;1,300..800&family=Sacramento&display=swap" rel="stylesheet">
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..800;1,6..96,400..700&family=Bricolage+Grotesque:wght@400..800&family=Caveat:wght@400..700&family=Cinzel:wght@500..800&family=Cormorant+Garamond:ital,wght@0,400..700;1,400..700&family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Dancing+Script:wght@400..700&family=Fraunces:ital,opsz,wght@0,9..144,400..900;1,9..144,400..700&family=Great+Vibes&family=Lora:ital,wght@0,400..700;1,400..700&family=Manrope:wght@400..700&family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Plus+Jakarta+Sans:ital,wght@0,300..800;1,300..800&family=Sacramento&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..800;1,6..96,400..700&family=Bricolage+Grotesque:wght@400..800&family=Caveat:wght@400..700&family=Cinzel:wght@500..800&family=Cormorant+Garamond:ital,wght@0,400..700;1,400..700&family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Dancing+Script:wght@400..700&family=Fraunces:ital,opsz,wght@0,9..144,400..900;1,9..144,400..700&family=Great+Vibes&family=Lora:ital,wght@0,400..700;1,400..700&family=Manrope:wght@400..700&family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Plus+Jakarta+Sans:ital,wght@0,300..800;1,300..800&family=Sacramento&display=swap"></noscript>
   </head>
   <body class="bg-rose-50 text-stone-800 antialiased overflow-x-clip selection:bg-rose-200 selection:text-rose-900">
     <div id="root"></div>

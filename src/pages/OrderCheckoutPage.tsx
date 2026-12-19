@@ -1,15 +1,27 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Heart, ShieldCheck, Calendar } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Heart, ShieldCheck, Calendar, AlertCircle, RefreshCw } from 'lucide-react';
 import { PublicNavbar } from '../components/PublicNavbar';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { usePlatform } from '../context/PlatformContext';
 import { api } from '../services/apiClient';
 import { getCanonicalSpec } from '../utils/catalogLock';
+import { isValidEmail, isValidPhone } from '../utils/validation';
 import { navigateTo, useAppRoute } from '../utils/router';
 
 export function OrderCheckoutPage() {
-  const { categories, packages, bootstrapLoading } = usePlatform();
+  const { categories, packages, bootstrapLoading, bootstrapError, refreshBootstrap } = usePlatform();
   const { query } = useAppRoute();
+  const [retryingCatalog, setRetryingCatalog] = useState(false);
+
+  const handleRetryCatalog = async () => {
+    if (retryingCatalog) return;
+    setRetryingCatalog(true);
+    try {
+      await refreshBootstrap();
+    } finally {
+      setRetryingCatalog(false);
+    }
+  };
 
   const [customerName, setCustomerName] = useState('');
   const [customerMobile, setCustomerMobile] = useState('');
@@ -22,6 +34,12 @@ export function OrderCheckoutPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    customerName?: string;
+    customerMobile?: string;
+    partnerName?: string;
+    customerEmail?: string;
+  }>({});
 
   useEffect(() => {
     const qCat = query.get('category');
@@ -47,10 +65,26 @@ export function OrderCheckoutPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
 
-    if (!customerName.trim() || !customerMobile.trim() || !partnerName.trim()) {
-      setError('Please enter your name, mobile number, and your partner’s name.');
+    const nextErrors: typeof fieldErrors = {};
+    if (customerName.trim().length < 2) {
+      nextErrors.customerName = 'Please enter your full name (at least 2 characters).';
+    }
+    if (!isValidPhone(customerMobile)) {
+      nextErrors.customerMobile = 'Please enter a valid 8–15 digit mobile number.';
+    }
+    if (!partnerName.trim()) {
+      nextErrors.partnerName = 'Please enter your partner’s name.';
+    }
+    if (customerEmail.trim() && !isValidEmail(customerEmail)) {
+      nextErrors.customerEmail = 'Please enter a valid email address or leave this blank.';
+    }
+
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      setError('Please fix the highlighted fields above before continuing.');
       return;
     }
     if (!selectedCategory || !selectedPackage) {
@@ -108,7 +142,7 @@ export function OrderCheckoutPage() {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left Form Column */}
           <div className="lg:col-span-7 space-y-6 min-w-0">
             {/* Step 1: Occasion & Package */}
@@ -123,6 +157,24 @@ export function OrderCheckoutPage() {
                 </label>
                 {bootstrapLoading && categories.length === 0 ? (
                   <div className="h-24 rounded-xl bg-stone-100 animate-pulse" />
+                ) : categories.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-900 space-y-2.5">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                      <span>
+                        {bootstrapError || 'No surprise categories are available right now. Please try again.'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={retryingCatalog}
+                      onClick={handleRetryCatalog}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${retryingCatalog ? 'animate-spin' : ''}`} />
+                      <span>{retryingCatalog ? 'Retrying...' : 'Retry Loading'}</span>
+                    </button>
+                  </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {categories.map((cat) => {
@@ -161,8 +213,23 @@ export function OrderCheckoutPage() {
                 <label className="block text-xs font-semibold uppercase tracking-wider text-stone-600">
                   Select Package *
                 </label>
-                <div className="space-y-2.5">
-                  {packages.map((pkg) => {
+                {bootstrapLoading && packages.length === 0 ? (
+                  <div className="h-28 rounded-xl bg-stone-100 animate-pulse" />
+                ) : packages.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-stone-200 bg-stone-50 text-xs text-stone-600 flex items-center justify-between gap-3">
+                    <span>No packages could be loaded right now.</span>
+                    <button
+                      type="button"
+                      disabled={retryingCatalog}
+                      onClick={handleRetryCatalog}
+                      className="px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 font-semibold text-stone-800 cursor-pointer shrink-0"
+                    >
+                      {retryingCatalog ? 'Retrying...' : 'Retry'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {packages.map((pkg) => {
                     const active = selectedPackage?.id === pkg.id;
                     return (
                       <button
@@ -193,8 +260,9 @@ export function OrderCheckoutPage() {
                         </div>
                       </button>
                     );
-                  })}
-                </div>
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -212,11 +280,22 @@ export function OrderCheckoutPage() {
                   <input
                     type="text"
                     required
+                    aria-invalid={Boolean(fieldErrors.customerName)}
                     value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
+                    onChange={(e) => {
+                      setCustomerName(e.target.value);
+                      if (fieldErrors.customerName) {
+                        setFieldErrors((prev) => ({ ...prev, customerName: undefined }));
+                      }
+                    }}
                     placeholder="e.g. Aarav Sharma"
-                    className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                    className={`w-full min-w-0 px-3.5 py-2.5 rounded-xl border text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none ${
+                      fieldErrors.customerName ? 'border-rose-500 bg-rose-50/40' : 'border-stone-300'
+                    }`}
                   />
+                  {fieldErrors.customerName && (
+                    <p className="text-xs text-rose-700 mt-1 font-medium">{fieldErrors.customerName}</p>
+                  )}
                 </div>
 
                 <div className="min-w-0">
@@ -226,11 +305,22 @@ export function OrderCheckoutPage() {
                   <input
                     type="tel"
                     required
+                    aria-invalid={Boolean(fieldErrors.customerMobile)}
                     value={customerMobile}
-                    onChange={(e) => setCustomerMobile(e.target.value)}
+                    onChange={(e) => {
+                      setCustomerMobile(e.target.value);
+                      if (fieldErrors.customerMobile) {
+                        setFieldErrors((prev) => ({ ...prev, customerMobile: undefined }));
+                      }
+                    }}
                     placeholder="e.g. 9876543210"
-                    className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none tabular-nums"
+                    className={`w-full min-w-0 px-3.5 py-2.5 rounded-xl border text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none tabular-nums ${
+                      fieldErrors.customerMobile ? 'border-rose-500 bg-rose-50/40' : 'border-stone-300'
+                    }`}
                   />
+                  {fieldErrors.customerMobile && (
+                    <p className="text-xs text-rose-700 mt-1 font-medium">{fieldErrors.customerMobile}</p>
+                  )}
                 </div>
 
                 <div className="min-w-0">
@@ -240,11 +330,22 @@ export function OrderCheckoutPage() {
                   <input
                     type="text"
                     required
+                    aria-invalid={Boolean(fieldErrors.partnerName)}
                     value={partnerName}
-                    onChange={(e) => setPartnerName(e.target.value)}
+                    onChange={(e) => {
+                      setPartnerName(e.target.value);
+                      if (fieldErrors.partnerName) {
+                        setFieldErrors((prev) => ({ ...prev, partnerName: undefined }));
+                      }
+                    }}
                     placeholder="e.g. Ananya"
-                    className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                    className={`w-full min-w-0 px-3.5 py-2.5 rounded-xl border text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none ${
+                      fieldErrors.partnerName ? 'border-rose-500 bg-rose-50/40' : 'border-stone-300'
+                    }`}
                   />
+                  {fieldErrors.partnerName && (
+                    <p className="text-xs text-rose-700 mt-1 font-medium">{fieldErrors.partnerName}</p>
+                  )}
                 </div>
 
                 <div className="min-w-0">
@@ -253,11 +354,22 @@ export function OrderCheckoutPage() {
                   </label>
                   <input
                     type="email"
+                    aria-invalid={Boolean(fieldErrors.customerEmail)}
                     value={customerEmail}
-                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    onChange={(e) => {
+                      setCustomerEmail(e.target.value);
+                      if (fieldErrors.customerEmail) {
+                        setFieldErrors((prev) => ({ ...prev, customerEmail: undefined }));
+                      }
+                    }}
                     placeholder="you@example.com"
-                    className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                    className={`w-full min-w-0 px-3.5 py-2.5 rounded-xl border text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none ${
+                      fieldErrors.customerEmail ? 'border-rose-500 bg-rose-50/40' : 'border-stone-300'
+                    }`}
                   />
+                  {fieldErrors.customerEmail && (
+                    <p className="text-xs text-rose-700 mt-1 font-medium">{fieldErrors.customerEmail}</p>
+                  )}
                 </div>
 
                 <div className="min-w-0">
@@ -367,6 +479,25 @@ export function OrderCheckoutPage() {
                 Your personal dashboard credentials are activated only after Super Admin verifies your UPI payment.
               </span>
             </div>
+
+            <p className="text-[11px] text-stone-500 leading-relaxed">
+              By placing an order, you acknowledge our{' '}
+              <button
+                type="button"
+                onClick={() => navigateTo('/privacy')}
+                className="text-rose-700 underline hover:text-rose-800 cursor-pointer"
+              >
+                Privacy Policy
+              </button>{' '}
+              and{' '}
+              <button
+                type="button"
+                onClick={() => navigateTo('/terms')}
+                className="text-rose-700 underline hover:text-rose-800 cursor-pointer"
+              >
+                Terms of Service
+              </button>.
+            </p>
           </div>
         </form>
       </main>

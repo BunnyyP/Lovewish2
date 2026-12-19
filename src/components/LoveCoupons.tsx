@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { Ticket, CheckCircle2, Heart, Sparkles, Plus, AlertCircle } from 'lucide-react';
+import { Ticket, CheckCircle2, Heart, Sparkles, Plus } from 'lucide-react';
 import { BirthdayConfig, LoveCoupon } from '../types';
 import { sound } from '../utils/audio';
 import { fireHeartConfetti } from '../utils/confetti';
@@ -16,7 +15,6 @@ interface LoveCouponsProps {
 export function LoveCoupons({ config, onUpdateCoupons, onOpenCustomizer, readOnlyRecipient = false }: LoveCouponsProps) {
   const themeStyles = getThemeStyles(config.theme);
   const [coupons, setCoupons] = useState<LoveCoupon[]>(config.coupons);
-  const [selectedForRedemption, setSelectedForRedemption] = useState<LoveCoupon | null>(null);
 
   // Sync with incoming config changes
   useEffect(() => {
@@ -24,6 +22,7 @@ export function LoveCoupons({ config, onUpdateCoupons, onOpenCustomizer, readOnl
   }, [config.coupons]);
 
   const handleRedeem = (coupon: LoveCoupon) => {
+    if (coupon.redeemed) return;
     sound.playStampSound();
     fireHeartConfetti();
 
@@ -46,7 +45,6 @@ export function LoveCoupons({ config, onUpdateCoupons, onOpenCustomizer, readOnl
 
     setCoupons(updated);
     onUpdateCoupons(updated);
-    setSelectedForRedemption(null);
   };
 
   return (
@@ -119,6 +117,8 @@ export function LoveCoupons({ config, onUpdateCoupons, onOpenCustomizer, readOnl
                   </div>
                 ) : (
                   <button
+                    type="button"
+                    disabled={coupon.redeemed}
                     onClick={() => handleRedeem(coupon)}
                     className={`w-full py-2.5 px-4 rounded-xl bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-xs sm:text-sm font-semibold shadow-md transition-all hover:scale-[1.02] active:scale-98 cursor-pointer flex items-center justify-center gap-2`}
                   >

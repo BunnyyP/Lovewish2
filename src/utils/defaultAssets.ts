@@ -47,13 +47,37 @@ const ASSET_TOKEN_MAP: Record<string, string> = {
   'default:proposal-cover': proposalCoverImg,
 };
 
+export function isSafeMediaUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('javascript:') ||
+    lower.startsWith('vbscript:') ||
+    lower.startsWith('data:text/html') ||
+    lower.startsWith('data:image/svg+xml')
+  ) {
+    return false;
+  }
+  return (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('blob:') ||
+    lower.startsWith('data:image/') ||
+    lower.startsWith('data:audio/') ||
+    lower.startsWith('data:video/')
+  );
+}
+
 /**
  * Resolves internal default:* asset tokens (or empty defaults) to bundled local image URLs.
- * Passes through /api/media/, data:, blob:, and valid http/https URLs unchanged.
+ * Passes through safe /api/media/, data:, blob:, and valid http/https URLs unchanged.
  */
 export function resolveAssetUrl(url?: string, fallback: string = memoryCafeImg): string {
   if (!url) return fallback;
   if (ASSET_TOKEN_MAP[url]) return ASSET_TOKEN_MAP[url];
+  if (!isSafeMediaUrl(url)) return fallback;
   return url;
 }
 

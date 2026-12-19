@@ -12,7 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
+        includeAssets: [],
         manifest: {
           id: '/',
           name: 'Lovewish | Make Every Wish Special',
@@ -51,8 +51,9 @@ export default defineConfig(() => {
           skipWaiting: true,
           cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/node_modules/**/*', 'src/assets/**/*', 'assets/aistudio/**/*', 'og-image.*'],
           navigateFallback: null,
-          navigateFallbackDenylist: [/^\/api\//, /^\/videos\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/videos\//, /^\/robots\.txt$/, /^\/sitemap\.xml$/],
           runtimeCaching: [
             {
               urlPattern: ({ request }) => request.mode === 'navigate',
