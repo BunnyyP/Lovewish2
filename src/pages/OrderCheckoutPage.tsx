@@ -1,17 +1,29 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Heart, ShieldCheck, Calendar, AlertCircle, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Heart, ShieldCheck, Calendar, AlertCircle, RefreshCw, LogIn } from 'lucide-react';
 import { PublicNavbar } from '../components/PublicNavbar';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { usePlatform } from '../context/PlatformContext';
 import { api } from '../services/apiClient';
+import { signInWithGooglePopup } from '../services/firebaseClient';
+import { createOrderAndPaymentInFirestore } from '../services/firestoreService';
 import { getCanonicalSpec } from '../utils/catalogLock';
 import { isValidEmail, isValidPhone } from '../utils/validation';
 import { navigateTo, useAppRoute } from '../utils/router';
 
 export function OrderCheckoutPage() {
-  const { categories, packages, bootstrapLoading, bootstrapError, refreshBootstrap } = usePlatform();
+  const {
+    categories,
+    packages,
+    bootstrapLoading,
+    bootstrapError,
+    refreshBootstrap,
+    firebaseUser,
+    firebaseAuthReady,
+    setCustomerSession,
+  } = usePlatform();
   const { query } = useAppRoute();
   const [retryingCatalog, setRetryingCatalog] = useState(false);
+  const [signingInGoogle, setSigningInGoogle] = useState(false);
 
   const handleRetryCatalog = async () => {
     if (retryingCatalog) return;
@@ -59,6 +71,50 @@ export function OrderCheckoutPage() {
     }
   }, [categories, packages, query, categoryId, packageId]);
 
+  useEffect(() => {
+    if (firebaseUser) {
+      if (!customerName && firebaseUser.displayName) {
+        setCustomerName(firebaseUser.displayName);
+      }
+      if (!customerEmail && firebaseUser.email) {
+        setCustomerEmail(firebaseUser.email);
+      }
+    }
+  }, [firebaseUser, customerName, customerEmail]);
+
+  const isVerifiedGoogleCustomer = Boolean(firebaseUser && firebaseUser.emailVerified);
+
+  const handleGoogleSignIn = async () => {
+    if (signingInGoogle) return;
+    setSigningInGoogle(true);
+    setError(null);
+    try {
+      const { user, idToken } = await signInWithGooglePopup();
+      if (!user.emailVerified) {
+        setError('Please verify your Google email address before placing an order.');
+        return;
+      }
+      const res = await api
+        .firebaseExchange({
+          idToken,
+          email: user.email || '',
+          displayName: user.displayName || undefined,
+          uid: user.uid,
+          roleHint: 'customer',
+        })
+        .catch(() => null);
+      if (res?.token && res?.user) {
+        setCustomerSession(res.token, res.user);
+      }
+      if (user.displayName && !customerName) setCustomerName(user.displayName);
+      if (user.email) setCustomerEmail(user.email);
+    } catch (err: any) {
+      setError(err?.message || 'Google sign-in was cancelled or failed. Please try again.');
+    } finally {
+      setSigningInGoogle(false);
+    }
+  };
+
   const selectedCategory = categories.find((c) => c.id === categoryId) || categories[0];
   const selectedPackage = packages.find((p) => p.id === packageId) || packages[0];
   const selectedSpec = selectedCategory ? getCanonicalSpec(selectedCategory.slug) : null;
@@ -92,18 +148,41 @@ export function OrderCheckoutPage() {
       return;
     }
 
+    if (!isVerifiedGoogleCustomer || !firebaseUser) {
+      setError('Please sign in with your verified Google account before placing an order.');
+      return;
+    }
+
     setSubmitting(true);
     try {
+      const firebaseIdToken = await firebaseUser.getIdToken();
       const res = await api.createOrder({
         customerName: customerName.trim(),
         customerMobile: customerMobile.trim(),
-        customerEmail: customerEmail.trim() || undefined,
+        customerEmail: (firebaseUser.email || customerEmail.trim()).toLowerCase() || undefined,
         partnerName: partnerName.trim(),
         categoryId: selectedCategory.id,
         packageId: selectedPackage.id,
         occasionDate,
         relationshipNote: relationshipNote.trim() || undefined,
+        firebaseIdToken,
       });
+
+      const nowIso = new Date().toISOString();
+      await createOrderAndPaymentInFirestore(
+        {
+          uid: firebaseUser.uid,
+          email: (firebaseUser.email || customerEmail.trim()).toLowerCase(),
+          fullName: customerName.trim(),
+          mobile: customerMobile.trim(),
+          role: 'customer',
+          status: 'pending',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        res.order,
+        res.payment
+      );
 
       if (typeof window !== 'undefined') {
         sessionStorage.setItem(`lovewish_order_token_${res.order.id}`, res.orderAccessToken);
@@ -113,7 +192,7 @@ export function OrderCheckoutPage() {
         `/pay/${encodeURIComponent(res.order.id)}?token=${encodeURIComponent(res.orderAccessToken)}`
       );
     } catch (err: any) {
-      setError(err?.message || 'Unable to place order right now. Please check your details.');
+      setError(err?.message || 'Unable to place order right now. Please check your details and try again.');
     } finally {
       setSubmitting(false);
     }
@@ -464,9 +543,40 @@ export function OrderCheckoutPage() {
               </div>
             )}
 
+            {!firebaseAuthReady ? (
+              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-500 text-center">
+                Checking Google sign-in status...
+              </div>
+            ) : !isVerifiedGoogleCustomer ? (
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3">
+                <div className="flex items-start gap-2 text-xs text-amber-950">
+                  <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    Sign in with your verified Google account to permanently save your order, UPI payment proof, and surprise link.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={signingInGoogle}
+                  onClick={handleGoogleSignIn}
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>{signingInGoogle ? 'Signing in...' : 'Sign in with Google to Order'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-900">
+                <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span className="truncate">
+                  Verified as <strong>{firebaseUser?.email}</strong>
+                </span>
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={submitting || !selectedCategory || !selectedPackage}
+              disabled={submitting || !selectedCategory || !selectedPackage || !isVerifiedGoogleCustomer}
               className="w-full min-h-[44px] py-3.5 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
             >
               <span>{submitting ? 'Generating Order...' : 'Proceed to UPI Payment'}</span>

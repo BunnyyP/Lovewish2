@@ -25,13 +25,18 @@ import {
 import { api } from '../services/apiClient';
 import { signInWithGooglePopup } from '../services/firebaseClient';
 import {
-  ADMIN_OWNER_EMAIL,
+  ADMIN_OWNER_EMAILS,
   AdminCloudStoreSnapshot,
   deleteCategoryFromFirestore,
   deletePackageFromFirestore,
+  extractPaymentIdFromProofRef,
   fetchAdminCloudStoreSnapshot,
+  fetchPaymentProofFromFirestore,
   getProjectCustomizationVersion,
   isFirebaseVerifiedAdmin,
+  LegacyShareAuditReport,
+  reviewPaymentAtomicInFirestore,
+  runReadOnlyLegacyShareAudit,
   savePaymentToFirestore,
   savePlatformSettingsToFirestore,
   saveUserProfileToFirestore,
@@ -45,7 +50,7 @@ import {
 } from '../services/firestoreService';
 import { uploadMediaToServer } from '../services/mediaCloudService';
 import { usePlatform } from '../context/PlatformContext';
-import { OCCASION_PRESETS } from '../utils/occasionTemplates';
+import { buildSurpriseConfigForOccasion, OCCASION_PRESETS } from '../utils/occasionTemplates';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { generateProjectShareUrl } from '../utils/storage';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -112,6 +117,11 @@ export function SuperAdminDashboard() {
   const [projects, setProjects] = useState<SurpriseProject[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
+  const [auditRunning, setAuditRunning] = useState(false);
+  const [auditReport, setAuditReport] = useState<LegacyShareAuditReport | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditMaxPages, setAuditMaxPages] = useState<number>(5);
+  const [auditFilter, setAuditFilter] = useState<'ALL' | 'A' | 'B' | 'C' | 'D' | 'E' | 'COMPAT'>('ALL');
 
   // Filters & interactive state
   const [customerSearch, setCustomerSearch] = useState('');
@@ -463,47 +473,137 @@ export function SuperAdminDashboard() {
     }
   };
 
-  // Payment review handler
+  // Payment review handler — Firestore is the authoritative source of truth.
   const handlePaymentReview = async (
     payment: PaymentRecord,
     action: 'verify' | 'reject' | 'refund'
   ) => {
     if (reviewingPaymentId) return;
+    if (!isFirebaseVerifiedAdmin()) {
+      setError(
+        `Please sign in with an authorized Google Super Admin account (${ADMIN_OWNER_EMAILS.join(' or ')}) before approving, rejecting, or refunding UPI payments.`
+      );
+      return;
+    }
+
+    const linkedOrder = orders.find((o) => o.id === payment.orderId);
+    if (!linkedOrder) {
+      setError('Linked order record not found. Please refresh overview and try again.');
+      return;
+    }
+
     setReviewingPaymentId(payment.id);
     setError(null);
     try {
-      const res = await api.verifyPaymentAdmin(payment.id, {
-        action,
-        adminNote: paymentNotes[payment.id] || undefined,
-        utrNumber: paymentUtrs[payment.id] || payment.utrNumber || undefined,
-      });
-      await runCloudMutation('payment review', async () => {
-        await savePaymentToFirestore(res.payment);
-        await syncOrderToFirestore(res.order);
-        if (res.project) {
-          await syncProjectToFirestore(res.project);
-        }
-        const matchedCustomer = customers.find((c) => c.uid === res.order.customerUid);
-        if (matchedCustomer && action === 'verify') {
-          await saveUserProfileToFirestore({ ...matchedCustomer, status: 'active' });
-        }
-      });
-      await fetchOverview();
-      await refreshBootstrap();
+      const nowIso = new Date().toISOString();
+      const note = paymentNotes[payment.id] || payment.adminNote || undefined;
+      const utr = paymentUtrs[payment.id] || payment.utrNumber || undefined;
+      const nextPayStatus: PaymentRecord['status'] =
+        action === 'verify' ? 'verified' : action === 'refund' ? 'refunded' : 'rejected';
+      const nextOrderStatus: OrderRecord['status'] =
+        action === 'verify' ? 'approved' : action === 'refund' ? 'cancelled' : 'rejected';
 
-      if (action === 'verify' && res.setupLink) {
-        const fullLink = `${window.location.origin}${res.setupLink}`;
+      const candidatePayment: PaymentRecord = {
+        ...payment,
+        utrNumber: utr || payment.utrNumber,
+        adminNote: note,
+        status: nextPayStatus,
+        verifiedBy: firebaseUser?.uid || payment.verifiedBy,
+        verifiedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const candidateOrder: OrderRecord = {
+        ...linkedOrder,
+        status: nextOrderStatus,
+        paymentStatus: nextPayStatus,
+        updatedAt: nowIso,
+      };
+
+      const existingProject = projects.find((p) => p.orderId === linkedOrder.id);
+      let candidateProject: SurpriseProject | undefined = existingProject;
+      if (action === 'verify' && !candidateProject) {
+        const randHex = Array.from(crypto.getRandomValues(new Uint8Array(4)))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+        const shareRand = Array.from(crypto.getRandomValues(new Uint8Array(8)))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+        const newProjectId = `proj_${Date.now()}_${randHex}`;
+        const newShareId = `lw_${shareRand}`;
+        candidateProject = {
+          id: newProjectId,
+          shareId: newShareId,
+          ownerUid: linkedOrder.customerUid,
+          orderId: linkedOrder.id,
+          categoryId: linkedOrder.categoryId,
+          categorySlug: linkedOrder.categorySlug,
+          title: `${linkedOrder.partnerName}'s ${linkedOrder.categoryName}`,
+          isPublic: true,
+          isActive: true,
+          config: buildSurpriseConfigForOccasion({
+            occasionSlug: linkedOrder.categorySlug,
+            recipientName: linkedOrder.partnerName,
+            senderName: linkedOrder.customerName,
+            occasionDate: linkedOrder.occasionDate,
+            relationshipNote: linkedOrder.relationshipNote,
+          }),
+          viewCount: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        candidateOrder.projectId = newProjectId;
+      }
+
+      const matchedCustomer = customers.find((c) => c.uid === linkedOrder.customerUid);
+
+      // Step 1: Commit to Firestore FIRST. Never mutate local store or report success if Firestore fails.
+      await reviewPaymentAtomicInFirestore({
+        payment: candidatePayment,
+        order: candidateOrder,
+        customerProfile: matchedCustomer,
+        project: candidateProject,
+        action,
+      });
+
+      // Step 2: Reconcile Express server cache with identical project/share IDs.
+      let apiRes: Awaited<ReturnType<typeof api.verifyPaymentAdmin>> | null = null;
+      let serverSyncWarning = false;
+      try {
+        apiRes = await api.verifyPaymentAdmin(payment.id, {
+          action,
+          adminNote: note,
+          utrNumber: utr,
+          projectId: candidateProject?.id,
+          shareId: candidateProject?.shareId,
+        });
+      } catch {
+        serverSyncWarning = true;
+      }
+
+      await fetchOverview().catch(() => {});
+      await refreshBootstrap().catch(() => {});
+
+      if (action === 'verify' && apiRes?.setupLink) {
+        const fullLink = `${window.location.origin}${apiRes.setupLink}`;
         setIssuedLinkModal({
           title: 'Payment Verified & Account Activated',
           link: fullLink,
           mobile: payment.customerMobile,
           name: payment.customerName,
         });
+      } else if (serverSyncWarning) {
+        showNotice(
+          `Payment marked as ${candidatePayment.status} in Firestore. Local server cache will reconcile on next refresh.`
+        );
       } else {
-        showNotice(`Payment marked as ${res.payment.status}.`);
+        showNotice(`Payment marked as ${candidatePayment.status} and persisted to Firestore.`);
       }
     } catch (err: any) {
-      setError(err?.message || 'Payment review action failed.');
+      setError(
+        `Firestore payment review failed — NO approval or rejection was applied: ${
+          err?.message || 'Permission or network error.'
+        }`
+      );
     } finally {
       setReviewingPaymentId(null);
     }
@@ -863,7 +963,7 @@ export function SuperAdminDashboard() {
       {!loading && firebaseAuthReady && !isFirebaseVerifiedAdmin() && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
           <span>
-            <strong>Cloud Sync Not Connected:</strong> You logged in via passcode only. Connect Google Admin ({ADMIN_OWNER_EMAIL}) so edits sync across all devices & survive server restarts.
+            <strong>Cloud Sync Not Connected:</strong> You logged in via passcode only. Connect Google Admin ({ADMIN_OWNER_EMAILS.join(' or ')}) so edits sync across all devices & survive server restarts.
           </span>
           <button
             type="button"
@@ -997,7 +1097,7 @@ export function SuperAdminDashboard() {
                       <p className="text-xs sm:text-sm text-stone-700">
                         {isFirebaseVerifiedAdmin()
                           ? `Verified Google Admin connected (${firebaseUser?.email}). Catalog, orders, payments & public shares sync live.`
-                          : `Sign in with Google (${ADMIN_OWNER_EMAIL}) to sync catalog, orders & public shares directly to Cloud Firestore.`}
+                          : `Sign in with Google (${ADMIN_OWNER_EMAILS.join(' or ')}) to sync catalog, orders & public shares directly to Cloud Firestore.`}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -1166,7 +1266,19 @@ export function SuperAdminDashboard() {
                               {pay.screenshotUrl && (
                                 <button
                                   type="button"
-                                  onClick={() => setPreviewProofUrl(pay.screenshotUrl!)}
+                                  onClick={async () => {
+                                    const proofId = extractPaymentIdFromProofRef(pay.screenshotUrl);
+                                    if (proofId) {
+                                      const dataUrl = await fetchPaymentProofFromFirestore(proofId);
+                                      if (!dataUrl) {
+                                        setError('Could not load private payment screenshot from Firestore. Please confirm you are signed in with the verified Super Admin Google account.');
+                                        return;
+                                      }
+                                      setPreviewProofUrl(dataUrl);
+                                      return;
+                                    }
+                                    setPreviewProofUrl(pay.screenshotUrl!);
+                                  }}
                                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
                                 >
                                   <Eye className="w-3.5 h-3.5" />
@@ -2352,9 +2464,9 @@ export function SuperAdminDashboard() {
                                         const res = await api.toggleProjectActiveAdmin(p.id, {
                                           isActive: !p.isActive,
                                         });
-                                        await runCloudMutation('project toggle', () =>
-                                          syncProjectToFirestore(res.project)
-                                        );
+                                        await runCloudMutation('project toggle', async () => {
+                                          await syncProjectToFirestore(res.project);
+                                        });
                                         await fetchOverview();
                                         showNotice(
                                           `Project link ${p.isActive ? 'deactivated' : 'activated'}.`
@@ -2382,6 +2494,265 @@ export function SuperAdminDashboard() {
                             ))}
                           </tbody>
                         </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Read-Only Legacy Share & Compatibility Audit (Zero writes, IDs & categories only) */}
+                  <div className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="font-serif-romantic text-lg font-bold text-stone-950 flex items-center gap-2">
+                            <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
+                            <span>Read-Only Legacy Share Audit</span>
+                          </h2>
+                          {auditError ? (
+                            <span className="px-2 py-0.5 rounded-md border border-rose-300 bg-rose-50 text-[11px] font-bold text-rose-800 uppercase">
+                              INCOMPLETE · ERROR
+                            </span>
+                          ) : auditReport ? (
+                            <span
+                              className={`px-2 py-0.5 rounded-md border text-[11px] font-bold uppercase ${
+                                auditReport.completionStatus === 'COMPLETE'
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                  : 'border-amber-300 bg-amber-50 text-amber-900'
+                              }`}
+                            >
+                              {auditReport.completionStatus}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-stone-600">
+                          Reads <code className="font-mono">publicShares</code> and{' '}
+                          <code className="font-mono">surpriseProjects</code> via your verified Google Admin session
+                          (enforced by Firestore Security Rules). Zero writes, zero migrations, and no passwords, hashes,
+                          ciphertexts, or private content are displayed or logged.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <label className="inline-flex items-center gap-1.5 text-xs text-stone-600">
+                          <span>Cap/col:</span>
+                          <select
+                            value={auditMaxPages}
+                            onChange={(e) => setAuditMaxPages(Number(e.target.value))}
+                            disabled={auditRunning}
+                            className="rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs font-medium text-stone-800"
+                          >
+                            <option value={5}>500 docs</option>
+                            <option value={10}>1,000 docs</option>
+                            <option value={20}>2,000 docs</option>
+                          </select>
+                        </label>
+                        {auditReport && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const lines = [
+                                `LoveWish Read-Only Legacy Share Audit (${auditReport.ranAt})`,
+                                `STATUS: ${auditReport.completionStatus}${auditReport.incompleteReason ? ` — ${auditReport.incompleteReason}` : ''}`,
+                                `totalDocumentsInspected: ${auditReport.totalDocumentsInspected}`,
+                                `totalCleanDocuments: ${auditReport.totalCleanDocuments}`,
+                                `totalProblematicDocuments: ${auditReport.totalProblematicDocuments}`,
+                                `publicShares inspected: ${auditReport.totalPublicShares} (${auditReport.pagesScannedPublicShares} page(s)${auditReport.truncatedPublicShares ? ', truncated' : ''})`,
+                                `surpriseProjects inspected: ${auditReport.totalProjects} (${auditReport.pagesScannedProjects} page(s)${auditReport.truncatedProjects ? ', truncated' : ''})`,
+                                `activeProjects: ${auditReport.activeProjectsCount}, unlockedShares: ${auditReport.unlockedSharesCount}, lockedShares: ${auditReport.lockedSharesCount}`,
+                                `A_legacyHash: ${auditReport.legacyHashCount}`,
+                                `B_lockedMissingPayload: ${auditReport.lockedMissingPayloadCount}`,
+                                `C_lockedInvalidPayload: ${auditReport.lockedInvalidPayloadCount}`,
+                                `D_unlockedStaleFields: ${auditReport.unlockedStaleFieldsCount}`,
+                                `E_sensitiveFieldsDocs: ${auditReport.sensitiveFieldsCount}`,
+                                `brokenReferences: ${auditReport.brokenReferenceCount}`,
+                                `compatIssues: ${auditReport.compatibilityIssueCount}`,
+                                `needsFutureMigrationDocs: ${auditReport.migrationNeededCount}`,
+                                'Findings (ID & issue category only — no values):',
+                                ...(auditReport.findings.length === 0
+                                  ? ['- None']
+                                  : auditReport.findings.map(
+                                      (f) => `- [${f.collection}] ${f.docId}: ${f.issues.join(' | ')}`
+                                    )),
+                              ];
+                              await copyTextToClipboard(lines.join('\n'));
+                              showNotice('Sanitized ID-only audit report copied to clipboard.');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy ID-Only Summary</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={auditRunning}
+                          onClick={async () => {
+                            if (auditRunning) return;
+                            setAuditRunning(true);
+                            setAuditError(null);
+                            setAuditReport(null);
+                            setAuditFilter('ALL');
+                            try {
+                              const report = await runReadOnlyLegacyShareAudit({
+                                maxPages: auditMaxPages,
+                                pageSize: 100,
+                              });
+                              setAuditReport(report);
+                              showNotice(
+                                `Audit ${report.completionStatus}: ${report.totalDocumentsInspected} docs inspected (${report.totalProblematicDocuments} flagged).`
+                              );
+                            } catch (err: any) {
+                              setAuditError(
+                                `INCOMPLETE — Audit could not complete: ${err?.message || 'Permission denied or network error.'}`
+                              );
+                            } finally {
+                              setAuditRunning(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-900 text-white text-xs font-semibold hover:bg-stone-800 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${auditRunning ? 'animate-spin' : ''}`} />
+                          <span>{auditRunning ? 'Auditing...' : 'Run Read-Only Legacy Audit'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {!isFirebaseVerifiedAdmin() && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                        Connect verified Google Admin ({ADMIN_OWNER_EMAILS.join(' or ')}) above to read live{' '}
+                        <code className="font-mono">publicShares</code> and{' '}
+                        <code className="font-mono">surpriseProjects</code> collections.
+                      </div>
+                    )}
+
+                    {auditError && (
+                      <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 font-medium">
+                        {auditError}
+                      </div>
+                    )}
+
+                    {auditReport && (
+                      <div className="space-y-4">
+                        {auditReport.completionStatus === 'INCOMPLETE' && (
+                          <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 font-medium">
+                            INCOMPLETE: {auditReport.incompleteReason} Increase the scan cap to complete all pages.
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
+                            <div className="text-stone-500">Total Inspected</div>
+                            <div className="text-lg font-bold text-stone-950 tabular-nums mt-0.5">
+                              {auditReport.totalDocumentsInspected}
+                            </div>
+                            <div className="text-[11px] text-stone-500 mt-0.5">
+                              {auditReport.totalPublicShares} shares · {auditReport.totalProjects} projects
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+                            <div className="text-emerald-800">Clean Docs</div>
+                            <div className="text-lg font-bold text-emerald-900 tabular-nums mt-0.5">
+                              {auditReport.totalCleanDocuments}
+                            </div>
+                            <div className="text-[11px] text-emerald-700 mt-0.5">
+                              {auditReport.unlockedSharesCount} unlocked · {auditReport.activeProjectsCount} active proj
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3">
+                            <div className="text-rose-800">Problematic Docs</div>
+                            <div className="text-lg font-bold text-rose-900 tabular-nums mt-0.5">
+                              {auditReport.totalProblematicDocuments}
+                            </div>
+                            <div className="text-[11px] text-rose-700 mt-0.5">
+                              {auditReport.migrationNeededCount} need migration
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
+                            <div className="text-stone-500">A Hash / B Missing</div>
+                            <div className="text-lg font-bold text-stone-950 tabular-nums mt-0.5">
+                              {auditReport.legacyHashCount} / {auditReport.lockedMissingPayloadCount}
+                            </div>
+                            <div className="text-[11px] text-stone-500 mt-0.5">
+                              {auditReport.lockedSharesCount} locked shares
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
+                            <div className="text-stone-500">C Invalid / D Stale</div>
+                            <div className="text-lg font-bold text-stone-950 tabular-nums mt-0.5">
+                              {auditReport.lockedInvalidPayloadCount} / {auditReport.unlockedStaleFieldsCount}
+                            </div>
+                            <div className="text-[11px] text-stone-500 mt-0.5">
+                              E Sensitive: {auditReport.sensitiveFieldsCount}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
+                            <div className="text-stone-500">Broken Refs</div>
+                            <div className="text-lg font-bold text-stone-950 tabular-nums mt-0.5">
+                              {auditReport.brokenReferenceCount}
+                            </div>
+                            <div className="text-[11px] text-stone-500 mt-0.5">
+                              Compat: {auditReport.compatibilityIssueCount} · {auditReport.pagesScannedPublicShares}/{auditReport.pagesScannedProjects}p
+                            </div>
+                          </div>
+                        </div>
+
+                        {auditReport.findings.length === 0 ? (
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs font-medium text-emerald-900">
+                            {auditReport.completionStatus === 'COMPLETE'
+                              ? 'No legacy hash, missing/invalid lockedPayload, stale field, sensitive field, or reference issues found.'
+                              : 'No issues found in the scanned subset, but audit is INCOMPLETE because the collection reached the scan cap.'}
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              {(['ALL', 'A', 'B', 'C', 'D', 'E', 'COMPAT'] as const).map((cat) => (
+                                <button
+                                  key={cat}
+                                  type="button"
+                                  onClick={() => setAuditFilter(cat)}
+                                  className={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
+                                    auditFilter === cat
+                                      ? 'bg-stone-900 text-white border-stone-900'
+                                      : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+                                  }`}
+                                >
+                                  {cat}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="rounded-xl border border-stone-200 overflow-x-auto">
+                              <table className="w-full min-w-[580px] text-left text-xs">
+                                <thead className="border-b border-stone-200 bg-stone-50 uppercase text-stone-500">
+                                  <tr>
+                                    <th className="py-2.5 px-3">Collection</th>
+                                    <th className="py-2.5 px-3">Document ID</th>
+                                    <th className="py-2.5 px-3">State</th>
+                                    <th className="py-2.5 px-3">Issue Categories (No Values Shown)</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-stone-100">
+                                  {auditReport.findings
+                                    .filter((f) => auditFilter === 'ALL' || f.categories.includes(auditFilter))
+                                    .map((f) => (
+                                      <tr key={`${f.collection}:${f.docId}`}>
+                                        <td className="py-2.5 px-3 font-mono text-stone-600">{f.collection}</td>
+                                        <td className="py-2.5 px-3 font-mono font-semibold text-stone-900 break-all">
+                                          {f.docId}
+                                        </td>
+                                        <td className="py-2.5 px-3 text-stone-600 whitespace-nowrap">
+                                          {f.isActive ? 'active' : 'inactive'} · {f.isPublic ? 'public' : 'private'}
+                                          {f.siteLockEnabled ? ' · locked' : ''}
+                                        </td>
+                                        <td className="py-2.5 px-3 text-rose-800 space-y-1">
+                                          {f.issues.map((issue, idx) => (
+                                            <div key={idx}>{issue}</div>
+                                          ))}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

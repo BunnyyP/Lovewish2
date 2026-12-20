@@ -5,6 +5,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   collection,
   getDocs,
   getDocsFromServer,
@@ -12,8 +13,12 @@ import {
   query,
   where,
   limit,
+  orderBy,
+  startAfter,
+  documentId,
   serverTimestamp,
   Timestamp,
+  writeBatch,
   Unsubscribe,
   DocumentReference,
   DocumentSnapshot,
@@ -39,7 +44,21 @@ import {
   UserProfile,
 } from '../types';
 import { compressBase64Image } from '../utils/imageCompressor';
+import {
+  buildMinimalLockedTeaserConfig,
+  encryptSurpriseConfig,
+  EncryptedSurprisePayload,
+  isEncryptedSurprisePayload,
+} from '../utils/surpriseCrypto';
 import { uploadMediaToCloudStorage } from './mediaCloudService';
+import {
+  evaluateLegacyShareAudit,
+  LegacyAuditFinding,
+  LegacyShareAuditReport,
+  RawAuditDoc,
+} from '../utils/legacyShareAudit';
+
+export type { LegacyAuditFinding, LegacyShareAuditReport };
 
 export const ADMIN_OWNER_EMAIL = 'cboydehradun@gmail.com';
 export const ADMIN_OWNER_EMAILS = ['cboydehradun@gmail.com', 'technochilde@gmail.com'];
@@ -59,7 +78,7 @@ export interface FirestorePublicShareDoc {
   isPublic: boolean;
   isActive: boolean;
   siteLockEnabled?: boolean;
-  siteLockPasswordHash?: string;
+  lockedPayload?: EncryptedSurprisePayload;
   config: SurpriseConfig;
   viewCount?: number;
   updatedAt?: unknown;
@@ -838,7 +857,11 @@ export async function savePaymentToFirestore(payment: PaymentRecord): Promise<vo
           updatedAt: serverTimestamp(),
         });
       }
-    } else if (adminMode) {
+    } else if (
+      adminMode ||
+      (auth.currentUser.uid === payment.customerUid &&
+        (payment.status === 'pending' || payment.status === 'submitted'))
+    ) {
       const createPayload: Record<string, unknown> = {
         id: payment.id,
         orderId: payment.orderId,
@@ -851,19 +874,405 @@ export async function savePaymentToFirestore(payment: PaymentRecord): Promise<vo
         upiId: String(payment.upiId || '').slice(0, 120),
         utrNumber: String(payment.utrNumber || '').slice(0, 100),
         screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
-        status: payment.status,
-        adminNote: String(payment.adminNote || '').slice(0, 500),
+        status: adminMode ? payment.status : payment.status === 'submitted' ? 'submitted' : 'pending',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
-      if (payment.verifiedBy) createPayload.verifiedBy = String(payment.verifiedBy).slice(0, 128);
-      if (payment.verifiedAt) {
-        createPayload.verifiedAt = Timestamp.fromDate(new Date(payment.verifiedAt));
+      if (adminMode) {
+        if (payment.adminNote) createPayload.adminNote = String(payment.adminNote).slice(0, 500);
+        if (payment.verifiedBy) createPayload.verifiedBy = String(payment.verifiedBy).slice(0, 128);
+        if (payment.verifiedAt) {
+          createPayload.verifiedAt = Timestamp.fromDate(new Date(payment.verifiedAt));
+        }
       }
       await setDoc(docRef, createPayload);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export const PAYMENT_PROOF_REF_PREFIX = 'firestore:payments/';
+
+export function buildPaymentProofRef(paymentId: string): string {
+  return `${PAYMENT_PROOF_REF_PREFIX}${paymentId}/proof/latest`;
+}
+
+export function extractPaymentIdFromProofRef(ref?: string): string | null {
+  if (!ref || typeof ref !== 'string') return null;
+  const m = /^firestore:payments\/([a-zA-Z0-9_-]{1,128})\/proof\/latest$/.exec(ref.trim());
+  return m ? m[1] : null;
+}
+
+/**
+ * Compresses and saves a private UPI payment proof screenshot inside an owner/admin-only
+ * Firestore subcollection doc (`payments/{paymentId}/proof/latest`).
+ */
+export async function savePaymentProofToFirestore(
+  paymentId: string,
+  customerUid: string,
+  dataUrl: string,
+  fileName: string
+): Promise<string> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) {
+    throw new Error('Please sign in with your verified Google account to save payment proof.');
+  }
+  const safeDataUrl = await compressBase64Image(dataUrl, 720, 0.62);
+  if (!safeDataUrl.startsWith('data:image/') || safeDataUrl.length > 350_000) {
+    throw new Error(
+      'Payment screenshot is still too large after compression. Please choose a smaller image or submit your UTR number.'
+    );
+  }
+  const docPath = `payments/${paymentId}/proof/latest`;
+  try {
+    await setDoc(doc(db, 'payments', paymentId, 'proof', 'latest'), {
+      paymentId,
+      customerUid,
+      fileName: String(fileName || 'upi_proof.jpg').slice(0, 120),
+      mimeType: safeDataUrl.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg',
+      dataUrl: safeDataUrl,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return buildPaymentProofRef(paymentId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function fetchPaymentProofFromFirestore(paymentId: string): Promise<string | null> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) return null;
+  const docPath = `payments/${paymentId}/proof/latest`;
+  try {
+    const snap = await getDoc(doc(db, 'payments', paymentId, 'proof', 'latest'));
+    if (!snap.exists()) return null;
+    const data = snap.data() as { dataUrl?: unknown };
+    return typeof data?.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')
+      ? data.dataUrl
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persists a newly created customer order and initial pending payment record directly in Firestore.
+ * Writes user/order before payment so current deployed rules' exists()/get() checks succeed cleanly.
+ */
+export async function createOrderAndPaymentInFirestore(
+  userProfile: UserProfile,
+  order: OrderRecord,
+  payment: PaymentRecord
+): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) {
+    throw new Error('Verified Google Sign-In is required to persist your order.');
+  }
+  if (auth.currentUser.uid !== order.customerUid || auth.currentUser.uid !== payment.customerUid) {
+    throw new Error('Order ownership mismatch. Please sign in again.');
+  }
+
+  await saveUserProfileToFirestore(userProfile);
+  await syncOrderToFirestore(order);
+  await savePaymentToFirestore(payment);
+}
+
+/**
+ * Atomically submits UPI payment proof (UTR / proof marker) updating both payment and order docs.
+ */
+export async function submitCustomerPaymentProofInFirestore(
+  order: OrderRecord,
+  payment: PaymentRecord
+): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) {
+    throw new Error('Verified Google Sign-In is required to submit payment proof.');
+  }
+  if (auth.currentUser.uid !== order.customerUid || auth.currentUser.uid !== payment.customerUid) {
+    throw new Error('Not authorized to submit proof for this order.');
+  }
+
+  const orderPath = `orders/${order.id}`;
+  const payPath = `payments/${payment.id}`;
+  const orderRef = doc(db, 'orders', order.id);
+  const payRef = doc(db, 'payments', payment.id);
+
+  try {
+    const [orderSnap, paySnap] = await Promise.all([getDoc(orderRef), getDoc(payRef)]);
+    if (!orderSnap.exists()) {
+      await syncOrderToFirestore({
+        ...order,
+        status: 'pending_payment',
+        paymentStatus: 'pending',
+      });
+    }
+    const batch = writeBatch(db);
+    if (paySnap.exists()) {
+      if (paySnap.data()?.status === 'pending') {
+        batch.update(payRef, {
+          utrNumber: String(payment.utrNumber || '').slice(0, 100),
+          screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+          status: 'submitted',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else {
+      batch.set(
+        payRef,
+        stripUndefined({
+          id: payment.id,
+          orderId: payment.orderId,
+          orderCode: String(payment.orderCode || '').slice(0, 40),
+          customerUid: payment.customerUid,
+          customerName: String(payment.customerName || '').slice(0, 120),
+          customerMobile: String(payment.customerMobile || '').slice(0, 30),
+          amount: Number(payment.amount || 0),
+          method: 'upi',
+          upiId: String(payment.upiId || '').slice(0, 120),
+          utrNumber: String(payment.utrNumber || '').slice(0, 100),
+          screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+          status: 'submitted',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    const currentOrderStatus = orderSnap.exists() ? orderSnap.data()?.status : 'pending_payment';
+    if (currentOrderStatus === 'pending_payment') {
+      batch.update(orderRef, {
+        status: 'payment_submitted',
+        paymentStatus: 'submitted',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${orderPath}|${payPath}`);
+  }
+}
+
+export async function fetchOrderForPaymentFromFirestore(
+  orderId: string
+): Promise<{ order: OrderRecord; payment: PaymentRecord | null } | null> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return null;
+  try {
+    const orderSnap = await getDoc(doc(db, 'orders', orderId));
+    if (!orderSnap.exists()) return null;
+    const order = normalizeFirestoreRecord(orderSnap.data() as OrderRecord);
+    const payQ = query(
+      collection(db, 'payments'),
+      where('orderId', '==', order.id),
+      where('customerUid', '==', order.customerUid),
+      limit(1)
+    );
+    const paySnaps = await getDocs(payQ);
+    const payment =
+      paySnaps.docs.length > 0
+        ? normalizeFirestoreRecord(paySnaps.docs[0].data() as PaymentRecord)
+        : null;
+    return { order, payment };
+  } catch (error) {
+    if (isTransientFirestoreError(error)) return null;
+    return null;
+  }
+}
+
+/**
+ * Atomic Super Admin manual UPI payment review write across payment, order, user, project,
+ * sanitized public share, and immutable activity log.
+ */
+export async function reviewPaymentAtomicInFirestore(params: {
+  payment: PaymentRecord;
+  order: OrderRecord;
+  customerProfile?: UserProfile;
+  project?: SurpriseProject | null;
+  action: 'verify' | 'reject' | 'refund';
+}): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !isFirebaseVerifiedAdmin() || !auth?.currentUser) {
+    throw new Error(
+      'Super Admin verified Google Sign-In is required to approve or reject UPI payments in Firestore.'
+    );
+  }
+
+  const { payment, order, customerProfile, project, action } = params;
+  const batch = writeBatch(db);
+  const payRef = doc(db, 'payments', payment.id);
+  const orderRef = doc(db, 'orders', order.id);
+
+  const [paySnap, orderSnap] = await Promise.all([getDoc(payRef), getDoc(orderRef)]);
+
+  const payUpdate: Record<string, unknown> = {
+    upiId: String(payment.upiId || '').slice(0, 120),
+    utrNumber: String(payment.utrNumber || '').slice(0, 100),
+    screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+    status: payment.status,
+    adminNote: String(payment.adminNote || '').slice(0, 500),
+    verifiedBy: String(payment.verifiedBy || auth.currentUser.uid).slice(0, 128),
+    updatedAt: serverTimestamp(),
+  };
+  if (payment.verifiedAt) {
+    payUpdate.verifiedAt = Timestamp.fromDate(new Date(payment.verifiedAt));
+  }
+  if (paySnap.exists()) {
+    batch.update(payRef, payUpdate);
+  } else {
+    batch.set(
+      payRef,
+      stripUndefined({
+        id: payment.id,
+        orderId: payment.orderId,
+        orderCode: String(payment.orderCode || '').slice(0, 40),
+        customerUid: payment.customerUid,
+        customerName: String(payment.customerName || '').slice(0, 120),
+        customerMobile: String(payment.customerMobile || '').slice(0, 30),
+        amount: Number(payment.amount || 0),
+        method: 'upi',
+        ...payUpdate,
+        createdAt: serverTimestamp(),
+      })
+    );
+  }
+
+  if (orderSnap.exists()) {
+    batch.update(
+      orderRef,
+      stripUndefined({
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } else {
+    batch.set(
+      orderRef,
+      stripUndefined({
+        id: order.id,
+        orderCode: String(order.orderCode).slice(0, 40),
+        customerUid: order.customerUid,
+        customerName: String(order.customerName || '').slice(0, 120),
+        customerMobile: String(order.customerMobile || '').slice(0, 30),
+        customerEmail: String(order.customerEmail || '').slice(0, 200),
+        partnerName: String(order.partnerName || '').slice(0, 120),
+        categoryId: order.categoryId,
+        categorySlug: String(order.categorySlug || '').slice(0, 80),
+        categoryName: String(order.categoryName || '').slice(0, 120),
+        packageId: order.packageId,
+        packageName: String(order.packageName || '').slice(0, 120),
+        occasionDate: String(order.occasionDate || '').slice(0, 40),
+        relationshipNote: String(order.relationshipNote || '').slice(0, 1000),
+        amount: Number(order.amount || 0),
+        currency: String(order.currency || 'INR').slice(0, 10),
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+
+  if (action === 'verify' && customerProfile) {
+    batch.set(
+      doc(db, 'users', customerProfile.uid),
+      {
+        uid: customerProfile.uid,
+        email: String(customerProfile.email || '').slice(0, 200),
+        fullName: String(customerProfile.fullName || 'Customer').slice(0, 120),
+        mobile: String(customerProfile.mobile || '').slice(0, 30),
+        role: 'customer',
+        status: 'active',
+        createdAt: customerProfile.createdAt
+          ? Timestamp.fromDate(new Date(customerProfile.createdAt))
+          : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
+  if (action === 'verify' && project) {
+    const safeProjectConfig = fitConfigUnderFirestoreLimit(
+      sanitizeConfigForPublicShare(project.config)
+    );
+    batch.set(
+      doc(db, 'surpriseProjects', project.id),
+      stripUndefined({
+        id: project.id,
+        shareId: project.shareId,
+        ownerUid: project.ownerUid,
+        orderId: project.orderId,
+        categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+        categorySlug: String(project.categorySlug || '').slice(0, 80),
+        title: String(project.title || '').slice(0, 200),
+        isPublic: Boolean(project.isPublic),
+        isActive: Boolean(project.isActive),
+        config: safeProjectConfig,
+        viewCount: Number(project.viewCount || 0),
+        createdAt: project.createdAt ? Timestamp.fromDate(new Date(project.createdAt)) : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    const existingShareSnap = await getDoc(doc(db, 'publicShares', project.shareId)).catch(() => null);
+    const existingShareData = existingShareSnap?.exists()
+      ? (existingShareSnap.data() as FirestorePublicShareDoc)
+      : null;
+    const preservedLockedPayload =
+      project.config?.siteLockEnabled && existingShareData && isEncryptedSurprisePayload(existingShareData.lockedPayload)
+        ? existingShareData.lockedPayload
+        : undefined;
+    const effectiveSiteLock = Boolean(project.config?.siteLockEnabled && preservedLockedPayload);
+    const shareConfig = effectiveSiteLock
+      ? buildMinimalLockedTeaserConfig(safeProjectConfig)
+      : safeProjectConfig;
+    batch.set(
+      doc(db, 'publicShares', project.shareId),
+      stripUndefined({
+        id: project.shareId,
+        shareId: project.shareId,
+        projectId: project.id,
+        categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+        categorySlug: String(project.categorySlug || '').slice(0, 80),
+        title: String(project.title || '').slice(0, 200),
+        isPublic: Boolean(project.isPublic),
+        isActive: Boolean(project.isActive),
+        siteLockEnabled: effectiveSiteLock,
+        lockedPayload: effectiveSiteLock ? preservedLockedPayload : undefined,
+        config: shareConfig,
+        viewCount: Number(project.viewCount || 0),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+
+  const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  batch.set(doc(db, 'activityLogs', logId), {
+    id: logId,
+    actorUid: auth.currentUser.uid,
+    actorEmail: String(auth.currentUser.email || '').slice(0, 200),
+    actorRole: 'super_admin',
+    action:
+      action === 'verify'
+        ? 'UPI_PAYMENT_VERIFIED'
+        : action === 'reject'
+        ? 'UPI_PAYMENT_REJECTED'
+        : 'UPI_PAYMENT_REFUNDED',
+    targetType: 'payment',
+    targetId: payment.id,
+    details: `${order.orderCode} (${action}) — ₹${payment.amount}`,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `payments/${payment.id}`);
   }
 }
 
@@ -943,10 +1352,13 @@ export function subscribeAdminPaymentsFromFirestore(
 
 export async function syncPublicShareToFirestore(
   project: SurpriseProject,
-  previousShareId?: string
-): Promise<void> {
+  previousShareId?: string,
+  options?: { siteLockPassphrase?: string; clearSiteLock?: boolean }
+): Promise<{ encryptedUpdated: boolean; needsPassphraseForUpdate?: boolean }> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) return;
+  if (!db || !auth?.currentUser?.emailVerified) {
+    return { encryptedUpdated: false };
+  }
 
   const sharePath = `publicShares/${project.shareId}`;
   const shareRef = doc(db, 'publicShares', project.shareId);
@@ -960,13 +1372,32 @@ export async function syncPublicShareToFirestore(
     }
   }
 
-  const siteLockEnabled = Boolean(project.config?.siteLockEnabled);
-  // Never compute or publish client-side password hashes or default fallback passwords to publicShares.
-  const siteLockPasswordHash = '';
+  const siteLockEnabled = options?.clearSiteLock ? false : Boolean(project.config?.siteLockEnabled);
   const safeConfig = sanitizeConfigForPublicShare(project.config);
 
   try {
     const existing = await getDoc(shareRef);
+    const existingData = existing.exists() ? (existing.data() as FirestorePublicShareDoc) : null;
+    let encryptedUpdated = false;
+    let needsPassphraseForUpdate = false;
+    let nextConfig: Record<string, unknown> = safeConfig as unknown as Record<string, unknown>;
+    let nextLockedPayload: EncryptedSurprisePayload | undefined;
+
+    if (siteLockEnabled) {
+      // Zero-knowledge protection: NEVER store private locked config, plaintext passwords, or password hashes in publicShares.
+      nextConfig = buildMinimalLockedTeaserConfig(safeConfig) as Record<string, unknown>;
+      const passphrase = options?.siteLockPassphrase?.trim() || '';
+      if (passphrase) {
+        nextLockedPayload = await encryptSurpriseConfig(safeConfig, passphrase);
+        encryptedUpdated = true;
+      } else if (existingData && isEncryptedSurprisePayload(existingData.lockedPayload)) {
+        nextLockedPayload = existingData.lockedPayload;
+        needsPassphraseForUpdate = true;
+      } else {
+        needsPassphraseForUpdate = true;
+      }
+    }
+
     if (existing.exists()) {
       const updatePayload: Record<string, unknown> = stripUndefined({
         title: String(project.title || '').slice(0, 200),
@@ -974,8 +1405,12 @@ export async function syncPublicShareToFirestore(
         categorySlug: String(project.categorySlug || '').slice(0, 80),
         isPublic: Boolean(project.isPublic),
         siteLockEnabled,
-        siteLockPasswordHash,
-        config: safeConfig,
+        lockedPayload: siteLockEnabled
+          ? nextLockedPayload
+          : existingData?.lockedPayload
+          ? deleteField()
+          : undefined,
+        config: nextConfig,
         updatedAt: serverTimestamp(),
       });
       if (adminMode) {
@@ -995,45 +1430,99 @@ export async function syncPublicShareToFirestore(
           isPublic: Boolean(project.isPublic),
           isActive: Boolean(project.isActive),
           siteLockEnabled,
-          siteLockPasswordHash,
-          config: safeConfig,
+          lockedPayload: siteLockEnabled ? nextLockedPayload : undefined,
+          config: nextConfig,
           viewCount: Number(project.viewCount || 0),
           updatedAt: serverTimestamp(),
         })
       );
     }
+
+    return { encryptedUpdated, needsPassphraseForUpdate };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, sharePath);
   }
 }
 
 /**
- * Syncs a customer's SurpriseProject and sanitized PublicShare document to Firestore.
+ * Atomically syncs a customer's SurpriseProject (stripping plaintext passwords) and sanitized/encrypted
+ * PublicShare document (plus retiring any previous shareId) inside a single Firestore writeBatch.
  */
 export async function syncProjectToFirestore(
   project: SurpriseProject,
-  options?: { previousShareId?: string }
-): Promise<void> {
+  options?: { previousShareId?: string; siteLockPassphrase?: string; clearSiteLock?: boolean }
+): Promise<{
+  encryptedUpdated: boolean;
+  needsPassphraseForUpdate?: boolean;
+  skippedShareWrite?: boolean;
+}> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) return;
+  if (!db || !auth?.currentUser?.emailVerified) {
+    return { encryptedUpdated: false };
+  }
 
   const docPath = `surpriseProjects/${project.id}`;
+  const sharePath = `publicShares/${project.shareId}`;
   const docRef = doc(db, 'surpriseProjects', project.id);
+  const shareRef = doc(db, 'publicShares', project.shareId);
   const adminMode = isFirebaseVerifiedAdmin();
 
-  const safeProjectConfig = fitConfigUnderFirestoreLimit(project.config);
+  // Never store plaintext passwords inside surpriseProjects or publicShares.
+  const safeProjectConfig = fitConfigUnderFirestoreLimit(
+    sanitizeConfigForPublicShare(project.config)
+  );
+  const siteLockEnabled = options?.clearSiteLock ? false : Boolean(project.config?.siteLockEnabled);
 
   try {
-    let existing = await getDoc(docRef);
-    if (existing.exists() && adminMode && existing.data()?.ownerUid !== project.ownerUid) {
-      // ownerUid is immutable under Firestore update rules; delete & recreate when customer links Google
-      await deleteDoc(docRef);
-      existing = await getDoc(docRef);
+    const [existingProjSnap, existingShareSnap] = await Promise.all([
+      getDoc(docRef),
+      getDoc(shareRef),
+    ]);
+    const existingShareData = existingShareSnap.exists()
+      ? (existingShareSnap.data() as FirestorePublicShareDoc)
+      : null;
+
+    let encryptedUpdated = false;
+    let needsPassphraseForUpdate = false;
+    let skippedShareWrite = false;
+    let nextShareConfig: Record<string, unknown> =
+      safeProjectConfig as unknown as Record<string, unknown>;
+    let nextLockedPayload: EncryptedSurprisePayload | undefined;
+
+    if (siteLockEnabled) {
+      nextShareConfig = buildMinimalLockedTeaserConfig(
+        safeProjectConfig
+      ) as Record<string, unknown>;
+      const passphrase = options?.siteLockPassphrase?.trim() || '';
+      if (passphrase) {
+        nextLockedPayload = await encryptSurpriseConfig(safeProjectConfig, passphrase);
+        encryptedUpdated = true;
+      } else if (existingShareData && isEncryptedSurprisePayload(existingShareData.lockedPayload)) {
+        nextLockedPayload = existingShareData.lockedPayload;
+        needsPassphraseForUpdate = true;
+      } else {
+        // Under hardened rules, NEVER write a locked publicShare without a valid encrypted lockedPayload.
+        needsPassphraseForUpdate = true;
+        skippedShareWrite = true;
+      }
     }
 
-    if (existing.exists()) {
+    const ownerMismatchRecreate =
+      existingProjSnap.exists() &&
+      adminMode &&
+      existingProjSnap.data()?.ownerUid !== project.ownerUid;
+
+    if (ownerMismatchRecreate) {
+      // ownerUid is immutable under Firestore update rules; delete before recreating in the batch.
+      await deleteDoc(docRef);
+    }
+
+    const batch = writeBatch(db);
+    let wroteAny = false;
+
+    if (existingProjSnap.exists() && !ownerMismatchRecreate) {
       if (adminMode) {
-        await updateDoc(docRef, {
+        batch.update(docRef, {
           title: String(project.title || '').slice(0, 200),
           shareId: project.shareId,
           isPublic: Boolean(project.isPublic),
@@ -1041,17 +1530,19 @@ export async function syncProjectToFirestore(
           config: safeProjectConfig,
           updatedAt: serverTimestamp(),
         });
+        wroteAny = true;
       } else if (auth.currentUser.uid === project.ownerUid) {
-        await updateDoc(docRef, {
+        batch.update(docRef, {
           title: String(project.title || '').slice(0, 200),
           shareId: project.shareId,
           isPublic: Boolean(project.isPublic),
           config: safeProjectConfig,
           updatedAt: serverTimestamp(),
         });
+        wroteAny = true;
       }
     } else if (adminMode) {
-      await setDoc(
+      batch.set(
         docRef,
         stripUndefined({
           id: project.id,
@@ -1069,17 +1560,72 @@ export async function syncProjectToFirestore(
           updatedAt: serverTimestamp(),
         })
       );
+      wroteAny = true;
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
-  }
 
-  await syncPublicShareToFirestore(project, options?.previousShareId);
+    if (!skippedShareWrite && (adminMode || auth.currentUser.uid === project.ownerUid)) {
+      if (options?.previousShareId && options.previousShareId !== project.shareId) {
+        batch.delete(doc(db, 'publicShares', options.previousShareId));
+        wroteAny = true;
+      }
+
+      if (existingShareSnap.exists()) {
+        const shareUpdate: Record<string, unknown> = stripUndefined({
+          title: String(project.title || '').slice(0, 200),
+          categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+          categorySlug: String(project.categorySlug || '').slice(0, 80),
+          isPublic: Boolean(project.isPublic),
+          siteLockEnabled,
+          lockedPayload: siteLockEnabled
+            ? nextLockedPayload
+            : existingShareData?.lockedPayload
+            ? deleteField()
+            : undefined,
+          config: nextShareConfig,
+          updatedAt: serverTimestamp(),
+        });
+        if (adminMode) {
+          shareUpdate.isActive = Boolean(project.isActive);
+        }
+        batch.update(shareRef, shareUpdate);
+        wroteAny = true;
+      } else {
+        batch.set(
+          shareRef,
+          stripUndefined({
+            id: project.shareId,
+            shareId: project.shareId,
+            projectId: project.id,
+            categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+            categorySlug: String(project.categorySlug || '').slice(0, 80),
+            title: String(project.title || '').slice(0, 200),
+            isPublic: Boolean(project.isPublic),
+            isActive: Boolean(project.isActive),
+            siteLockEnabled,
+            lockedPayload: siteLockEnabled ? nextLockedPayload : undefined,
+            config: nextShareConfig,
+            viewCount: adminMode ? Number(project.viewCount || 0) : 0,
+            updatedAt: serverTimestamp(),
+          })
+        );
+        wroteAny = true;
+      }
+    }
+
+    if (wroteAny) {
+      await batch.commit();
+    }
+
+    return { encryptedUpdated, needsPassphraseForUpdate, skippedShareWrite };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${docPath}|${sharePath}`);
+  }
 }
 
 export async function fetchPublicShareFromFirestore(shareId: string): Promise<{
   project: SurpriseProject;
   siteLockEnabled: boolean;
+  lockedPayload?: EncryptedSurprisePayload;
 } | null> {
   const { db } = getFirebaseClient();
   if (!db) return null;
@@ -1089,6 +1635,10 @@ export async function fetchPublicShareFromFirestore(shareId: string): Promise<{
     if (!snap.exists()) return null;
     const data = snap.data() as FirestorePublicShareDoc;
     const normalizedUpdatedAt = normalizeTimestampValue(data.updatedAt);
+    const validLockedPayload = isEncryptedSurprisePayload(data.lockedPayload)
+      ? data.lockedPayload
+      : undefined;
+    const siteLockEnabled = Boolean(data.siteLockEnabled);
     const project: SurpriseProject = {
       id: data.projectId || data.id,
       shareId: data.shareId,
@@ -1099,6 +1649,7 @@ export async function fetchPublicShareFromFirestore(shareId: string): Promise<{
       title: data.title || 'LoveWish Surprise',
       isPublic: Boolean(data.isPublic),
       isActive: Boolean(data.isActive),
+      lockedPayload: siteLockEnabled ? validLockedPayload : undefined,
       config: data.config,
       viewCount: Number(data.viewCount || 0),
       createdAt: normalizedUpdatedAt,
@@ -1106,7 +1657,8 @@ export async function fetchPublicShareFromFirestore(shareId: string): Promise<{
     };
     return {
       project,
-      siteLockEnabled: Boolean(data.siteLockEnabled),
+      siteLockEnabled,
+      lockedPayload: siteLockEnabled ? validLockedPayload : undefined,
     };
   } catch (error) {
     if (isTransientFirestoreError(error)) {
@@ -1248,4 +1800,79 @@ export async function syncFullStoreToFirestore(data: {
     success: true,
     message: `Synced ${syncedCount} records (catalog, orders, payments, projects & public shares) to Cloud Firestore.`,
   };
+}
+
+async function fetchPaginatedDocsReadOnly(
+  collectionName: 'publicShares' | 'surpriseProjects',
+  maxPages = 5,
+  pageSize = 100
+): Promise<{ docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number }> {
+  const { db } = getFirebaseClient();
+  if (!db) {
+    throw new Error('Firebase Firestore is not initialized.');
+  }
+  const results: RawAuditDoc[] = [];
+  let cursor: DocumentSnapshot | null = null;
+  let truncated = false;
+  let pagesScanned = 0;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const q: Query = cursor
+      ? query(collection(db, collectionName), orderBy(documentId()), startAfter(cursor), limit(pageSize))
+      : query(collection(db, collectionName), orderBy(documentId()), limit(pageSize));
+    const snap: QuerySnapshot = await getDocsFromServer(q);
+    pagesScanned += 1;
+    for (const d of snap.docs) {
+      results.push({ id: d.id, data: (d.data() || {}) as Record<string, any> });
+    }
+    if (snap.docs.length < pageSize) {
+      truncated = false;
+      break;
+    }
+    cursor = snap.docs[snap.docs.length - 1];
+    if (page === maxPages - 1) {
+      truncated = true;
+    }
+  }
+
+  return { docs: results, truncated, pagesScanned };
+}
+
+/**
+ * Strictly READ-ONLY legacy compatibility & security audit for Super Admins.
+ * Enforced server-side by Firestore Security Rules (isAdmin()).
+ * Performs zero writes/migrations and returns only counts, document IDs, and issue categories.
+ */
+export async function runReadOnlyLegacyShareAudit(options?: {
+  maxPages?: number;
+  pageSize?: number;
+}): Promise<LegacyShareAuditReport> {
+  if (!isFirebaseVerifiedAdmin()) {
+    throw new Error(
+      `Sign in with a verified Super Admin Google account (${ADMIN_OWNER_EMAILS.join(' or ')}) to run the read-only Firestore audit.`
+    );
+  }
+
+  const safeMaxPages = Math.min(Math.max(Math.floor(options?.maxPages ?? 5), 1), 20);
+  const safePageSize = Math.min(Math.max(Math.floor(options?.pageSize ?? 100), 10), 200);
+
+  let sharesResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
+  let projectsResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
+  try {
+    [sharesResult, projectsResult] = await Promise.all([
+      fetchPaginatedDocsReadOnly('publicShares', safeMaxPages, safePageSize),
+      fetchPaginatedDocsReadOnly('surpriseProjects', safeMaxPages, safePageSize),
+    ]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'publicShares|surpriseProjects');
+  }
+
+  return evaluateLegacyShareAudit({
+    publicShares: sharesResult.docs,
+    projects: projectsResult.docs,
+    truncatedPublicShares: sharesResult.truncated,
+    truncatedProjects: projectsResult.truncated,
+    pagesScannedPublicShares: sharesResult.pagesScanned,
+    pagesScannedProjects: projectsResult.pagesScanned,
+  });
 }

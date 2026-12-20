@@ -3,21 +3,27 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Lock, KeyRound, Sparkles, Heart, Eye, EyeOff, ShieldAlert, ArrowRight } from 'lucide-react';
 import { sound } from '../utils/audio';
 import { fireHeartConfetti } from '../utils/confetti';
-import { BirthdayConfig } from '../types';
+import { BirthdayConfig, EncryptedSurprisePayload, SurpriseConfig, SurpriseProject } from '../types';
 import { api } from '../services/apiClient';
-import { SurpriseProject } from '../types';
+import { decryptSurpriseConfig } from '../utils/surpriseCrypto';
 
 interface SiteLockScreenProps {
   config: BirthdayConfig;
   shareId?: string;
   hasSiteLockPassword?: boolean;
-  onUnlock: (result?: { project?: SurpriseProject; unlockToken?: string }) => void;
+  encryptedPayload?: EncryptedSurprisePayload;
+  onUnlock: (result?: {
+    project?: SurpriseProject;
+    decryptedConfig?: SurpriseConfig;
+    unlockToken?: string;
+  }) => void;
 }
 
 export function SiteLockScreen({
   config,
   shareId,
   hasSiteLockPassword = true,
+  encryptedPayload,
   onUnlock,
 }: SiteLockScreenProps) {
   const [password, setPassword] = useState('');
@@ -32,20 +38,21 @@ export function SiteLockScreen({
 
     const entered = password.trim();
     if (!entered) {
-      setError('Please enter the password to unlock this surprise.');
+      setError('Please enter the passphrase to unlock this surprise.');
       setShakeKey((prev) => prev + 1);
       return;
     }
 
-    if (!shareId) {
-      setError('Unable to verify password right now. Please open your shared surprise link.');
+    const canDecryptLocally = Boolean(encryptedPayload);
+    if (!canDecryptLocally && !shareId) {
+      setError('Unable to verify passphrase right now. Please open your shared surprise link.');
       setShakeKey((prev) => prev + 1);
       return;
     }
 
-    if (!hasSiteLockPassword) {
+    if (!canDecryptLocally && !hasSiteLockPassword) {
       setError(
-        'This surprise is locked, but its access password has not been configured yet. Please contact the creator.'
+        'This surprise is locked, but its access passphrase has not been configured yet. Please contact the creator.'
       );
       setShakeKey((prev) => prev + 1);
       return;
@@ -55,8 +62,34 @@ export function SiteLockScreen({
     setIsSubmitting(true);
     setError(null);
 
+    if (encryptedPayload) {
+      try {
+        const decryptedConfig = await decryptSurpriseConfig(encryptedPayload, entered);
+        setError(null);
+        sound.playSparkleChime();
+        fireHeartConfetti();
+        setTimeout(() => {
+          setIsSubmitting(false);
+          onUnlock({ decryptedConfig });
+        }, 300);
+        return;
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        const isCorrupted = msg.toLowerCase().includes('corrupted') || msg.toLowerCase().includes('unsupported');
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        setIsSubmitting(false);
+        setError(
+          isCorrupted
+            ? 'This encrypted surprise payload appears corrupted. Please ask the creator to re-save it.'
+            : 'Incorrect passphrase. Please try again.'
+        );
+        setShakeKey((prev) => prev + 1);
+        return;
+      }
+    }
+
     try {
-      const res = await api.unlockPublicSurprise(shareId, entered);
+      const res = await api.unlockPublicSurprise(shareId!, entered);
       if (res.success) {
         setError(null);
         sound.playSparkleChime();
@@ -68,11 +101,11 @@ export function SiteLockScreen({
         return;
       }
       setIsSubmitting(false);
-      setError('Incorrect password. Please try again.');
+      setError('Incorrect passphrase. Please try again.');
       setShakeKey((prev) => prev + 1);
     } catch (err: any) {
       setIsSubmitting(false);
-      setError(err?.message || 'Incorrect password. Please try again.');
+      setError(err?.message || 'Incorrect passphrase. Please try again.');
       setShakeKey((prev) => prev + 1);
     }
   };
@@ -184,11 +217,11 @@ export function SiteLockScreen({
                   if (error) setError(null);
                 }}
                 autoComplete="current-password"
-                disabled={!hasSiteLockPassword || isSubmitting}
+                disabled={(!encryptedPayload && !hasSiteLockPassword) || isSubmitting}
                 placeholder={
-                  hasSiteLockPassword
-                    ? 'Enter password...'
-                    : 'Password not configured yet'
+                  encryptedPayload || hasSiteLockPassword
+                    ? 'Enter secret passphrase...'
+                    : 'Passphrase not configured yet'
                 }
                 className={`w-full px-4 py-3 pr-11 rounded-2xl bg-stone-950/80 border ${
                   error
@@ -207,10 +240,10 @@ export function SiteLockScreen({
               </button>
             </div>
 
-            {!hasSiteLockPassword && !error && (
+            {!encryptedPayload && !hasSiteLockPassword && !error && (
               <div className="flex items-center gap-1.5 text-xs text-amber-300 font-medium pt-1 px-1">
                 <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                <span>This surprise is locked, but no password has been set yet. Please contact the creator.</span>
+                <span>This surprise is locked, but no passphrase has been set yet. Please contact the creator.</span>
               </div>
             )}
 
@@ -233,10 +266,10 @@ export function SiteLockScreen({
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={!hasSiteLockPassword || !password.trim() || isSubmitting}
+            disabled={(!encryptedPayload && !hasSiteLockPassword) || !password.trim() || isSubmitting}
             className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-rose-600 via-pink-600 to-amber-600 hover:from-rose-500 hover:via-pink-500 hover:to-amber-500 text-white font-bold text-sm shadow-[0_4px_20px_rgba(225,29,72,0.4)] hover:shadow-[0_6px_25px_rgba(225,29,72,0.6)] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 cursor-pointer"
           >
-            <span>{isSubmitting ? 'Verifying...' : 'Unlock Birthday Surprise'}</span>
+            <span>{isSubmitting ? 'Unlocking...' : 'Unlock Birthday Surprise'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>

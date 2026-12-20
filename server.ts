@@ -3,7 +3,6 @@ import http from "http";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
-import { createServer as createViteServer } from "vite";
 import {
   buildJsonLdForRoute,
   getRouteSeoMeta,
@@ -29,7 +28,18 @@ if (fs.existsSync(FIREBASE_CONFIG_PATH)) {
 }
 
 const ADMIN_OWNER_EMAIL = "cboydehradun@gmail.com";
-const ADMIN_OWNER_EMAILS = ["cboydehradun@gmail.com", "technochilde@gmail.com"];
+const ADMIN_IDENTITIES: Record<string, { uid: string; email: string }> = {
+  "cboydehradun@gmail.com": { uid: "admin_cboydehradun", email: "cboydehradun@gmail.com" },
+  "technochilde@gmail.com": { uid: "admin_technochilde", email: "technochilde@gmail.com" },
+};
+const ADMIN_OWNER_EMAILS = Object.keys(ADMIN_IDENTITIES);
+
+function resolveAdminIdentity(rawEmail?: string): { uid: string; email: string } | null {
+  const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+  if (!email) return null;
+  return ADMIN_IDENTITIES[email] || null;
+}
+
 const SEED_BASELINE_ISO = "2025-01-01T00:00:00.000Z";
 
 function toEpochMs(value: unknown): number {
@@ -50,18 +60,96 @@ function sha256Hex(value: string): string {
 // CRYPTOGRAPHY & SESSION HELPERS (Zero hardcoded secrets, scrypt + HMAC)
 // =========================================================================
 
-function getOrCreateHmacSecret(dbDir: string): string {
-  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
-    return process.env.SESSION_SECRET;
+let inMemoryHmacSecret: string | null = null;
+
+function isValidSessionSecret(rawSecret: string): boolean {
+  const secret = typeof rawSecret === "string" ? rawSecret.trim() : "";
+  if (!secret) return false;
+  // Reject trivial repeated characters / low-variety strings
+  if (new Set(secret).size < 10) return false;
+  // 64+ hex chars = >= 32 bytes
+  if (/^[a-fA-F0-9]{64,}$/.test(secret)) {
+    if (secret.length % 2 !== 0) return false;
+    const decodedHex = Buffer.from(secret, "hex");
+    return decodedHex.byteLength >= 32 && new Set(decodedHex).size >= 16;
   }
-  const secretFile = path.join(dbDir, ".hmac_secret");
-  if (fs.existsSync(secretFile)) {
-    const existing = fs.readFileSync(secretFile, "utf-8").trim();
-    if (existing.length >= 32) return existing;
+  // Base64 / base64url decoding to >= 32 bytes (43+ chars)
+  if (/^[A-Za-z0-9+/=_-]{43,}$/.test(secret)) {
+    try {
+      const normalized = secret.replace(/-/g, "+").replace(/_/g, "/");
+      const decoded = Buffer.from(normalized, "base64");
+      if (decoded.byteLength >= 32 && new Set(decoded).size >= 16) return true;
+    } catch {
+      // fall through
+    }
   }
-  const generated = crypto.randomBytes(32).toString("hex");
-  fs.writeFileSync(secretFile, generated, { mode: 0o600 });
-  return generated;
+  // High-variety raw UTF-8 secret >= 32 bytes
+  const rawBytes = Buffer.from(secret, "utf-8");
+  return rawBytes.byteLength >= 32 && new Set(secret).size >= 16;
+}
+
+function getOrCreateHmacSecret(_dbDir: string): string {
+  const isProd = process.env.NODE_ENV === "production";
+  const envSecret = typeof process.env.SESSION_SECRET === "string" ? process.env.SESSION_SECRET.trim() : "";
+
+  if (envSecret) {
+    if (isValidSessionSecret(envSecret)) {
+      return envSecret;
+    }
+    console.error(
+      "[LoveWish SECURITY] SESSION_SECRET does not meet the 32-byte cryptographic entropy requirement (e.g., 64 hex chars). Generating a fresh CSPRNG in-memory signing secret for this instance. Configure a valid 32-byte SESSION_SECRET in environment secrets for persistent sessions across restarts."
+    );
+  } else if (isProd) {
+    console.error(
+      "[LoveWish SECURITY] Production SESSION_SECRET is not set. Generating a fresh CSPRNG in-memory signing secret so the container can start safely; sessions will reset on container restarts until a 32-byte SESSION_SECRET is configured in environment secrets."
+    );
+  }
+
+  if (!inMemoryHmacSecret) {
+    inMemoryHmacSecret = crypto.randomBytes(32).toString("hex");
+    if (!isProd && !envSecret) {
+      console.warn(
+        "[LoveWish] SESSION_SECRET is not set. Using an ephemeral in-memory signing secret (development only). Configure a 32-byte SESSION_SECRET for persistent sessions across restarts."
+      );
+    }
+  }
+  return inMemoryHmacSecret;
+}
+
+function validateStrongSiteLockPassphrase(raw: string): { valid: boolean; error?: string } {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (trimmed.length < 12) {
+    return {
+      valid: false,
+      error: "Site lock passphrase must be at least 12 characters long.",
+    };
+  }
+  if (trimmed.length > 200) {
+    return {
+      valid: false,
+      error: "Site lock passphrase must be 200 characters or fewer.",
+    };
+  }
+  if (new Set(trimmed.toLowerCase()).size < 4) {
+    return {
+      valid: false,
+      error: "Please choose a stronger passphrase with more varied characters.",
+    };
+  }
+  const classes = [
+    /[a-z]/.test(trimmed),
+    /[A-Z]/.test(trimmed),
+    /[0-9]/.test(trimmed),
+    /[^a-zA-Z0-9]/.test(trimmed),
+  ].filter(Boolean).length;
+  if (classes < 2) {
+    return {
+      valid: false,
+      error:
+        "Please include at least two character types (for example, letters and numbers, or multiple words with spaces/symbols).",
+    };
+  }
+  return { valid: true };
 }
 
 function hashPassword(password: string): string {
@@ -124,30 +212,148 @@ function verifySessionToken(token: string, secret: string): TokenPayload | null 
   }
 }
 
+let cachedGoogleCerts: Record<string, string> | null = null;
+let cachedGoogleCertsExpiresAt = 0;
+
+async function getGoogleSecureTokenCerts(forceRefresh = false): Promise<Record<string, string> | null> {
+  const nowMs = Date.now();
+  if (!forceRefresh && cachedGoogleCerts && nowMs < cachedGoogleCertsExpiresAt) {
+    return cachedGoogleCerts;
+  }
+  try {
+    const resp = await fetch(
+      "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com",
+      { cache: "no-store", signal: AbortSignal.timeout(4000) }
+    );
+    if (!resp.ok) return null;
+    const certs = (await resp.json()) as Record<string, string>;
+    if (!certs || typeof certs !== "object") return null;
+    const cc = resp.headers.get("cache-control") || "";
+    const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+    const maxAgeSec = maxAgeMatch ? Math.min(Math.max(Number(maxAgeMatch[1]), 60), 21600) : 3600;
+    cachedGoogleCerts = certs;
+    cachedGoogleCertsExpiresAt = nowMs + maxAgeSec * 1000;
+    return certs;
+  } catch {
+    return null;
+  }
+}
+
+export function verifyFirebaseJwtClaimsAndSignature(
+  idToken: string,
+  certs: Record<string, string>,
+  expectedProjectId: string,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): {
+  uid: string;
+  email?: string;
+  emailVerified: boolean;
+  aud: string;
+  iss: string;
+  exp: number;
+  iat: number;
+  authTime?: number;
+} | null {
+  if (typeof idToken !== "string" || idToken.length < 32 || idToken.length > 8192) return null;
+  if (!expectedProjectId) return null;
+  const parts = idToken.split(".");
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  if (!headerB64 || !payloadB64 || !sigB64) return null;
+
+  let header: any;
+  let payload: any;
+  try {
+    header = JSON.parse(Buffer.from(headerB64, "base64url").toString("utf-8"));
+    payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf-8"));
+  } catch {
+    return null;
+  }
+
+  if (!header || header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) {
+    return null;
+  }
+  const certPem = certs[header.kid];
+  if (!certPem || typeof certPem !== "string") return null;
+
+  try {
+    const verifier = crypto.createVerify("RSA-SHA256");
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const signatureValid = verifier.verify(certPem, Buffer.from(sigB64, "base64url"));
+    if (!signatureValid) return null;
+  } catch {
+    return null;
+  }
+
+  const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
+  if (!payload || typeof payload !== "object") return null;
+  if (payload.aud !== expectedProjectId) return null;
+  if (payload.iss !== expectedIssuer) return null;
+  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp) || payload.exp <= nowSec) return null;
+  if (typeof payload.iat !== "number" || !Number.isFinite(payload.iat) || payload.iat > nowSec + 60) return null;
+  if (
+    payload.auth_time !== undefined &&
+    (typeof payload.auth_time !== "number" || !Number.isFinite(payload.auth_time) || payload.auth_time > nowSec + 60)
+  ) {
+    return null;
+  }
+  if (typeof payload.sub !== "string" || payload.sub.length < 1 || payload.sub.length > 128) return null;
+
+  return {
+    uid: payload.sub,
+    email: typeof payload.email === "string" ? payload.email.toLowerCase() : undefined,
+    emailVerified: payload.email_verified === true,
+    aud: payload.aud,
+    iss: payload.iss,
+    exp: payload.exp,
+    iat: payload.iat,
+    authTime: typeof payload.auth_time === "number" ? payload.auth_time : undefined,
+  };
+}
+
 async function verifyFirebaseIdTokenWithGoogle(idToken: string): Promise<{
   uid: string;
   email: string;
   emailVerified: boolean;
   displayName?: string;
 } | null> {
-  if (!idToken || !FIREBASE_API_KEY) return null;
+  if (typeof idToken !== "string" || !idToken || !FIREBASE_API_KEY || !FIREBASE_PROJECT_ID) return null;
   try {
+    // 1. Cryptographically verify JWT RS256 signature, aud, iss, exp, iat, auth_time, and sub locally
+    let certs = await getGoogleSecureTokenCerts(false);
+    let jwtClaims = certs ? verifyFirebaseJwtClaimsAndSignature(idToken, certs, FIREBASE_PROJECT_ID) : null;
+    if (!jwtClaims && certs) {
+      // Retry once in case Google rotated signing keys
+      certs = await getGoogleSecureTokenCerts(true);
+      jwtClaims = certs ? verifyFirebaseJwtClaimsAndSignature(idToken, certs, FIREBASE_PROJECT_ID) : null;
+    }
+    if (!jwtClaims) return null;
+
+    // 2. Confirm token is not revoked/disabled via Identity Toolkit lookup
     const resp = await fetch(
       `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_API_KEY)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(4000),
       }
     );
     if (!resp.ok) return null;
     const json = (await resp.json()) as any;
     const user = json?.users?.[0];
     if (!user || !user.localId || !user.email) return null;
+    if (user.disabled === true) return null;
+    // Cross-match UID and email between signed JWT and Google account lookup
+    if (user.localId !== jwtClaims.uid) return null;
+    const lookupEmail = String(user.email).toLowerCase();
+    if (jwtClaims.email && jwtClaims.email !== lookupEmail) return null;
+
     return {
       uid: user.localId,
-      email: String(user.email).toLowerCase(),
-      emailVerified: Boolean(user.emailVerified),
+      email: lookupEmail,
+      emailVerified: Boolean(user.emailVerified) && jwtClaims.emailVerified,
       displayName: user.displayName,
     };
   } catch {
@@ -244,6 +450,81 @@ async function fetchPublicFirestoreCollection(
       }),
       cache: "no-store",
       signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) return null;
+    const rows = (await resp.json()) as any[];
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .map((row) => (row?.document ? parseFirestoreDocument(row.document) : null))
+      .filter((d: Record<string, any> | null): d is Record<string, any> => Boolean(d));
+  } catch {
+    return null;
+  }
+}
+
+async function fetchAuthenticatedFirestoreDoc(
+  collectionPath: string,
+  docId: string,
+  idToken: string
+): Promise<{ status: number; data: Record<string, any> | null }> {
+  if (!FIREBASE_PROJECT_ID || !FIREBASE_API_KEY || !idToken) {
+    return { status: 0, data: null };
+  }
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      FIREBASE_PROJECT_ID
+    )}/databases/${encodeURIComponent(FIREBASE_DATABASE_ID)}/documents/${collectionPath}/${encodeURIComponent(
+      docId
+    )}?key=${encodeURIComponent(FIREBASE_API_KEY)}`;
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) {
+      return { status: resp.status, data: null };
+    }
+    const json = await resp.json();
+    return { status: 200, data: parseFirestoreDocument(json) };
+  } catch {
+    return { status: 0, data: null };
+  }
+}
+
+async function fetchCustomerScopedDocsFromFirestore(
+  collectionPath: string,
+  ownerField: string,
+  uid: string,
+  idToken: string
+): Promise<Record<string, any>[] | null> {
+  if (!FIREBASE_PROJECT_ID || !FIREBASE_API_KEY || !idToken || !uid) return null;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      FIREBASE_PROJECT_ID
+    )}/databases/${encodeURIComponent(
+      FIREBASE_DATABASE_ID
+    )}/documents:runQuery?key=${encodeURIComponent(FIREBASE_API_KEY)}`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: collectionPath }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: ownerField },
+              op: "EQUAL",
+              value: { stringValue: uid },
+            },
+          },
+          limit: 50,
+        },
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
     });
     if (!resp.ok) return null;
     const rows = (await resp.json()) as any[];
@@ -1206,7 +1487,8 @@ function createInitialSeedStore(): StoreData {
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const parsedPort = Number(process.env.PORT);
+  const PORT = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
 
   app.set("trust proxy", true);
 
@@ -1421,12 +1703,19 @@ async function startServer() {
   app.use(express.json({ limit: "55mb" }));
   app.use(express.urlencoded({ extended: true, limit: "55mb" }));
 
-  const DATA_DIR = path.join(process.cwd(), "data");
+  let DATA_DIR = path.join(process.cwd(), "data");
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.accessSync(DATA_DIR, fs.constants.W_OK);
+  } catch {
+    DATA_DIR = path.join("/tmp", "lovewish-data");
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    console.warn(`[LoveWish] Primary data directory is not writable; using ${DATA_DIR} instead.`);
+  }
   const DB_DIR = path.join(DATA_DIR, "db");
   const STORE_FILE = path.join(DB_DIR, "store.json");
   const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
   if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
@@ -2190,10 +2479,29 @@ async function startServer() {
   });
 
   app.post("/api/public/orders", orderRateLimiter, async (req, res) => {
+    // Require verified Google Sign-In (Firebase ID token) so orders are owned and persisted in Firestore.
+    const authHeader = String(req.headers.authorization || "");
+    const bearerIdToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const bodyIdToken = typeof req.body.firebaseIdToken === "string" ? req.body.firebaseIdToken.trim() : "";
+    const idTokenToVerify = bodyIdToken || bearerIdToken;
+    const verifiedGoogleUser = idTokenToVerify
+      ? await verifyFirebaseIdTokenWithGoogle(idTokenToVerify)
+      : null;
+
+    if (!verifiedGoogleUser || !verifiedGoogleUser.emailVerified) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in with a verified Google account before placing an order.",
+      });
+    }
+
     await syncPublicCatalogFromFirestoreIfStale();
     const customerName = sanitizeText(req.body.customerName, 120);
     const customerMobile = sanitizeText(req.body.customerMobile, 30);
-    const customerEmail = sanitizeText(req.body.customerEmail, 200).toLowerCase();
+    const customerEmail = sanitizeText(
+      verifiedGoogleUser.email || req.body.customerEmail,
+      200
+    ).toLowerCase();
     const partnerName = sanitizeText(req.body.partnerName, 120);
     const categoryId = sanitizeText(req.body.categoryId, 128);
     const packageId = sanitizeText(req.body.packageId, 128);
@@ -2247,18 +2555,13 @@ async function startServer() {
     const authoritativeAmount = Number(pkg.price);
     const now = new Date().toISOString();
 
-    // Find or create pending customer account (NEVER auto-activate!)
-    let customer = store.users.find(
-      (u) =>
-        (customerEmail && u.email === customerEmail) ||
-        (u.mobile && u.mobile === customerMobile)
-    );
+    // Bind order strictly to the verified Firebase Google UID (NEVER auto-activate!)
+    let customer = store.users.find((u) => u.uid === verifiedGoogleUser.uid);
 
     if (!customer) {
-      const uid = `cust_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
       customer = {
-        uid,
-        email: customerEmail || `${customerMobile.replace(/[^0-9]/g, "")}@customer.lovewish.local`,
+        uid: verifiedGoogleUser.uid,
+        email: customerEmail,
         fullName: customerName,
         mobile: customerMobile,
         role: "customer",
@@ -2267,6 +2570,10 @@ async function startServer() {
         updatedAt: now,
       };
       store.users.push(customer);
+    } else {
+      customer.fullName = customerName || customer.fullName;
+      customer.mobile = customerMobile || customer.mobile;
+      customer.updatedAt = now;
     }
 
     const orderId = `ord_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
@@ -2369,7 +2676,14 @@ async function startServer() {
     const orderId = sanitizeText(req.params.orderId, 128);
     const accessToken = sanitizeText(req.body.accessToken, 128);
     const utrNumber = sanitizeText(req.body.utrNumber, 100);
-    const screenshotUrl = sanitizeSafeUrl(req.body.screenshotUrl);
+    const rawScreenshotUrl =
+      typeof req.body.screenshotUrl === "string" ? req.body.screenshotUrl.trim() : "";
+    const isPrivateFirestoreProof = /^firestore:payments\/[a-zA-Z0-9_-]{1,128}\/proof\/latest$/.test(
+      rawScreenshotUrl
+    );
+    const screenshotUrl = isPrivateFirestoreProof
+      ? rawScreenshotUrl
+      : sanitizeSafeUrl(rawScreenshotUrl);
     const authUser = authenticateRequest(req);
 
     const order = store.orders.find((o) => o.id === orderId);
@@ -2871,7 +3185,14 @@ async function startServer() {
   });
 
   app.post("/api/auth/firebase-exchange", async (req, res) => {
-    const { idToken, roleHint } = req.body;
+    const idToken = typeof req.body?.idToken === "string" ? req.body.idToken.trim() : "";
+    const roleHint = typeof req.body?.roleHint === "string" ? req.body.roleHint : undefined;
+    if (!idToken) {
+      return res.status(401).json({
+        success: false,
+        error: "Missing Firebase ID token.",
+      });
+    }
     const verified = await verifyFirebaseIdTokenWithGoogle(idToken);
     if (!verified || !verified.emailVerified) {
       return res.status(401).json({
@@ -2911,9 +3232,56 @@ async function startServer() {
     }
 
     // Customer login via Google or Firebase Email/Password
-    const existingCustomer =
+    // Recover customer record + owned orders/projects securely from Firestore using their OWN verified ID token after server restarts.
+    let existingCustomer =
       store.users.find((u) => u.uid === verified.uid) ||
       store.users.find((u) => u.email.toLowerCase() === emailLower);
+
+    if (!existingCustomer) {
+      const fsUserRes = await fetchAuthenticatedFirestoreDoc("users", verified.uid, idToken);
+      if (fsUserRes.status === 200 && fsUserRes.data && fsUserRes.data.uid === verified.uid) {
+        const u = fsUserRes.data;
+        const hydratedUser: StoreData["users"][number] = {
+          uid: verified.uid,
+          email: String(u.email || emailLower).toLowerCase(),
+          fullName: sanitizeText(u.fullName || verified.displayName || "Customer", 120),
+          mobile: sanitizeText(u.mobile || "", 30),
+          role: "customer",
+          status: (["pending", "active", "suspended", "deactivated"].includes(u.status)
+            ? u.status
+            : "pending") as StoreData["users"][number]["status"],
+          createdAt: String(u.createdAt || new Date().toISOString()),
+          updatedAt: String(u.updatedAt || new Date().toISOString()),
+        };
+        store.users.push(hydratedUser);
+        existingCustomer = hydratedUser;
+
+        const [fsOrders, fsProjects] = await Promise.all([
+          fetchCustomerScopedDocsFromFirestore("orders", "customerUid", verified.uid, idToken),
+          fetchCustomerScopedDocsFromFirestore("surpriseProjects", "ownerUid", verified.uid, idToken),
+        ]);
+        if (Array.isArray(fsOrders)) {
+          for (const ord of fsOrders) {
+            if (ord?.id && ord.customerUid === verified.uid && !store.orders.some((o) => o.id === ord.id)) {
+              store.orders.push(ord);
+            }
+          }
+        }
+        if (Array.isArray(fsProjects)) {
+          for (const proj of fsProjects) {
+            if (
+              proj?.id &&
+              proj.ownerUid === verified.uid &&
+              !store.surpriseProjects.some((p) => p.id === proj.id)
+            ) {
+              store.surpriseProjects.push(proj);
+            }
+          }
+        }
+        persistStore();
+      }
+    }
+
     if (!existingCustomer) {
       return res.status(404).json({
         success: false,
@@ -3403,11 +3771,14 @@ async function startServer() {
 
       const incomingSiteLockPassword =
         typeof config.siteLockPassword === "string" ? config.siteLockPassword.trim() : "";
-      if (incomingSiteLockPassword.length > 0 && incomingSiteLockPassword.length < 4) {
-        return res.status(400).json({
-          success: false,
-          error: "Site access password must be at least 4 characters long.",
-        });
+      if (incomingSiteLockPassword.length > 0) {
+        const check = validateStrongSiteLockPassphrase(incomingSiteLockPassword);
+        if (!check.valid) {
+          return res.status(400).json({
+            success: false,
+            error: check.error || "Site lock passphrase must be at least 12 characters long.",
+          });
+        }
       }
 
       const willHaveSiteLockPassword =
@@ -3419,7 +3790,7 @@ async function startServer() {
       if (nextConfig.siteLockEnabled === true && !willHaveSiteLockPassword) {
         return res.status(400).json({
           success: false,
-          error: "Please set a site access password (at least 4 characters) before enabling the lock screen.",
+          error: "Please set a strong site lock passphrase (at least 12 characters) before enabling the lock screen.",
         });
       }
 
@@ -3525,8 +3896,9 @@ async function startServer() {
     }
     const email = sanitizeText(req.body.email, 200).toLowerCase();
     const passcode = typeof req.body.passcode === "string" ? req.body.passcode : "";
+    const adminIdentity = resolveAdminIdentity(email);
 
-    if (!ADMIN_OWNER_EMAILS.includes(email)) {
+    if (!adminIdentity) {
       return res.status(403).json({
         success: false,
         error: "Unauthorized email for initial Super Admin setup.",
@@ -3538,16 +3910,16 @@ async function startServer() {
 
     store.adminPasscodeHash = hashPassword(passcode);
     logActivity({
-      actorUid: "admin_technochilde",
-      actorEmail: email,
+      actorUid: adminIdentity.uid,
+      actorEmail: adminIdentity.email,
       actorRole: "super_admin",
       action: "ADMIN_PASSCODE_CLAIMED",
-      details: "Super Admin initial passcode configured securely.",
+      details: `Super Admin initial passcode configured securely by ${adminIdentity.email}.`,
     });
     persistStore();
 
     const token = signSessionToken(
-      { uid: "admin_technochilde", email, role: "super_admin" },
+      { uid: adminIdentity.uid, email: adminIdentity.email, role: "super_admin" },
       HMAC_SECRET
     );
     setSessionCookie(res, ADMIN_COOKIE_NAME, token);
@@ -3555,8 +3927,8 @@ async function startServer() {
       success: true,
       token,
       user: {
-        uid: "admin_technochilde",
-        email,
+        uid: adminIdentity.uid,
+        email: adminIdentity.email,
         fullName: "Super Admin",
         role: "super_admin",
         status: "active",
@@ -3566,8 +3938,15 @@ async function startServer() {
 
   app.post("/api/admin/login", authRateLimiter, (req, res) => {
     const passcode = typeof req.body.passcode === "string" ? req.body.passcode : "";
+    const requestedEmail = sanitizeText(req.body.email, 200).toLowerCase();
     if (!passcode) {
       return res.status(400).json({ success: false, error: "Passcode is required." });
+    }
+    const adminIdentity = requestedEmail
+      ? resolveAdminIdentity(requestedEmail)
+      : resolveAdminIdentity(ADMIN_OWNER_EMAIL);
+    if (!adminIdentity) {
+      return res.status(403).json({ success: false, error: "Unauthorized Super Admin account." });
     }
 
     const envPasscode = process.env.ADMIN_PASSCODE;
@@ -3583,7 +3962,7 @@ async function startServer() {
     }
 
     const token = signSessionToken(
-      { uid: "admin_technochilde", email: ADMIN_OWNER_EMAIL, role: "super_admin" },
+      { uid: adminIdentity.uid, email: adminIdentity.email, role: "super_admin" },
       HMAC_SECRET
     );
     setSessionCookie(res, ADMIN_COOKIE_NAME, token);
@@ -3591,8 +3970,8 @@ async function startServer() {
       success: true,
       token,
       user: {
-        uid: "admin_technochilde",
-        email: ADMIN_OWNER_EMAIL,
+        uid: adminIdentity.uid,
+        email: adminIdentity.email,
         fullName: "Super Admin",
         role: "super_admin",
         status: "active",
@@ -3677,11 +4056,20 @@ async function startServer() {
         customer.updatedAt = now;
       }
 
-      // Create SurpriseProject if none yet linked
+      // Create SurpriseProject if none yet linked (reuse Firestore-committed IDs when supplied)
       let project = store.surpriseProjects.find((p) => p.orderId === order.id);
       if (!project) {
-        const projectId = `proj_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
-        const shareId = `lw_${crypto.randomBytes(9).toString("base64url")}`;
+        const reqProjectId = sanitizeText(req.body.projectId, 128);
+        const reqShareId = sanitizeText(req.body.shareId, 128);
+        const safeIdPattern = /^[a-zA-Z0-9_-]{4,128}$/;
+        const projectId =
+          safeIdPattern.test(reqProjectId) && !store.surpriseProjects.some((p) => p.id === reqProjectId)
+            ? reqProjectId
+            : `proj_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+        const shareId =
+          safeIdPattern.test(reqShareId) && !store.surpriseProjects.some((p) => p.shareId === reqShareId)
+            ? reqShareId
+            : `lw_${crypto.randomBytes(9).toString("base64url")}`;
         const initialConfig = buildInitialServerConfig({
           categorySlug: order.categorySlug,
           recipientName: order.partnerName,
@@ -4414,6 +4802,7 @@ async function startServer() {
   // VITE / STATIC PRODUCTION SERVING
   // =========================================================================
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -4466,4 +4855,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error("[LoveWish FATAL] Failed to start server:", err);
+  process.exit(1);
+});

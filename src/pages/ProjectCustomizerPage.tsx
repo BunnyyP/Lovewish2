@@ -84,10 +84,24 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
         ...res.project,
         config: hydrateSurpriseConfig(res.project.config),
       });
+      const incomingPassphrase = (sanitized.siteLockPassword || '').trim();
       if (firebaseUser?.emailVerified) {
-        await syncProjectToFirestore({ ...res.project, config: sanitized }).catch((syncErr: any) => {
+        try {
+          const syncRes = await syncProjectToFirestore(
+            { ...res.project, config: sanitized },
+            {
+              siteLockPassphrase: incomingPassphrase || undefined,
+              clearSiteLock: options?.clearSiteLockPassword || !sanitized.siteLockEnabled,
+            }
+          );
+          if (syncRes?.needsPassphraseForUpdate && sanitized.siteLockEnabled) {
+            setSaveNotice(
+              'Changes saved to your studio. Re-enter your 12+ character Site Lock passphrase and save again to update the encrypted recipient link.'
+            );
+          }
+        } catch (syncErr: any) {
           console.warn('Firestore project sync notice:', syncErr?.message || syncErr);
-        });
+        }
       }
       return { success: true };
     } catch (err: any) {

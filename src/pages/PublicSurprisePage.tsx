@@ -7,6 +7,7 @@ import {
 } from '../services/firestoreService';
 import {
   CanonicalOccasionSlug,
+  EncryptedSurprisePayload,
   LoveCoupon,
   SurpriseConfig,
   SurpriseProject,
@@ -36,6 +37,9 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
   const [project, setProject] = useState<SurpriseProject | null>(null);
   const [serverLocked, setServerLocked] = useState<boolean>(false);
   const [hasSiteLockPassword, setHasSiteLockPassword] = useState<boolean>(false);
+  const [encryptedPayload, setEncryptedPayload] = useState<EncryptedSurprisePayload | undefined>(
+    undefined
+  );
   const [unlockToken, setUnlockToken] = useState<string | null>(null);
   const [demoConfig, setDemoConfig] = useState<SurpriseConfig | null>(null);
   const [loading, setLoading] = useState(true);
@@ -49,6 +53,7 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
     setErrorStatus(null);
     setServerLocked(false);
     setHasSiteLockPassword(false);
+    setEncryptedPayload(undefined);
     setUnlockToken(null);
 
     if (demoSlug) {
@@ -94,16 +99,26 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
           return;
         }
 
+        const fsShare =
+          fsRes.status === 'fulfilled' &&
+          fsRes.value &&
+          fsRes.value.project.isPublic &&
+          fsRes.value.project.isActive
+            ? fsRes.value
+            : null;
+
         if (serverRes.status === 'fulfilled') {
           const payload = serverRes.value;
           const isLocked = Boolean(payload.locked);
           const lockRequired = Boolean(payload.siteLockRequired ?? payload.project.config?.siteLockEnabled);
           const lockHasPw = Boolean(payload.hasSiteLockPassword);
+          const fsLockedPayload = fsShare?.siteLockEnabled ? fsShare.lockedPayload : undefined;
           setServerLocked(isLocked);
-          setHasSiteLockPassword(lockHasPw);
+          setHasSiteLockPassword(lockHasPw || Boolean(fsLockedPayload));
+          setEncryptedPayload(fsLockedPayload);
 
           if (isLocked) {
-            // Never allow client-side Firestore reads to bypass a server-locked surprise.
+            // Never allow client-side Firestore reads to bypass a locked surprise.
             setProject({
               ...payload.project,
               config: {
@@ -114,18 +129,12 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
             return;
           }
 
-          const fsShare =
-            fsRes.status === 'fulfilled' &&
-            fsRes.value &&
-            fsRes.value.project.isPublic &&
-            fsRes.value.project.isActive
-              ? fsRes.value
-              : null;
           const chosen = pickFresherProject(payload.project, fsShare?.project || null) || payload.project;
-          // Respect server lock flag if Firestore doc has siteLockEnabled toggled on
+          // Respect lock flag if Firestore doc has siteLockEnabled toggled on
           if (!lockRequired && chosen === fsShare?.project && fsShare.siteLockEnabled) {
             setServerLocked(true);
-            setHasSiteLockPassword(false);
+            setHasSiteLockPassword(Boolean(fsLockedPayload));
+            setEncryptedPayload(fsLockedPayload);
             setProject({
               ...payload.project,
               config: {
@@ -145,17 +154,11 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
           return;
         }
 
-        const fsShare =
-          fsRes.status === 'fulfilled' &&
-          fsRes.value &&
-          fsRes.value.project.isPublic &&
-          fsRes.value.project.isActive
-            ? fsRes.value
-            : null;
         if (fsShare) {
           if (fsShare.siteLockEnabled) {
             setServerLocked(true);
-            setHasSiteLockPassword(false);
+            setHasSiteLockPassword(Boolean(fsShare.lockedPayload));
+            setEncryptedPayload(fsShare.lockedPayload);
             setProject({
               ...fsShare.project,
               config: {
@@ -167,6 +170,7 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
           }
           setServerLocked(false);
           setHasSiteLockPassword(false);
+          setEncryptedPayload(undefined);
           setProject({
             ...fsShare.project,
             config: {
@@ -406,11 +410,21 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
         shareId={project.shareId}
         serverLocked={serverLocked}
         hasSiteLockPassword={hasSiteLockPassword}
+        encryptedPayload={encryptedPayload}
         onRecipientUnlock={(result) => {
           if (result?.unlockToken) {
             setUnlockToken(result.unlockToken);
           }
-          if (result?.project) {
+          if (result?.decryptedConfig) {
+            setProject((curr) =>
+              curr
+                ? {
+                    ...curr,
+                    config: hydrateSurpriseConfig(result.decryptedConfig!),
+                  }
+                : curr
+            );
+          } else if (result?.project) {
             setProject({
               ...result.project,
               config: hydrateSurpriseConfig(result.project.config),

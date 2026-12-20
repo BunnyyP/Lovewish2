@@ -193,6 +193,7 @@ export const api = {
     packageId: string;
     occasionDate?: string;
     relationshipNote?: string;
+    firebaseIdToken: string;
   }) =>
     apiRequest<{
       success: boolean;
@@ -201,6 +202,7 @@ export const api = {
       orderAccessToken: string;
     }>('/api/public/orders', {
       method: 'POST',
+      headers: { Authorization: `Bearer ${payload.firebaseIdToken}` },
       body: JSON.stringify(payload),
     }),
 
@@ -491,7 +493,13 @@ export const api = {
 
   verifyPaymentAdmin: (
     paymentId: string,
-    payload: { action: 'verify' | 'reject' | 'refund'; adminNote?: string; utrNumber?: string }
+    payload: {
+      action: 'verify' | 'reject' | 'refund';
+      adminNote?: string;
+      utrNumber?: string;
+      projectId?: string;
+      shareId?: string;
+    }
   ) =>
     apiRequest<{
       success: boolean;

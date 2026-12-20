@@ -16,9 +16,13 @@ import { PublicNavbar } from '../components/PublicNavbar';
 import { OrderRecord, PaymentRecord, PlatformSettings } from '../types';
 import { api } from '../services/apiClient';
 import {
+  extractPaymentIdFromProofRef,
+  fetchOrderForPaymentFromFirestore,
+  fetchPaymentProofFromFirestore,
   fetchPlatformSettingsFromFirestore,
   pickFresherTimestamped,
-  savePaymentToFirestore,
+  savePaymentProofToFirestore,
+  submitCustomerPaymentProofInFirestore,
   subscribePaymentFromFirestore,
 } from '../services/firestoreService';
 import { uploadMediaToServer } from '../services/mediaCloudService';
@@ -70,6 +74,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
 
   const [utrNumber, setUtrNumber] = useState('');
   const [screenshotUrl, setScreenshotUrl] = useState('');
+  const [screenshotPreviewUrl, setScreenshotPreviewUrl] = useState('');
   const [uploadingProof, setUploadingProof] = useState(false);
   const [submittingProof, setSubmittingProof] = useState(false);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
@@ -86,23 +91,58 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     }
     try {
       setError(null);
-      const [res, fsSettings] = await Promise.all([
-        api.getOrderForPayment(orderId, accessToken),
+      const [apiRes, fsSettings] = await Promise.all([
+        api.getOrderForPayment(orderId, accessToken).catch((err) => err),
         fetchPlatformSettingsFromFirestore().catch(() => null),
       ]);
 
-      const mergedStep1 = pickFresherTimestamped(res.settings, contextSettings);
-      const effectiveSettings =
-        pickFresherTimestamped(mergedStep1, fsSettings) || res.settings;
+      let resolvedOrder: OrderRecord | null = null;
+      let resolvedPayment: PaymentRecord | null = null;
+      let apiSettings: PlatformSettings | null = null;
 
-      setOrder(res.order);
-      setPayment(res.payment);
-      setSettings(effectiveSettings);
-      if (res.payment.utrNumber) {
-        setUtrNumber((prev) => prev || res.payment.utrNumber || '');
+      if (apiRes && !(apiRes instanceof Error)) {
+        resolvedOrder = apiRes.order;
+        resolvedPayment = apiRes.payment;
+        apiSettings = apiRes.settings;
+      } else if (firebaseUser) {
+        const fsOrderData = await fetchOrderForPaymentFromFirestore(orderId);
+        if (fsOrderData?.order && fsOrderData.payment) {
+          resolvedOrder = fsOrderData.order;
+          resolvedPayment = fsOrderData.payment;
+        } else {
+          throw apiRes instanceof Error ? apiRes : new Error('Order not found.');
+        }
+      } else {
+        throw apiRes instanceof Error ? apiRes : new Error('Order not found.');
       }
-      if (res.payment.screenshotUrl) {
-        setScreenshotUrl((prev) => prev || res.payment.screenshotUrl || '');
+
+      if (!resolvedOrder || !resolvedPayment) {
+        throw apiRes instanceof Error ? apiRes : new Error('Order or payment record not found.');
+      }
+
+      const mergedStep1 = pickFresherTimestamped(apiSettings, contextSettings);
+      const effectiveSettings =
+        pickFresherTimestamped(mergedStep1, fsSettings) || apiSettings || contextSettings;
+      if (!effectiveSettings) {
+        throw new Error('Payment settings are temporarily unavailable. Please retry.');
+      }
+
+      setOrder(resolvedOrder);
+      setPayment(resolvedPayment);
+      setSettings(effectiveSettings);
+      if (resolvedPayment.utrNumber) {
+        setUtrNumber((prev) => prev || resolvedPayment!.utrNumber || '');
+      }
+      if (resolvedPayment.screenshotUrl) {
+        setScreenshotUrl((prev) => prev || resolvedPayment!.screenshotUrl || '');
+        const proofPaymentId = extractPaymentIdFromProofRef(resolvedPayment.screenshotUrl);
+        if (proofPaymentId) {
+          fetchPaymentProofFromFirestore(proofPaymentId).then((dataUrl) => {
+            if (dataUrl) setScreenshotPreviewUrl(dataUrl);
+          });
+        } else {
+          setScreenshotPreviewUrl((prev) => prev || resolvedPayment!.screenshotUrl || '');
+        }
       }
 
       // Generate scannable UPI link & QR code using freshest configured UPI ID, amount, and Order ID
@@ -111,7 +151,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         effectiveSettings.upiMerchantName || effectiveSettings.brandName || 'LoveWish';
       const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(
         merchant
-      )}&am=${res.order.amount}&cu=INR&tn=${encodeURIComponent(res.order.orderCode)}`;
+      )}&am=${resolvedOrder.amount}&cu=INR&tn=${encodeURIComponent(resolvedOrder.orderCode)}`;
       setUpiPaymentLink(upiUri);
       const qr = await QRCode.toDataURL(upiUri, {
         width: 300,
@@ -129,7 +169,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       setLoading(false);
       if (isManualRefresh) setRefreshing(false);
     }
-  }, [orderId, accessToken, contextSettings]);
+  }, [orderId, accessToken, contextSettings, firebaseUser]);
 
   useEffect(() => {
     loadOrderData(false);
@@ -170,17 +210,41 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     setUploadingProof(true);
     setError(null);
     try {
+      const readDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not read selected image.'));
+        reader.readAsDataURL(file);
+      });
+
+      if (
+        firebaseUser?.emailVerified &&
+        payment?.id &&
+        order?.customerUid === firebaseUser.uid
+      ) {
+        const proofRef = await savePaymentProofToFirestore(
+          payment.id,
+          firebaseUser.uid,
+          readDataUrl,
+          file.name
+        );
+        setScreenshotUrl(proofRef);
+        setScreenshotPreviewUrl(readDataUrl);
+        return;
+      }
+
       const res = await uploadMediaToServer(file, file.name, file.type, {
         orderId,
         orderAccessToken: accessToken,
       });
       if (res.url && !res.url.startsWith('blob:')) {
         setScreenshotUrl(res.url);
+        setScreenshotPreviewUrl(res.url);
       } else {
-        setError('Screenshot upload could not reach server storage. You can still submit your 12-digit UTR number.');
+        setError('Screenshot upload could not reach persistent storage. You can still submit your 12-digit UTR number.');
       }
-    } catch {
-      setError('Failed to upload screenshot. Please enter your UTR reference number.');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to upload screenshot. Please enter your UTR reference number.');
     } finally {
       setUploadingProof(false);
     }
@@ -188,7 +252,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
 
   const handleSubmitProof = async (e: FormEvent) => {
     e.preventDefault();
-    if (submittingProof || uploadingProof) return;
+    if (submittingProof || uploadingProof || !order || !payment) return;
     setError(null);
     setSubmitMessage(null);
 
@@ -204,16 +268,38 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
 
     setSubmittingProof(true);
     try {
-      const res = await api.submitPaymentProof(orderId, {
-        accessToken,
-        utrNumber: trimmedUtr || undefined,
-        screenshotUrl: screenshotUrl || undefined,
-      });
-      setOrder(res.order);
-      setPayment(res.payment);
-      savePaymentToFirestore(res.payment).catch(() => {});
+      const nowIso = new Date().toISOString();
+      const nextOrder: OrderRecord = {
+        ...order,
+        status: 'payment_submitted',
+        paymentStatus: 'submitted',
+        updatedAt: nowIso,
+      };
+      const nextPayment: PaymentRecord = {
+        ...payment,
+        utrNumber: trimmedUtr || payment.utrNumber,
+        screenshotUrl: screenshotUrl || payment.screenshotUrl,
+        status: 'submitted',
+        updatedAt: nowIso,
+      };
+
+      // Persist payment proof directly to Firestore when signed in as the verified order owner.
+      if (firebaseUser?.emailVerified && firebaseUser.uid === order.customerUid) {
+        await submitCustomerPaymentProofInFirestore(nextOrder, nextPayment);
+      }
+
+      const apiRes = await api
+        .submitPaymentProof(orderId, {
+          accessToken,
+          utrNumber: trimmedUtr || undefined,
+          screenshotUrl: screenshotUrl || undefined,
+        })
+        .catch(() => null);
+
+      setOrder(apiRes?.order || nextOrder);
+      setPayment(apiRes?.payment || nextPayment);
       setSubmitMessage(
-        'Payment proof submitted (Status: Pending Verification). A Super Admin will verify your payment in their bank/UPI app before activating your account.'
+        'Payment proof submitted (Status: Pending Verification). A Super Admin will manually verify your payment before activating your account.'
       );
     } catch (err: any) {
       setError(err?.message || 'Could not submit payment proof.');
@@ -575,12 +661,12 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                       />
                     </label>
 
-                    {screenshotUrl && (
+                    {(screenshotPreviewUrl || (screenshotUrl && !screenshotUrl.startsWith('firestore:'))) && (
                       <div className="mt-3 rounded-xl overflow-hidden border border-stone-200 bg-stone-50 p-2">
                         <img
                           loading="lazy"
                           decoding="async"
-                          src={screenshotUrl}
+                          src={screenshotPreviewUrl || screenshotUrl}
                           alt="Uploaded UPI Payment Proof"
                           className="max-h-48 mx-auto rounded-lg object-contain"
                         />

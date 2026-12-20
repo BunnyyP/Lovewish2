@@ -78,7 +78,12 @@ interface SurpriseExperienceViewerProps {
   shareId?: string;
   serverLocked?: boolean;
   hasSiteLockPassword?: boolean;
-  onRecipientUnlock?: (result?: { project?: SurpriseProject; unlockToken?: string }) => void;
+  encryptedPayload?: import('../types').EncryptedSurprisePayload;
+  onRecipientUnlock?: (result?: {
+    project?: SurpriseProject;
+    decryptedConfig?: SurpriseConfig;
+    unlockToken?: string;
+  }) => void;
   onUpdateCoupons?: (coupons: LoveCoupon[]) => void;
   onSaveWish?: (wish: string) => void;
   onSavePhotoBoothStrip?: (strip: { id: string; url: string; caption: string; createdAt: string }) => void;
@@ -97,6 +102,7 @@ export function SurpriseExperienceViewer({
   shareId,
   serverLocked,
   hasSiteLockPassword = true,
+  encryptedPayload,
   onRecipientUnlock,
   onUpdateCoupons,
   onSaveWish,
@@ -182,7 +188,11 @@ export function SurpriseExperienceViewer({
     }
   };
 
-  const handleUnlock = (result?: { project?: SurpriseProject; unlockToken?: string }) => {
+  const handleUnlock = (result?: {
+    project?: SurpriseProject;
+    decryptedConfig?: SurpriseConfig;
+    unlockToken?: string;
+  }) => {
     setIsSiteUnlocked(true);
     onRecipientUnlock?.(result);
   };
@@ -464,6 +474,7 @@ export function SurpriseExperienceViewer({
             config={hydratedConfig}
             shareId={shareId}
             hasSiteLockPassword={hasSiteLockPassword}
+            encryptedPayload={encryptedPayload}
             onUnlock={handleUnlock}
           />
         ) : isCountdownLocked ? (
@@ -634,6 +645,7 @@ export function SurpriseExperienceViewer({
           config={hydratedConfig}
           shareId={shareId}
           hasSiteLockPassword={hasSiteLockPassword}
+          encryptedPayload={encryptedPayload}
           onUnlock={handleUnlock}
         />
       )}

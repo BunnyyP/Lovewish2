@@ -58,6 +58,10 @@ import { saveConfig, saveConfigAsync, generateShareUrl, generateProjectShareUrl,
 import { DEFAULT_MEDIA_ASSETS } from '../utils/defaultAssets';
 import { sound } from '../utils/audio';
 import { extractYouTubeId, dataUrlToBlobUrl } from '../utils/media';
+import {
+  MIN_SITE_LOCK_PASSPHRASE_LENGTH,
+  validateSiteLockPassphrase,
+} from '../utils/surpriseCrypto';
 import { CelebrationVideoModal } from './CelebrationVideoModal';
 import { uploadMediaToCloudStorage } from '../services/mediaCloudService';
 import { compressBase64Image } from '../utils/imageCompressor';
@@ -453,13 +457,16 @@ export function CustomizerModal({
     }
 
     const incomingSiteLockPw = (formData.siteLockPassword || '').trim();
-    if (incomingSiteLockPw.length > 0 && incomingSiteLockPw.length < 4) {
-      setActiveTab('profile');
-      setCloudSyncStatus({
-        type: 'error',
-        message: 'Site access password must be at least 4 characters long.',
-      });
-      return false;
+    if (incomingSiteLockPw.length > 0) {
+      const pwCheck = validateSiteLockPassphrase(incomingSiteLockPw);
+      if (!pwCheck.valid) {
+        setActiveTab('profile');
+        setCloudSyncStatus({
+          type: 'error',
+          message: pwCheck.error || `Site access passphrase must be at least ${MIN_SITE_LOCK_PASSPHRASE_LENGTH} characters long.`,
+        });
+        return false;
+      }
     }
     const willHaveSiteLockPassword =
       incomingSiteLockPw.length > 0
@@ -471,7 +478,7 @@ export function CustomizerModal({
       setActiveTab('profile');
       setCloudSyncStatus({
         type: 'error',
-        message: 'Please set a site access password (at least 4 characters) before enabling the lock screen.',
+        message: `Please set a strong site access passphrase (at least ${MIN_SITE_LOCK_PASSPHRASE_LENGTH} characters) before enabling the lock screen.`,
       });
       return false;
     }
@@ -1386,17 +1393,17 @@ export function CustomizerModal({
                       className="w-full px-3.5 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 text-sm focus:ring-2 focus:ring-rose-400 focus:outline-none font-mono"
                       placeholder={
                         hasSiteLockPassword && !clearSiteLockPassword
-                          ? 'Leave blank to keep current password'
-                          : 'Set access password (min 4 chars)'
+                          ? `Re-enter or change passphrase (${MIN_SITE_LOCK_PASSPHRASE_LENGTH}+ chars)`
+                          : `Set strong passphrase (${MIN_SITE_LOCK_PASSPHRASE_LENGTH}+ chars)`
                       }
                     />
                     <div className="flex items-center justify-between gap-2 mt-1">
                       <p className="text-[10px] text-stone-500">
                         {clearSiteLockPassword
-                          ? 'Site access password will be removed when you save.'
+                          ? 'Site access passphrase will be removed when you save.'
                           : hasSiteLockPassword
-                          ? 'Protected on the server. Enter a new password to change it.'
-                          : 'Required for anyone visiting the surprise when the lock screen is enabled.'}
+                          ? `Encrypted end-to-end (AES-256-GCM). Leave blank to keep current lock, or re-enter your ${MIN_SITE_LOCK_PASSPHRASE_LENGTH}+ char passphrase to re-encrypt edits for locked recipients.`
+                          : `Requires a strong ${MIN_SITE_LOCK_PASSPHRASE_LENGTH}+ character passphrase (no default passwords).`}
                       </p>
                       {hasSiteLockPassword && !clearSiteLockPassword && (
                         <button

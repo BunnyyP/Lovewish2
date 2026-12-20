@@ -151,12 +151,27 @@
         "isPublic": { "type": "boolean" },
         "isActive": { "type": "boolean" },
         "siteLockEnabled": { "type": "boolean" },
-        "siteLockPasswordHash": { "type": "string", "maxLength": 128 },
+        "lockedPayload": { "type": "object" },
         "config": { "type": "object" },
         "viewCount": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "shareId", "projectId", "categorySlug", "isPublic", "isActive", "config", "updatedAt"]
+    },
+    "PaymentProof": {
+      "title": "UPI Payment Proof Image",
+      "description": "Private owner/admin-only compressed UPI screenshot stored under payments/{paymentId}/proof/latest for Spark free-tier persistence",
+      "type": "object",
+      "properties": {
+        "paymentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "maxLength": 120 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/webp", "image/png"] },
+        "dataUrl": { "type": "string", "maxLength": 350000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["paymentId", "customerUid", "mimeType", "dataUrl", "createdAt", "updatedAt"]
     },
     "PlatformSettings": {
       "title": "Platform Settings",
@@ -218,6 +233,10 @@
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/PaymentRecord" },
       "description": "UPI and payment proof records requiring Super Admin verification"
+    },
+    "/payments/{paymentId}/proof/{proofId}": {
+      "schema": { "$ref": "#/entities/PaymentProof" },
+      "description": "Private compressed UPI payment proof screenshot isolated to the order owner and Super Admin"
     },
     "/surpriseProjects/{projectId}": {
       "schema": { "$ref": "#/entities/SurpriseProject" },

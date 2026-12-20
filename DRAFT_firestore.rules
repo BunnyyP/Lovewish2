@@ -87,6 +87,36 @@ service cloud.firestore {
         && (!('siteLockEnabled' in cfg) || isValidBool(cfg.siteLockEnabled));
     }
 
+    function isValidEncryptedPayload(payload) {
+      return payload is map
+        && payload.keys().hasAll(['version', 'alg', 'kdf', 'iterations', 'salt', 'iv', 'ciphertext'])
+        && payload.keys().hasOnly(['version', 'alg', 'kdf', 'iterations', 'salt', 'iv', 'ciphertext'])
+        && payload.version == 1
+        && payload.alg == 'AES-256-GCM'
+        && payload.kdf == 'PBKDF2-SHA256'
+        && payload.iterations is int && payload.iterations >= 600000 && payload.iterations <= 2000000
+        && isValidString(payload.salt, 16, 128)
+        && isValidString(payload.iv, 12, 64)
+        && isValidString(payload.ciphertext, 16, 900000);
+    }
+
+    function isValidPaymentProof(data) {
+      return data.keys().hasAll(['paymentId', 'customerUid', 'mimeType', 'dataUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['paymentId', 'customerUid', 'fileName', 'mimeType', 'dataUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.paymentId)
+        && isValidId(data.customerUid)
+        && (!('fileName' in data) || isValidString(data.fileName, 0, 120))
+        && (data.mimeType in ['image/jpeg', 'image/webp', 'image/png'])
+        && data.dataUrl is string && data.dataUrl.size() >= 32 && data.dataUrl.size() <= 350000
+        && (
+          (data.mimeType == 'image/jpeg' && data.dataUrl.matches('^data:image/jpeg;base64,.*'))
+          || (data.mimeType == 'image/webp' && data.dataUrl.matches('^data:image/webp;base64,.*'))
+          || (data.mimeType == 'image/png' && data.dataUrl.matches('^data:image/png;base64,.*'))
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 2. Entity Validation Blueprints
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'status', 'createdAt', 'updatedAt'])
@@ -212,17 +242,18 @@ service cloud.firestore {
         && (!('title' in data) || isValidString(data.title, 0, 200))
         && data.isPublic is bool
         && data.isActive is bool
-        && data.config is map
+        && hasNoSensitiveConfigFields(data.config)
         && (!('viewCount' in data) || data.viewCount is number)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     // Hardened PublicShare schema: forbids siteLockPasswordHash on writes, blocks sensitive nested fields,
-    // requires teaser-only config when siteLockEnabled == true, and bounds viewCount to non-negative values.
+    // requires valid AES-256-GCM lockedPayload ciphertext and teaser-only config whenever siteLockEnabled == true,
+    // and bounds viewCount to non-negative values.
     function isValidPublicShare(data) {
       return data.keys().hasAll(['id', 'shareId', 'projectId', 'categorySlug', 'isPublic', 'isActive', 'config', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'shareId', 'projectId', 'categoryId', 'categorySlug', 'title', 'isPublic', 'isActive', 'siteLockEnabled', 'config', 'viewCount', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'shareId', 'projectId', 'categoryId', 'categorySlug', 'title', 'isPublic', 'isActive', 'siteLockEnabled', 'lockedPayload', 'config', 'viewCount', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.shareId)
         && isValidId(data.projectId)
@@ -233,9 +264,57 @@ service cloud.firestore {
         && data.isActive is bool
         && (!('siteLockEnabled' in data) || isValidBool(data.siteLockEnabled))
         && hasNoSensitiveConfigFields(data.config)
-        && ((!('siteLockEnabled' in data) || data.siteLockEnabled == false) || isMinimalLockedPublicConfig(data.config))
+        && (
+          (
+            (!('siteLockEnabled' in data) || data.siteLockEnabled == false)
+            && (!('lockedPayload' in data) || isValidEncryptedPayload(data.lockedPayload))
+          )
+          || (
+            data.siteLockEnabled == true
+            && isMinimalLockedPublicConfig(data.config)
+            && ('lockedPayload' in data)
+            && isValidEncryptedPayload(data.lockedPayload)
+          )
+        )
         && (!('viewCount' in data) || (data.viewCount is number && data.viewCount >= 0 && data.viewCount <= 1000000000))
         && data.updatedAt is timestamp;
+    }
+
+    function matchesActivePackagePrice(packageId, amount) {
+      let pkg = get(/databases/$(database)/documents/packages/$(packageId)).data;
+      return pkg != null && pkg.isActive == true && amount == pkg.price;
+    }
+
+    function matchesExistingOrderForPayment(orderId, amount) {
+      let ord = get(/databases/$(database)/documents/orders/$(orderId)).data;
+      return ord != null && ord.customerUid == request.auth.uid && amount == ord.amount;
+    }
+
+    function matchesAfterOrderForPayment(orderId, amount) {
+      let ord = getAfter(/databases/$(database)/documents/orders/$(orderId)).data;
+      return ord != null && ord.customerUid == request.auth.uid && amount == ord.amount;
+    }
+
+    function isPendingPaymentOwner(paymentId) {
+      let pay = get(/databases/$(database)/documents/payments/$(paymentId)).data;
+      return pay != null && pay.customerUid == request.auth.uid && pay.status == 'pending';
+    }
+
+    function canCreateCustomerPublicShare(projectId, shareId, incomingIsActive) {
+      let proj = get(/databases/$(database)/documents/surpriseProjects/$(projectId)).data;
+      return proj != null
+        && proj.ownerUid == request.auth.uid
+        && proj.isActive == true
+        && incomingIsActive == proj.isActive
+        && (
+          proj.shareId == shareId
+          || getAfter(/databases/$(database)/documents/surpriseProjects/$(projectId)).data.shareId == shareId
+        );
+    }
+
+    function canManageCustomerPublicShare(projectId) {
+      let proj = get(/databases/$(database)/documents/surpriseProjects/$(projectId)).data;
+      return proj != null && proj.ownerUid == request.auth.uid && proj.isActive == true;
     }
 
     function isValidPlatformSettings(data) {
@@ -356,10 +435,10 @@ service cloud.firestore {
       allow delete: if isValidId(packageId) && isAdmin();
     }
 
-    // Orders (Customer isolated, Admin verified)
+    // Orders (Customer isolated, verified email required, server package price verified)
     match /orders/{orderId} {
-      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid);
+      allow get: if isValidId(orderId) && (isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid);
       allow create: if isValidId(orderId)
         && isValidOrder(incoming())
         && incoming().id == orderId
@@ -371,6 +450,7 @@ service cloud.firestore {
             && incoming().customerUid == request.auth.uid
             && incoming().status == 'pending_payment'
             && incoming().paymentStatus == 'pending'
+            && matchesActivePackagePrice(incoming().packageId, incoming().amount)
           )
         );
       allow update: if isValidId(orderId)
@@ -394,10 +474,10 @@ service cloud.firestore {
       allow delete: if isValidId(orderId) && isAdmin();
     }
 
-    // Payments (Manual Admin Verification enforced)
+    // Payments (Manual Admin Verification enforced, amount locked to linked order)
     match /payments/{paymentId} {
-      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && existing().customerUid == request.auth.uid);
+      allow get: if isValidId(paymentId) && (isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid);
       allow create: if isValidId(paymentId)
         && isValidPayment(incoming())
         && incoming().id == paymentId
@@ -410,8 +490,10 @@ service cloud.firestore {
             && (incoming().status in ['pending', 'submitted'])
             && !('verifiedBy' in incoming())
             && !('verifiedAt' in incoming())
-            && exists(/databases/$(database)/documents/orders/$(incoming().orderId))
-            && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.customerUid == request.auth.uid
+            && (
+              matchesExistingOrderForPayment(incoming().orderId, incoming().amount)
+              || matchesAfterOrderForPayment(incoming().orderId, incoming().amount)
+            )
           )
         );
       allow update: if isValidId(paymentId)
@@ -432,15 +514,54 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(paymentId) && isAdmin();
+
+      // Private compressed UPI proof screenshot (Spark free-tier storage, owner/admin only)
+      match /proof/{proofId} {
+        allow get: if isValidId(paymentId) && isValidId(proofId) && (
+          isAdmin()
+          || (isVerifiedUser() && existing().customerUid == request.auth.uid)
+        );
+        allow list: if isAdmin();
+        allow create: if isValidId(paymentId)
+          && isValidId(proofId)
+          && proofId == 'latest'
+          && isValidPaymentProof(incoming())
+          && incoming().paymentId == paymentId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() || (
+              isVerifiedUser()
+              && incoming().customerUid == request.auth.uid
+              && isPendingPaymentOwner(paymentId)
+            )
+          );
+        allow update: if isValidId(paymentId)
+          && isValidId(proofId)
+          && proofId == 'latest'
+          && isValidPaymentProof(incoming())
+          && incoming().paymentId == existing().paymentId
+          && incoming().customerUid == existing().customerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() || (
+              isVerifiedUser()
+              && existing().customerUid == request.auth.uid
+              && isPendingPaymentOwner(paymentId)
+            )
+          );
+        allow delete: if isValidId(paymentId) && isValidId(proofId) && isAdmin();
+      }
     }
 
-    // Private Surprise Projects (Strictly isolated to owner or Super Admin)
+    // Private Surprise Projects (Strictly isolated to verified owner or Super Admin)
     match /surpriseProjects/{projectId} {
       allow get: if isValidId(projectId) && (
         isAdmin()
-        || (isSignedIn() && existing().ownerUid == request.auth.uid)
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
       );
-      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
       allow create: if isValidId(projectId)
         && isAdmin()
         && isValidSurpriseProject(incoming())
@@ -466,7 +587,7 @@ service cloud.firestore {
       allow delete: if isValidId(projectId) && isAdmin();
     }
 
-    // Hardened Public Recipient Shares (Single-doc get by shareId only; NO hashes, NO sensitive config, teaser-only when locked)
+    // Hardened Public Recipient Shares (Single-doc get by shareId only; NO hashes, NO sensitive config, encrypted payload required when locked)
     match /publicShares/{shareId} {
       allow get: if isValidId(shareId) && (
         isAdmin() || (
@@ -474,7 +595,14 @@ service cloud.firestore {
           && existing().isActive == true
           && (!('siteLockPasswordHash' in existing()) || existing().siteLockPasswordHash == '')
           && hasNoSensitiveConfigFields(existing().config)
-          && (!('siteLockEnabled' in existing()) || existing().siteLockEnabled == false || isMinimalLockedPublicConfig(existing().config))
+          && (
+            (!('siteLockEnabled' in existing()) || existing().siteLockEnabled == false)
+            || (
+              isMinimalLockedPublicConfig(existing().config)
+              && ('lockedPayload' in existing())
+              && isValidEncryptedPayload(existing().lockedPayload)
+            )
+          )
         )
       );
       allow list: if isAdmin();
@@ -486,11 +614,8 @@ service cloud.firestore {
         && (
           isAdmin() || (
             isVerifiedUser()
-            && exists(/databases/$(database)/documents/surpriseProjects/$(incoming().projectId))
-            && get(/databases/$(database)/documents/surpriseProjects/$(incoming().projectId)).data.ownerUid == request.auth.uid
-            && get(/databases/$(database)/documents/surpriseProjects/$(incoming().projectId)).data.isActive == true
-            && get(/databases/$(database)/documents/surpriseProjects/$(incoming().projectId)).data.shareId == shareId
-            && incoming().isActive == get(/databases/$(database)/documents/surpriseProjects/$(incoming().projectId)).data.isActive
+            && (!('viewCount' in incoming()) || incoming().viewCount == 0)
+            && canCreateCustomerPublicShare(incoming().projectId, shareId, incoming().isActive)
           )
         );
       allow update: if isValidId(shareId)
@@ -502,19 +627,15 @@ service cloud.firestore {
         && (
           isAdmin() || (
             isVerifiedUser()
-            && exists(/databases/$(database)/documents/surpriseProjects/$(existing().projectId))
-            && get(/databases/$(database)/documents/surpriseProjects/$(existing().projectId)).data.ownerUid == request.auth.uid
-            && get(/databases/$(database)/documents/surpriseProjects/$(existing().projectId)).data.isActive == true
             && incoming().isActive == existing().isActive
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'categoryId', 'categorySlug', 'isPublic', 'siteLockEnabled', 'config', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'categoryId', 'categorySlug', 'isPublic', 'siteLockEnabled', 'lockedPayload', 'config', 'updatedAt'])
+            && canManageCustomerPublicShare(existing().projectId)
           )
         );
       allow delete: if isValidId(shareId) && (
         isAdmin() || (
           isVerifiedUser()
-          && exists(/databases/$(database)/documents/surpriseProjects/$(existing().projectId))
-          && get(/databases/$(database)/documents/surpriseProjects/$(existing().projectId)).data.ownerUid == request.auth.uid
-          && get(/databases/$(database)/documents/surpriseProjects/$(existing().projectId)).data.isActive == true
+          && canManageCustomerPublicShare(existing().projectId)
         )
       );
     }
@@ -530,15 +651,21 @@ service cloud.firestore {
       allow delete: if isValidId(settingId) && isAdmin();
     }
 
-    // Activity Logs (Super Admin audit trail, immutable)
+    // Activity Logs (Super Admin audit trail, immutable — customers CANNOT forge admin logs)
     match /activityLogs/{logId} {
       allow get, list: if isAdmin();
       allow create: if isValidId(logId)
-        && isVerifiedUser()
         && isValidActivityLog(incoming())
         && incoming().id == logId
         && incoming().actorUid == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && (!('actorRole' in incoming()) || incoming().actorRole == 'customer')
+            && (incoming().action in ['ORDER_CREATED', 'UPI_PROOF_SUBMITTED', 'PROJECT_UPDATED'])
+          )
+        );
       allow update, delete: if false;
     }
   }

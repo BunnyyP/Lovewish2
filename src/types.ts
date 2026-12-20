@@ -569,6 +569,16 @@ export interface PaymentRecord {
   updatedAt: string;
 }
 
+export interface EncryptedSurprisePayload {
+  version: 1;
+  alg: 'AES-256-GCM';
+  kdf: 'PBKDF2-SHA256';
+  iterations: number;
+  salt: string;
+  iv: string;
+  ciphertext: string;
+}
+
 export interface SurpriseProject {
   id: string;
   shareId: string;
@@ -581,6 +591,7 @@ export interface SurpriseProject {
   isActive: boolean;
   hasCustomizationPassword?: boolean;
   hasSiteLockPassword?: boolean;
+  lockedPayload?: EncryptedSurprisePayload;
   config: SurpriseConfig;
   viewCount: number;
   createdAt: string;
