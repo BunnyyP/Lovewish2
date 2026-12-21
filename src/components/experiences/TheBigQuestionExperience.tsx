@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  ArrowRight,
   Calendar,
   Camera,
   Check,
-  Crown,
   Heart,
   LockOpen,
   Maximize2,
@@ -14,7 +12,6 @@ import {
   Share2,
   Sparkles,
   Stars,
-  Wand2,
   X,
 } from 'lucide-react';
 import { SurpriseConfig } from '../../types';
@@ -33,6 +30,12 @@ import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymb
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
 import { RomanticEnvelopeOpening } from '../RomanticEnvelopeOpening';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import {
+  CinematicStoryScene,
+  CinematicStoryStage,
+  CinematicStoryStageChromeTone,
+} from '../cinematic/CinematicStoryStage';
+import { PaginatedMessageView } from '../cinematic/PaginatedMessageView';
 
 interface TheBigQuestionExperienceProps {
   config: SurpriseConfig;
@@ -42,6 +45,8 @@ interface TheBigQuestionExperienceProps {
   onAnswerProposal?: (answer: 'yes' | 'thinking') => void;
   onOpenCustomizer?: () => void;
   previewSkipIntro?: boolean;
+  embedded?: boolean;
+  disableHistorySync?: boolean;
 }
 
 function extractYouTubeEmbed(url?: string): string | null {
@@ -110,6 +115,8 @@ export function TheBigQuestionExperience({
   onAnswerProposal,
   onOpenCustomizer,
   previewSkipIntro = false,
+  embedded = false,
+  disableHistorySync = false,
 }: TheBigQuestionExperienceProps) {
   const exp = config.experience || {};
   const [hasEntered, setHasEntered] = useState(previewSkipIntro);
@@ -274,6 +281,22 @@ export function TheBigQuestionExperience({
       ? getGoogleDriveEmbedUrl(config.surpriseBoxMediaUrl || '')
       : null;
 
+  const proposalTone: CinematicStoryStageChromeTone = useMemo(
+    () => ({
+      isDark: true,
+      surfaceClass: 'bg-gradient-to-b from-[#04071A] via-[#110D33] to-[#07051C] text-[#F4F6FF]',
+      borderClass: 'bg-[#080720]/88 border-[#C4B5FD]/22',
+      titleClass: 'text-[#F2D29B] font-serif-romantic',
+      mutedClass: 'text-[#A5B4FC]',
+      progressFillClass: 'bg-gradient-to-r from-[#F472B6] via-[#F2D29B] to-[#C084FC]',
+      primaryBtnClass: 'bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] text-[#090822] hover:brightness-105',
+      secondaryBtnClass: 'bg-white/10 border border-[#C4B5FD]/35 text-[#E0E7FF] hover:bg-white/15',
+      dotActiveClass: 'bg-[#F2D29B]',
+      dotIdleClass: 'bg-[#C4B5FD]/30',
+    }),
+    []
+  );
+
   // =========================================================================
   // 1. CLOSED MIDNIGHT VELVET & ROSE-GOLD PROPOSAL ENVELOPE
   // =========================================================================
@@ -297,24 +320,19 @@ export function TheBigQuestionExperience({
     );
   }
 
-  return (
-    <div className="min-h-screen relative overflow-x-clip bg-gradient-to-b from-[#04071A] via-[#110D33] to-[#07051C] text-[#F4F6FF] font-sans-clean pb-24">
-      {/* Layer 1 + Layer 2: Midnight Starlight Aurora Video Backdrop */}
+  const proposalBackdrop = (
+    <>
       <CinematicVideoBackdrop
         category="proposal"
         customVideoUrl={exp.cinematicVideoUrl}
         enabled={exp.cinematicBackdropEnabled !== false}
         intensity="rich"
       />
-
-      {/* Layer 3 + Layer 5: Shooting Stars, Twinkling Dust & Interactive Touch Trails */}
       <RomanticTouchOverlayCanvas
         category="proposal"
         enabled={effectsEnabled && exp.touchTrailsEnabled !== false}
         ambientEnabled={!prefersReducedMotion}
       />
-
-      {/* Subtle Ambient Midnight Starfield */}
       {effectsEnabled && !prefersReducedMotion && (
         <svg
           aria-hidden="true"
@@ -327,372 +345,362 @@ export function TheBigQuestionExperience({
           ))}
         </svg>
       )}
+    </>
+  );
 
-      {/* 2. STICKY MINIMAL CHAPTER HEADER */}
-      <header className="sticky top-0 z-30 bg-[#080720]/90 backdrop-blur-md border-b border-[#C4B5FD]/20">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3">
-          <span className="font-serif-romantic text-base sm:text-lg font-bold text-[#F2D29B] truncate max-w-[175px] sm:max-w-none">
-            {config.senderName} &amp; {config.recipientName}
-          </span>
-
-          <nav
-            aria-label="Proposal story chapters"
-            className="hidden md:flex items-center gap-6 text-xs font-medium text-[#C7D2FE]"
-          >
-            <a href="#prop-hints" className="hover:text-[#F2D29B] transition-colors whitespace-nowrap">
-              Whispers
-            </a>
-            <a href="#prop-ring" className="hover:text-[#F2D29B] transition-colors whitespace-nowrap">
-              Velvet Box
-            </a>
-            <a href="#prop-lovebook" className="hover:text-[#F2D29B] transition-colors whitespace-nowrap">
-              Love Book
-            </a>
-            <a href="#prop-memories" className="hover:text-[#F2D29B] transition-colors whitespace-nowrap">
-              Memories
-            </a>
-            <a href="#prop-question" className="hover:text-[#F2D29B] transition-colors whitespace-nowrap">
-              The Question
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setEffectsEnabled((v) => !v)}
-              className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-full border border-[#C4B5FD]/35 text-xs font-medium text-[#C7D2FE] hover:bg-white/5 cursor-pointer whitespace-nowrap"
-            >
-              {effectsEnabled ? 'Stars On' : 'Stars Off'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setHasEntered(false)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full border border-[#F2D29B]/35 text-xs font-semibold text-[#F2D29B] hover:bg-white/5 cursor-pointer whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span className="sm:hidden">Replay</span>
-              <span className="hidden sm:inline">Replay Envelope</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* HERO + 4. ANIMATED CONSTELLATION NIGHT SKY */}
-      <SceneTransitionStage mode="light-burst">
-        <section className="relative z-10 max-w-5xl mx-auto px-4 pt-14 pb-10 text-center space-y-8">
-          <div className="space-y-3">
-            <p className="text-xs uppercase tracking-[0.26em] text-[#C4B5FD] font-semibold">
-              Written In Tonight’s Sky · {config.birthdayDate}
-            </p>
-            <h1 className="font-serif-romantic text-4xl sm:text-6xl font-bold text-[#F8FAFF] leading-tight text-balance">
-              {(config.occasionHeadlinePrefix || 'My Dearest').replace(/,+$/, '')},{' '}
-              <AnimatedRecipientName
-                name={config.recipientName}
-                styleMode={exp.cinematicTypographyStyle || 'cinematic'}
-                tone="starlight-gold"
-                className="italic"
-              />
-            </h1>
-            <p className="text-base sm:text-lg text-[#C7D2FE] max-w-2xl mx-auto leading-relaxed">
-              {config.occasionSubheadline}
-            </p>
-          </div>
-
-          {/* Interactive Constellation Dedication Plate */}
-          <div className="max-w-3xl mx-auto rounded-2xl bg-[#121038]/88 border border-[#818CF8]/40 p-6 sm:p-8 shadow-xl space-y-4">
-            <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
-              <Stars className="w-4 h-4" />
-              <span>Constellation Of Us</span>
-            </div>
-            <svg
-              viewBox="0 0 600 130"
-              className="w-full max-w-xl mx-auto h-28"
-              aria-label={`Constellation connecting ${config.senderName} and ${config.recipientName}`}
-            >
-              <motion.path
-                d="M70 85 L165 42 L255 72 L345 36 L440 74 L530 45"
-                fill="none"
-                stroke="rgba(196, 181, 253, 0.55)"
-                strokeWidth="1.4"
-                strokeDasharray="4 4"
-                initial={prefersReducedMotion ? false : { pathLength: 0 }}
-                whileInView={{ pathLength: 1 }}
-                viewport={{ once: true }}
-                transition={{ duration: 1.4, ease: 'easeOut' }}
-              />
-              {[
-                { x: 70, y: 85, r: 4.5, label: config.senderName },
-                { x: 165, y: 42, r: 3 },
-                { x: 255, y: 72, r: 3.5 },
-                { x: 345, y: 36, r: 4 },
-                { x: 440, y: 74, r: 3 },
-                { x: 530, y: 45, r: 4.5, label: config.recipientName },
-              ].map((node, i) => (
-                <g key={i}>
-                  <circle cx={node.x} cy={node.y} r={node.r + 4} fill="rgba(196,181,253,0.22)" />
-                  <circle cx={node.x} cy={node.y} r={node.r} fill="#F2D29B" />
-                  {node.label && (
-                    <text
-                      x={node.x}
-                      y={node.y + 22}
-                      textAnchor="middle"
-                      fill="#E0E7FF"
-                      fontSize="12"
-                      fontFamily="Cormorant Garamond, Georgia, serif"
-                    >
-                      {node.label}
-                    </text>
-                  )}
-                </g>
-              ))}
-            </svg>
-          </div>
-
-          <InteractiveRomanticSymbols
-            category="proposal"
-            recipientName={config.recipientName}
-            senderName={config.senderName}
-            enabled={exp.interactiveSymbolsEnabled !== false}
-            className="mt-6"
-          />
-        </section>
-      </SceneTransitionStage>
-
-      {/* 3. INTERACTIVE MYSTERY HINTS */}
-      <section id="prop-hints" className="relative z-10 max-w-4xl mx-auto px-4 py-10 scroll-mt-16 space-y-6">
-        <div className="text-center space-y-2">
-          <p className="text-xs uppercase tracking-[0.24em] text-[#FDA4AF] font-semibold">
-            Before You Reach The Final Surprise
-          </p>
-          <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-[#F8FAFF]">
-            Whispers Along The Way
-          </h2>
-          <p className="text-xs sm:text-sm text-[#A5B4FC]">
-            Tap each veil below to uncover what brought us to tonight.
-          </p>
-        </div>
-
-        <div className="space-y-4">
-          {hints.map((hint, idx) => {
-            const isRevealed = idx < revealedCount;
-            const isNext = idx === revealedCount - 1 && revealedCount < hints.length;
-            return (
-              <motion.div
-                key={idx}
-                initial={{ opacity: 0, y: 10 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                className={`rounded-2xl border p-5 sm:p-6 transition-all ${
-                  isRevealed
-                    ? 'bg-[#1B154A]/92 border-[#C4B5FD]/45'
-                    : 'bg-[#0B0924]/75 border-indigo-400/20'
-                }`}
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] uppercase tracking-[0.2em] text-[#FDA4AF] font-semibold tabular-nums">
-                      Whisper 0{idx + 1}
-                    </div>
-                    {isRevealed ? (
-                      <p className="font-cormorant italic text-xl sm:text-2xl text-[#F8FAFF] leading-relaxed">
-                        "{hint}"
-                      </p>
-                    ) : (
-                      <p className="text-sm text-[#818CF8] italic">
-                        Reveal the previous whisper to unlock this secret.
-                      </p>
-                    )}
-                  </div>
-
-                  {isNext && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sound.playSparkleChime();
-                        setRevealedCount((prev) => Math.min(hints.length, prev + 1));
-                      }}
-                      className="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[40px] whitespace-nowrap"
-                    >
-                      <LockOpen className="w-3.5 h-3.5" />
-                      <span>Reveal Next Whisper</span>
-                    </button>
-                  )}
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 5. VELVET RING BOX OPENING */}
-      <section id="prop-ring" className="relative z-10 max-w-4xl mx-auto px-4 py-12 scroll-mt-16 text-center space-y-6">
-        <div className="space-y-2">
-          <p className="text-xs uppercase tracking-[0.24em] text-[#F2D29B] font-semibold">
-            {ringBoxStyle.label}
-          </p>
-          <h2 className="font-serif-romantic text-3xl sm:text-5xl font-bold text-[#F8FAFF]">
-            A Keepsake Held Inside
-          </h2>
-        </div>
-
-        {!ringBoxOpen ? (
-          <button
-            type="button"
-            onClick={handleOpenRingBox}
-            className={`mx-auto max-w-sm w-full rounded-3xl bg-gradient-to-br ${ringBoxStyle.outerGradient} border ${ringBoxStyle.border} p-10 shadow-[0_24px_70px_rgba(30,27,75,0.75)] hover:scale-[1.02] transition-transform cursor-pointer flex flex-col items-center gap-5`}
-          >
-            <div className="w-20 h-20 rounded-full border border-[#F2D29B]/50 bg-black/25 flex items-center justify-center">
-              <Sparkles className="w-9 h-9 text-[#F2D29B]" />
-            </div>
-            <div className="space-y-1.5">
-              <div className="font-serif-romantic text-2xl font-bold text-[#F8FAFF]">
-                Tap To Open Velvet Box
-              </div>
-              <p className="text-xs text-[#C7D2FE]">
-                A promise crafted only for {config.recipientName}
+  const storyScenes: CinematicStoryScene[] = [
+    {
+      id: 'prop-constellation',
+      label: 'Sky',
+      title: 'Constellation Of Us',
+      render: () => (
+        <SceneTransitionStage mode="light-burst">
+          <section className="relative z-10 max-w-5xl mx-auto px-4 py-4 text-center space-y-6">
+            <div className="space-y-2.5">
+              <p className="text-xs uppercase tracking-[0.26em] text-[#C4B5FD] font-semibold">
+                Written In Tonight’s Sky · {config.birthdayDate}
+              </p>
+              <h1 className="font-serif-romantic text-3xl sm:text-6xl font-bold text-[#F8FAFF] leading-tight text-balance">
+                {(config.occasionHeadlinePrefix || 'My Dearest').replace(/,+$/, '')},{' '}
+                <AnimatedRecipientName
+                  name={config.recipientName}
+                  styleMode={exp.cinematicTypographyStyle || 'cinematic'}
+                  tone="starlight-gold"
+                  className="italic"
+                />
+              </h1>
+              <p className="text-sm sm:text-lg text-[#C7D2FE] max-w-2xl mx-auto leading-relaxed">
+                {config.occasionSubheadline}
               </p>
             </div>
-            <span className={`px-5 py-2 rounded-full text-xs font-bold ${ringBoxStyle.clasp}`}>
-              Unclasp Box
-            </span>
-          </button>
-        ) : (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.94 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className={`rounded-3xl bg-gradient-to-b ${ringBoxStyle.innerCushion} border ${ringBoxStyle.border} p-7 sm:p-10 shadow-[0_24px_80px_rgba(0,0,0,0.65)] space-y-6`}
-          >
-            <div className="flex items-center justify-between border-b border-white/15 pb-3">
-              <span className="text-xs uppercase tracking-[0.2em] text-[#F2D29B] font-semibold">
-                Forever Promise Ring
-              </span>
-              <button
-                type="button"
-                onClick={() => setRingBoxOpen(false)}
-                className="text-xs text-[#C7D2FE] hover:text-white cursor-pointer"
-              >
-                Close Lid
-              </button>
-            </div>
 
-            {/* Radiant Diamond & Rose-Gold Solitaire Ring SVG */}
-            <div className="flex justify-center py-2">
-              <svg width="132" height="132" viewBox="0 0 132 132" fill="none" aria-label="Glowing engagement ring">
-                <defs>
-                  <radialGradient id="ringHalo" cx="50%" cy="35%" r="55%">
-                    <stop offset="0%" stopColor="rgba(242,210,155,0.45)" />
-                    <stop offset="100%" stopColor="rgba(242,210,155,0)" />
-                  </radialGradient>
-                  <linearGradient id="roseGoldBand" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="#F2D29B" />
-                    <stop offset="50%" stopColor="#E09F98" />
-                    <stop offset="100%" stopColor="#C9887F" />
-                  </linearGradient>
-                </defs>
-                <circle cx="66" cy="54" r="52" fill="url(#ringHalo)" />
-                <circle cx="66" cy="76" r="31" stroke="url(#roseGoldBand)" strokeWidth="7" />
-                <polygon
-                  points="66,22 84,38 76,52 56,52 48,38"
-                  fill="#FAF6F0"
-                  stroke="#F2D29B"
-                  strokeWidth="2"
+            <div className="max-w-3xl mx-auto rounded-2xl bg-[#121038]/88 border border-[#818CF8]/40 p-5 sm:p-8 shadow-xl space-y-3">
+              <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
+                <Stars className="w-4 h-4" />
+                <span>Constellation Of Us</span>
+              </div>
+              <svg
+                viewBox="0 0 600 130"
+                className="w-full max-w-xl mx-auto h-24 sm:h-28"
+                aria-label={`Constellation connecting ${config.senderName} and ${config.recipientName}`}
+              >
+                <motion.path
+                  d="M70 85 L165 42 L255 72 L345 36 L440 74 L530 45"
+                  fill="none"
+                  stroke="rgba(196, 181, 253, 0.55)"
+                  strokeWidth="1.4"
+                  strokeDasharray="4 4"
+                  initial={prefersReducedMotion ? false : { pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 1.4, ease: 'easeOut' }}
                 />
-                <polyline points="48,38 84,38" stroke="#E09F98" strokeWidth="1.3" />
-                <polyline points="66,22 61,38 66,52 71,38 66,22" stroke="#D4AF37" strokeWidth="1.2" fill="none" />
+                {[
+                  { x: 70, y: 85, r: 4.5, label: config.senderName },
+                  { x: 165, y: 42, r: 3 },
+                  { x: 255, y: 72, r: 3.5 },
+                  { x: 345, y: 36, r: 4 },
+                  { x: 440, y: 74, r: 3 },
+                  { x: 530, y: 45, r: 4.5, label: config.recipientName },
+                ].map((node, i) => (
+                  <g key={i}>
+                    <circle cx={node.x} cy={node.y} r={node.r + 4} fill="rgba(196,181,253,0.22)" />
+                    <circle cx={node.x} cy={node.y} r={node.r} fill="#F2D29B" />
+                    {node.label && (
+                      <text
+                        x={node.x}
+                        y={node.y + 22}
+                        textAnchor="middle"
+                        fill="#E0E7FF"
+                        fontSize="12"
+                        fontFamily="Cormorant Garamond, Georgia, serif"
+                      >
+                        {node.label}
+                      </text>
+                    )}
+                  </g>
+                ))}
               </svg>
             </div>
 
-            {config.surpriseBoxMediaType === 'image' && config.surpriseBoxMediaUrl && (
-              <div className="rounded-2xl overflow-hidden bg-black/40 border border-white/10 max-w-xl mx-auto">
-                <img
-                  loading="lazy"
-                  decoding="async"
-                  src={resolveAssetUrl(config.surpriseBoxMediaUrl, DEFAULT_MEDIA_ASSETS.surpriseRosesImg)}
-                  alt="Proposal keepsake memory"
-                  referrerPolicy="no-referrer"
-                  className="w-full max-h-[340px] object-cover"
-                />
-              </div>
-            )}
-
-            {config.surpriseBoxMediaType === 'video' && config.surpriseBoxMediaUrl && !driveGiftUrl && (
-              <video
-                src={dataUrlToBlobUrl(config.surpriseBoxMediaUrl)}
-                controls
-                playsInline
-                className="w-full max-w-xl mx-auto max-h-[340px] rounded-2xl bg-black"
-              />
-            )}
-
-            {ytGiftUrl && (
-              <div className="aspect-video max-w-xl mx-auto rounded-2xl overflow-hidden bg-black">
-                <iframe src={ytGiftUrl} title="Proposal Video" allowFullScreen className="w-full h-full border-0" />
-              </div>
-            )}
-
-            {driveGiftUrl && (
-              <div className="aspect-video max-w-xl mx-auto rounded-2xl overflow-hidden bg-black">
-                <iframe src={driveGiftUrl} title="Proposal Video" allowFullScreen className="w-full h-full border-0" />
-              </div>
-            )}
-
-            {config.surpriseBoxMediaCaption && (
-              <p className="font-cormorant italic text-2xl text-[#FAF6F0] max-w-xl mx-auto">
-                "{config.surpriseBoxMediaCaption}"
-              </p>
-            )}
-          </motion.div>
-        )}
-      </section>
-
-      {/* 6. HEARTFELT PROPOSAL LETTER */}
-      <section id="prop-letter" className="relative z-10 max-w-3xl mx-auto px-4 py-10 scroll-mt-16">
-        <article className="rounded-2xl bg-[#120F36]/95 border border-[#C4B5FD]/45 p-7 sm:p-12 shadow-[0_18px_50px_rgba(79,70,229,0.28)] space-y-6">
-          <div className="space-y-2 border-b border-indigo-300/15 pb-5 text-center">
+            <InteractiveRomanticSymbols
+              category="proposal"
+              recipientName={config.recipientName}
+              senderName={config.senderName}
+              enabled={exp.interactiveSymbolsEnabled !== false}
+            />
+          </section>
+        </SceneTransitionStage>
+      ),
+    },
+    {
+      id: 'prop-hints',
+      label: 'Whispers',
+      title: 'Whispers Along The Way',
+      render: () => (
+        <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 space-y-5">
+          <div className="text-center space-y-1.5">
             <p className="text-xs uppercase tracking-[0.24em] text-[#FDA4AF] font-semibold">
-              From My Heart To Yours
+              Before You Reach The Final Surprise
             </p>
-            <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-[#F8FAFF]">
-              {config.loveLetterTitle}
+            <h2 className="font-serif-romantic text-2xl sm:text-4xl font-bold text-[#F8FAFF]">
+              Whispers Along The Way
+            </h2>
+            <p className="text-xs sm:text-sm text-[#A5B4FC]">
+              Tap each veil below to uncover what brought us to tonight.
+            </p>
+          </div>
+
+          <div className="space-y-3.5" data-story-no-swipe="true">
+            {hints.map((hint, idx) => {
+              const isRevealed = idx < revealedCount;
+              const isNext = idx === revealedCount - 1 && revealedCount < hints.length;
+              return (
+                <motion.div
+                  key={idx}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className={`rounded-2xl border p-4 sm:p-6 transition-all ${
+                    isRevealed
+                      ? 'bg-[#1B154A]/92 border-[#C4B5FD]/45'
+                      : 'bg-[#0B0924]/75 border-indigo-400/20'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-[11px] uppercase tracking-[0.2em] text-[#FDA4AF] font-semibold tabular-nums">
+                        Whisper 0{idx + 1}
+                      </div>
+                      {isRevealed ? (
+                        <p className="font-cormorant italic text-lg sm:text-2xl text-[#F8FAFF] leading-relaxed">
+                          "{hint}"
+                        </p>
+                      ) : (
+                        <p className="text-sm text-[#818CF8] italic">
+                          Reveal the previous whisper to unlock this secret.
+                        </p>
+                      )}
+                    </div>
+
+                    {isNext && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sound.playSparkleChime();
+                          setRevealedCount((prev) => Math.min(hints.length, prev + 1));
+                        }}
+                        className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[44px] whitespace-nowrap"
+                      >
+                        <LockOpen className="w-3.5 h-3.5" />
+                        <span>Reveal Next Whisper</span>
+                      </button>
+                    )}
+                  </div>
+                </motion.div>
+              );
+            })}
+          </div>
+        </section>
+      ),
+    },
+    {
+      id: 'prop-ring',
+      label: 'Ring Box',
+      title: 'Velvet Keepsake Box',
+      render: () => (
+        <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 text-center space-y-5">
+          <div className="space-y-1.5">
+            <p className="text-xs uppercase tracking-[0.24em] text-[#F2D29B] font-semibold">
+              {ringBoxStyle.label}
+            </p>
+            <h2 className="font-serif-romantic text-3xl sm:text-5xl font-bold text-[#F8FAFF]">
+              A Keepsake Held Inside
             </h2>
           </div>
 
-          <p className="font-cormorant text-xl sm:text-2xl leading-[1.85] text-[#E0E7FF] whitespace-pre-line">
-            {config.loveLetterBody}
-          </p>
+          {!ringBoxOpen ? (
+            <button
+              type="button"
+              onClick={handleOpenRingBox}
+              className={`mx-auto max-w-sm w-full rounded-3xl bg-gradient-to-br ${ringBoxStyle.outerGradient} border ${ringBoxStyle.border} p-8 sm:p-10 shadow-[0_24px_70px_rgba(30,27,75,0.75)] hover:scale-[1.02] transition-transform cursor-pointer flex flex-col items-center gap-5`}
+            >
+              <div className="w-20 h-20 rounded-full border border-[#F2D29B]/50 bg-black/25 flex items-center justify-center">
+                <Sparkles className="w-9 h-9 text-[#F2D29B]" />
+              </div>
+              <div className="space-y-1.5">
+                <div className="font-serif-romantic text-2xl font-bold text-[#F8FAFF]">
+                  Tap To Open Velvet Box
+                </div>
+                <p className="text-xs text-[#C7D2FE]">
+                  A promise crafted only for {config.recipientName}
+                </p>
+              </div>
+              <span className={`px-5 py-2 rounded-full text-xs font-bold ${ringBoxStyle.clasp}`}>
+                Unclasp Box
+              </span>
+            </button>
+          ) : (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className={`rounded-3xl bg-gradient-to-b ${ringBoxStyle.innerCushion} border ${ringBoxStyle.border} p-6 sm:p-8 shadow-[0_24px_80px_rgba(0,0,0,0.65)] space-y-5`}
+            >
+              <div className="flex items-center justify-between border-b border-white/15 pb-3">
+                <span className="text-xs uppercase tracking-[0.2em] text-[#F2D29B] font-semibold">
+                  Forever Promise Ring
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRingBoxOpen(false)}
+                  className="text-xs text-[#C7D2FE] hover:text-white cursor-pointer min-h-[36px] px-2"
+                >
+                  Close Lid
+                </button>
+              </div>
 
-          <div className="pt-5 border-t border-indigo-300/15 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs uppercase tracking-widest text-[#A5B4FC]">With All My Love</span>
-            <span className="font-serif-romantic italic text-3xl font-bold text-[#F2D29B]">
-              {config.senderName}
-            </span>
-          </div>
-        </article>
-      </section>
+              <div className="flex justify-center py-1">
+                <svg width="124" height="124" viewBox="0 0 132 132" fill="none" aria-label="Glowing engagement ring">
+                  <defs>
+                    <radialGradient id="ringHalo" cx="50%" cy="35%" r="55%">
+                      <stop offset="0%" stopColor="rgba(242,210,155,0.45)" />
+                      <stop offset="100%" stopColor="rgba(242,210,155,0)" />
+                    </radialGradient>
+                    <linearGradient id="roseGoldBand" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="#F2D29B" />
+                      <stop offset="50%" stopColor="#E09F98" />
+                      <stop offset="100%" stopColor="#C9887F" />
+                    </linearGradient>
+                  </defs>
+                  <circle cx="66" cy="54" r="52" fill="url(#ringHalo)" />
+                  <circle cx="66" cy="76" r="31" stroke="url(#roseGoldBand)" strokeWidth="7" />
+                  <polygon
+                    points="66,22 84,38 76,52 56,52 48,38"
+                    fill="#FAF6F0"
+                    stroke="#F2D29B"
+                    strokeWidth="2"
+                  />
+                  <polyline points="48,38 84,38" stroke="#E09F98" strokeWidth="1.3" />
+                  <polyline points="66,22 61,38 66,52 71,38 66,22" stroke="#D4AF37" strokeWidth="1.2" fill="none" />
+                </svg>
+              </div>
 
-      {/* 6B. INTERACTIVE 3D LIVING LOVE BOOK (STARLIT PROPOSAL EDITION) */}
-      {exp.loveBookEnabled !== false && (
-        <LivingLoveBook3D config={config} sectionId="prop-lovebook" />
-      )}
+              {config.surpriseBoxMediaType === 'image' && config.surpriseBoxMediaUrl && (
+                <div className="rounded-2xl overflow-hidden bg-black/40 border border-white/10 max-w-xl mx-auto">
+                  <img
+                    loading="lazy"
+                    decoding="async"
+                    src={resolveAssetUrl(config.surpriseBoxMediaUrl, DEFAULT_MEDIA_ASSETS.surpriseRosesImg)}
+                    alt="Proposal keepsake memory"
+                    referrerPolicy="no-referrer"
+                    className="w-full max-h-[280px] object-cover"
+                  />
+                </div>
+              )}
 
-      {/* 7. PERSONAL VOICE MESSAGE */}
-      <div className="relative z-10">
+              {config.surpriseBoxMediaType === 'video' && config.surpriseBoxMediaUrl && !driveGiftUrl && (
+                <video
+                  src={dataUrlToBlobUrl(config.surpriseBoxMediaUrl)}
+                  controls
+                  playsInline
+                  className="w-full max-w-xl mx-auto max-h-[280px] rounded-2xl bg-black"
+                />
+              )}
+
+              {ytGiftUrl && (
+                <div className="aspect-video max-w-xl mx-auto rounded-2xl overflow-hidden bg-black">
+                  <iframe src={ytGiftUrl} title="Proposal Video" allowFullScreen className="w-full h-full border-0" />
+                </div>
+              )}
+
+              {driveGiftUrl && (
+                <div className="aspect-video max-w-xl mx-auto rounded-2xl overflow-hidden bg-black">
+                  <iframe src={driveGiftUrl} title="Proposal Video" allowFullScreen className="w-full h-full border-0" />
+                </div>
+              )}
+
+              {config.surpriseBoxMediaCaption && (
+                <p className="font-cormorant italic text-xl sm:text-2xl text-[#FAF6F0] max-w-xl mx-auto">
+                  "{config.surpriseBoxMediaCaption}"
+                </p>
+              )}
+            </motion.div>
+          )}
+        </section>
+      ),
+    },
+    {
+      id: 'prop-letter',
+      label: 'Letter',
+      title: 'Heartfelt Proposal Letter',
+      render: () => (
+        <section className="relative z-10 max-w-3xl mx-auto px-4 py-2">
+          <article className="rounded-2xl bg-[#120F36]/95 border border-[#C4B5FD]/45 p-6 sm:p-10 shadow-[0_18px_50px_rgba(79,70,229,0.28)] space-y-5">
+            <div className="space-y-1.5 border-b border-indigo-300/15 pb-4 text-center">
+              <p className="text-xs uppercase tracking-[0.24em] text-[#FDA4AF] font-semibold">
+                From My Heart To Yours
+              </p>
+              <h2 className="font-serif-romantic text-2xl sm:text-4xl font-bold text-[#F8FAFF]">
+                {config.loveLetterTitle}
+              </h2>
+            </div>
+
+            <PaginatedMessageView
+              text={config.loveLetterBody}
+              isDarkSurface={true}
+              bodyClassName="font-cormorant text-xl sm:text-2xl leading-[1.8] text-[#E0E7FF]"
+              accentDotClassName="bg-[#F2D29B]"
+              controlClassName="inline-flex items-center gap-1 px-3.5 py-2 rounded-full border border-[#C4B5FD]/35 bg-white/10 hover:bg-white/15 text-xs font-semibold text-[#F2D29B] min-h-[44px] cursor-pointer disabled:opacity-35 disabled:cursor-default transition-colors"
+            />
+
+            <div className="pt-4 border-t border-indigo-300/15 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs uppercase tracking-widest text-[#A5B4FC]">With All My Love</span>
+              <span className="font-serif-romantic italic text-3xl font-bold text-[#F2D29B]">
+                {config.senderName}
+              </span>
+            </div>
+          </article>
+        </section>
+      ),
+    },
+  ];
+
+  if (exp.loveBookEnabled !== false) {
+    storyScenes.push({
+      id: 'prop-lovebook',
+      label: 'Love Book',
+      title: 'Living Love Book',
+      transitionStyle: 'page-turn',
+      render: () => <LivingLoveBook3D config={config} sectionId="prop-lovebook" />,
+    });
+  }
+
+  storyScenes.push({
+    id: 'prop-voice',
+    label: 'Voice',
+    title: 'Personal Voice Message',
+    render: () => (
+      <div className="relative z-10 px-4">
         <VinylVoiceNotePlayer
           config={config}
           onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
           readOnlyRecipient={readOnlyRecipient}
         />
       </div>
+    ),
+  });
 
-      {/* 8. SPECIAL MEMORIES & PHOTO BOOTH */}
-      {(photos.length > 0 || savedStrips.length > 0 || !readOnlyRecipient) && (
-        <section id="prop-memories" className="relative z-10 max-w-5xl mx-auto px-4 py-12 scroll-mt-16 space-y-8">
-          <div className="flex flex-wrap items-end justify-between gap-4 border-b border-indigo-300/15 pb-4">
+  if (photos.length > 0 || savedStrips.length > 0 || !readOnlyRecipient) {
+    storyScenes.push({
+      id: 'prop-memories',
+      label: 'Memories',
+      title: 'Special Memories & Booth',
+      render: () => (
+        <section className="relative z-10 max-w-5xl mx-auto px-4 py-2 space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-indigo-300/15 pb-3">
             <div>
               <p className="text-xs uppercase tracking-[0.24em] text-[#C4B5FD] font-semibold">
                 Every Step Toward Tonight
               </p>
-              <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-[#F8FAFF]">
+              <h2 className="font-serif-romantic text-2xl sm:text-4xl font-bold text-[#F8FAFF]">
                 Our Special Memories
               </h2>
             </div>
@@ -700,7 +708,7 @@ export function TheBigQuestionExperience({
             <button
               type="button"
               onClick={() => setShowPhotoBooth((p) => !p)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[#C4B5FD]/40 bg-[#1B154A] hover:bg-[#271F66] text-xs font-semibold text-[#F2D29B] cursor-pointer min-h-[40px]"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[#C4B5FD]/40 bg-[#1B154A] hover:bg-[#271F66] text-xs font-semibold text-[#F2D29B] cursor-pointer min-h-[44px]"
             >
               <Camera className="w-4 h-4" />
               <span>{showPhotoBooth ? 'View Polaroid Gallery' : 'Proposal Photo Booth'}</span>
@@ -714,15 +722,15 @@ export function TheBigQuestionExperience({
               readOnlyRecipient={readOnlyRecipient}
             />
           ) : (
-            <div className="space-y-8">
+            <div className="space-y-6">
               {photos.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                   {photos.map((photo, idx) => {
                     const isFlipped = Boolean(flippedPhotoIds[photo.id] && photo.noteOnBack);
                     return (
                       <div
                         key={photo.id || idx}
-                        className="rounded-2xl bg-[#121038]/90 border border-[#818CF8]/35 p-3.5 space-y-3 group"
+                        className="rounded-2xl bg-[#121038]/90 border border-[#818CF8]/35 p-3 space-y-2.5 group"
                       >
                         <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#0A0822]">
                           {isFlipped ? (
@@ -732,7 +740,7 @@ export function TheBigQuestionExperience({
                               }
                               className="w-full h-full p-5 flex flex-col justify-center items-center text-center bg-[#1B154A] cursor-pointer"
                             >
-                              <p className="font-cormorant italic text-xl text-[#F8FAFF]">
+                              <p className="font-cormorant italic text-lg sm:text-xl text-[#F8FAFF]">
                                 "{photo.noteOnBack}"
                               </p>
                               <span className="text-[11px] text-[#F2D29B] mt-3">Tap to flip back</span>
@@ -762,7 +770,7 @@ export function TheBigQuestionExperience({
                         <div className="flex items-start justify-between gap-2 px-1">
                           <div>
                             {photo.caption && (
-                              <div className="font-cormorant text-xl font-bold text-[#F8FAFF]">
+                              <div className="font-cormorant text-lg font-bold text-[#F8FAFF]">
                                 {photo.caption}
                               </div>
                             )}
@@ -778,7 +786,7 @@ export function TheBigQuestionExperience({
                               onClick={() =>
                                 setFlippedPhotoIds((p) => ({ ...p, [photo.id]: !p[photo.id] }))
                               }
-                              className="text-[11px] font-semibold text-[#FDA4AF] hover:underline shrink-0 cursor-pointer"
+                              className="text-[11px] font-semibold text-[#FDA4AF] hover:underline shrink-0 cursor-pointer min-h-[32px]"
                             >
                               {isFlipped ? 'Photo' : 'Read Note'}
                             </button>
@@ -792,7 +800,7 @@ export function TheBigQuestionExperience({
 
               {savedStrips.length > 0 && (
                 <div className="space-y-3 pt-2">
-                  <h3 className="font-serif-romantic text-2xl font-bold text-[#F2D29B]">
+                  <h3 className="font-serif-romantic text-xl font-bold text-[#F2D29B]">
                     Saved Photo Booth Keepsake Strips
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -807,7 +815,7 @@ export function TheBigQuestionExperience({
                           src={strip.url}
                           alt={strip.caption || 'Saved photo booth strip'}
                           referrerPolicy="no-referrer"
-                          className="w-full max-h-64 object-contain rounded-lg bg-[#0A0822]"
+                          className="w-full max-h-60 object-contain rounded-lg bg-[#0A0822]"
                         />
                         <p className="text-xs text-[#C7D2FE]">{strip.caption}</p>
                       </div>
@@ -818,160 +826,215 @@ export function TheBigQuestionExperience({
             </div>
           )}
         </section>
-      )}
+      ),
+    });
+  }
 
-      {/* 9. ROMANTIC COUNTDOWN */}
-      <section className="relative z-10 max-w-3xl mx-auto px-4 py-8 text-center">
-        <div className="rounded-2xl bg-[#121038]/90 border border-[#C4B5FD]/35 p-6 sm:p-8 space-y-4">
-          <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
-            <Calendar className="w-4 h-4" />
-            <span>{countdown.arrived ? 'Our Moment Has Arrived' : 'Counting Down To Tonight'}</span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[
-              { label: 'Days', value: countdown.days },
-              { label: 'Hours', value: countdown.hours },
-              { label: 'Minutes', value: countdown.mins },
-              { label: 'Seconds', value: countdown.secs },
-            ].map((cell) => (
-              <div key={cell.label} className="rounded-xl bg-[#0A0822]/85 border border-indigo-400/25 p-3.5">
-                <div className="font-serif-romantic text-3xl font-bold text-[#F8FAFF] tabular-nums">
-                  {String(cell.value).padStart(2, '0')}
+  storyScenes.push(
+    {
+      id: 'prop-countdown',
+      label: 'Countdown',
+      title: 'Counting Down To Tonight',
+      render: () => (
+        <section className="relative z-10 max-w-3xl mx-auto px-4 text-center">
+          <div className="rounded-2xl bg-[#121038]/90 border border-[#C4B5FD]/35 p-6 sm:p-10 space-y-5">
+            <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
+              <Calendar className="w-4 h-4" />
+              <span>{countdown.arrived ? 'Our Moment Has Arrived' : 'Counting Down To Tonight'}</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[
+                { label: 'Days', value: countdown.days },
+                { label: 'Hours', value: countdown.hours },
+                { label: 'Minutes', value: countdown.mins },
+                { label: 'Seconds', value: countdown.secs },
+              ].map((cell) => (
+                <div key={cell.label} className="rounded-xl bg-[#0A0822]/85 border border-indigo-400/25 p-4">
+                  <div className="font-serif-romantic text-3xl sm:text-4xl font-bold text-[#F8FAFF] tabular-nums">
+                    {String(cell.value).padStart(2, '0')}
+                  </div>
+                  <div className="text-[11px] uppercase tracking-wider text-[#A5B4FC] mt-0.5">
+                    {cell.label}
+                  </div>
                 </div>
-                <div className="text-[11px] uppercase tracking-wider text-[#A5B4FC] mt-0.5">
-                  {cell.label}
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      ),
+    },
+    {
+      id: 'prop-question',
+      label: 'Question',
+      title: 'The Big Question',
+      transitionStyle: 'heart-petal-drift',
+      render: () => (
+        <section className="relative z-10 max-w-3xl mx-auto px-4 text-center">
+          <div className="rounded-3xl bg-gradient-to-br from-[#241254] via-[#170D3E] to-[#0B0726] border-2 border-[#C4B5FD]/55 p-6 sm:p-12 shadow-[0_28px_90px_rgba(79,70,229,0.45)] space-y-6">
+            <Heart className="w-10 h-10 text-[#FDA4AF] fill-[#FDA4AF] mx-auto" />
 
-      {/* 10. INTERACTIVE "WILL YOU MARRY ME?" CLIMAX */}
-      <section id="prop-question" className="relative z-10 max-w-3xl mx-auto px-4 py-12 scroll-mt-16 text-center">
-        <div className="rounded-3xl bg-gradient-to-br from-[#241254] via-[#170D3E] to-[#0B0726] border-2 border-[#C4B5FD]/55 p-8 sm:p-14 shadow-[0_28px_90px_rgba(79,70,229,0.45)] space-y-7">
-          <Heart className="w-10 h-10 text-[#FDA4AF] fill-[#FDA4AF] mx-auto" />
-
-          <div className="space-y-3">
-            <p className="text-xs uppercase tracking-[0.26em] text-[#F2D29B] font-semibold">
-              With Every Beat Of My Heart
-            </p>
-            <h2 className="font-serif-romantic text-4xl sm:text-6xl font-bold text-[#F8FAFF] leading-tight text-balance">
-              {exp.proposalQuestion || `${config.recipientName}, will you marry me?`}
-            </h2>
-          </div>
-
-          {answerState === 'yes' ? (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.94 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="rounded-2xl bg-[#0B0924]/70 border border-[#F2D29B]/55 p-6 sm:p-8 space-y-3"
-            >
-              <div className="text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
-                Forever Begins Now
-              </div>
-              <h3 className="font-serif-romantic text-3xl font-bold text-[#F8FAFF]">
-                {exp.yesCelebrationTitle || 'She Said Yes — Forever Begins Tonight'}
-              </h3>
-              <p className="text-sm sm:text-base text-[#E0E7FF] leading-relaxed max-w-lg mx-auto">
-                {exp.yesCelebrationMessage ||
-                  'Every sunset ahead, every quiet morning, and every dream we ever spoke about belongs to us now.'}
+            <div className="space-y-3">
+              <p className="text-xs uppercase tracking-[0.26em] text-[#F2D29B] font-semibold">
+                With Every Beat Of My Heart
               </p>
-            </motion.div>
-          ) : (
-            <div className="space-y-5">
-              {answerState === 'thinking' && (
-                <div className="rounded-2xl bg-black/35 border border-[#C4B5FD]/40 p-5 text-sm sm:text-base italic text-[#E0E7FF] max-w-lg mx-auto">
-                  "{gentleResponses[thinkingIdx]}"
-                </div>
-              )}
-
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
-                <button
-                  type="button"
-                  onClick={handleSayYes}
-                  className="w-full sm:w-auto px-9 py-4 rounded-full bg-gradient-to-r from-[#F472B6] via-[#F2D29B] to-[#C084FC] hover:brightness-105 text-[#090822] text-sm uppercase tracking-[0.16em] font-bold shadow-xl cursor-pointer min-h-[48px] whitespace-nowrap"
-                >
-                  Yes, Forever
-                </button>
-                <button
-                  type="button"
-                  onClick={handleNeedMoment}
-                  className="w-full sm:w-auto px-6 py-4 rounded-full border border-[#C4B5FD]/45 hover:bg-white/10 text-[#E0E7FF] text-xs uppercase tracking-[0.14em] font-semibold cursor-pointer min-h-[48px] whitespace-nowrap"
-                >
-                  Need a Moment
-                </button>
-              </div>
+              <h2 className="font-serif-romantic text-3xl sm:text-6xl font-bold text-[#F8FAFF] leading-tight text-balance">
+                {exp.proposalQuestion || `${config.recipientName}, will you marry me?`}
+              </h2>
             </div>
-          )}
-        </div>
-      </section>
 
-      {/* 11. PROPOSAL SONG DEDICATION + FINAL SCENE */}
-      <section className="relative z-10 max-w-4xl mx-auto px-4 py-8 space-y-6">
-        <div className="rounded-2xl bg-[#121038]/90 border border-[#818CF8]/35 p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-4 text-center sm:text-left">
-            <div className="w-12 h-12 rounded-full bg-[#1B154A] border border-[#C4B5FD]/45 flex items-center justify-center shrink-0 mx-auto sm:mx-0">
-              <Music className="w-5 h-5 text-[#F2D29B]" />
-            </div>
-            <div>
-              <div className="text-[11px] uppercase tracking-[0.2em] text-[#C4B5FD] font-semibold">
-                Tonight’s Song Dedication
-              </div>
-              <div className="font-serif-romantic text-2xl font-bold text-[#F8FAFF]">
-                {exp.proposalSongTitle || 'Forever After Tonight'}
-              </div>
-              <div className="text-xs text-[#A5B4FC]">
-                {exp.proposalSongArtist || `${config.senderName} & ${config.recipientName}`}
-              </div>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              sound.setThemeAtmosphere('cinema');
-              sound.toggleBackgroundMusic();
-            }}
-            className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[42px] whitespace-nowrap"
-          >
-            Toggle Music
-          </button>
-        </div>
-
-        <div className="rounded-2xl bg-[#121038]/92 border border-[#C4B5FD]/35 p-8 sm:p-10 text-center space-y-5">
-          <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-[#F8FAFF] text-balance">
-            {config.finaleMessageTitle}
-          </h2>
-          <p className="text-sm sm:text-base text-[#C7D2FE] max-w-xl mx-auto leading-relaxed">
-            {config.finaleMessageBody}
-          </p>
-          <blockquote className="p-5 rounded-xl bg-[#0A0822]/75 border border-indigo-400/25 font-cormorant italic text-2xl text-[#F2D29B]">
-            "{config.finalePromise}"
-          </blockquote>
-
-          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-            {shareId && (
-              <button
-                type="button"
-                onClick={handleCopyShare}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[44px]"
+            {answerState === 'yes' ? (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className="rounded-2xl bg-[#0B0924]/70 border border-[#F2D29B]/55 p-6 sm:p-8 space-y-3"
               >
-                {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
-                <span>{copiedShare ? 'Link Copied' : 'Share Keepsake Link'}</span>
-              </button>
+                <div className="text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
+                  Forever Begins Now
+                </div>
+                <h3 className="font-serif-romantic text-2xl sm:text-3xl font-bold text-[#F8FAFF]">
+                  {exp.yesCelebrationTitle || 'She Said Yes — Forever Begins Tonight'}
+                </h3>
+                <p className="text-sm sm:text-base text-[#E0E7FF] leading-relaxed max-w-lg mx-auto">
+                  {exp.yesCelebrationMessage ||
+                    'Every sunset ahead, every quiet morning, and every dream we ever spoke about belongs to us now.'}
+                </p>
+              </motion.div>
+            ) : (
+              <div className="space-y-5">
+                {answerState === 'thinking' && (
+                  <div className="rounded-2xl bg-black/35 border border-[#C4B5FD]/40 p-4 sm:p-5 text-sm sm:text-base italic text-[#E0E7FF] max-w-lg mx-auto">
+                    "{gentleResponses[thinkingIdx]}"
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2" data-story-no-swipe="true">
+                  <button
+                    type="button"
+                    onClick={handleSayYes}
+                    className="w-full sm:w-auto px-9 py-4 rounded-full bg-gradient-to-r from-[#F472B6] via-[#F2D29B] to-[#C084FC] hover:brightness-105 text-[#090822] text-sm uppercase tracking-[0.16em] font-bold shadow-xl cursor-pointer min-h-[48px] whitespace-nowrap"
+                  >
+                    Yes, Forever
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNeedMoment}
+                    className="w-full sm:w-auto px-6 py-4 rounded-full border border-[#C4B5FD]/45 hover:bg-white/10 text-[#E0E7FF] text-xs uppercase tracking-[0.14em] font-semibold cursor-pointer min-h-[48px] whitespace-nowrap"
+                  >
+                    Need a Moment
+                  </button>
+                </div>
+              </div>
             )}
+          </div>
+        </section>
+      ),
+    },
+    {
+      id: 'prop-finale',
+      label: 'Finale',
+      title: 'Song & Forever Promise',
+      render: () => (
+        <section className="relative z-10 max-w-4xl mx-auto px-4 space-y-5">
+          <div className="rounded-2xl bg-[#121038]/90 border border-[#818CF8]/35 p-5 sm:p-7 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-4 text-center sm:text-left">
+              <div className="w-12 h-12 rounded-full bg-[#1B154A] border border-[#C4B5FD]/45 flex items-center justify-center shrink-0 mx-auto sm:mx-0">
+                <Music className="w-5 h-5 text-[#F2D29B]" />
+              </div>
+              <div>
+                <div className="text-[11px] uppercase tracking-[0.2em] text-[#C4B5FD] font-semibold">
+                  Tonight’s Song Dedication
+                </div>
+                <div className="font-serif-romantic text-xl sm:text-2xl font-bold text-[#F8FAFF]">
+                  {exp.proposalSongTitle || 'Forever After Tonight'}
+                </div>
+                <div className="text-xs text-[#A5B4FC]">
+                  {exp.proposalSongArtist || `${config.senderName} & ${config.recipientName}`}
+                </div>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={() => setHasEntered(false)}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-full border border-[#C4B5FD]/40 hover:bg-white/5 text-[#E0E7FF] text-xs font-semibold cursor-pointer min-h-[44px]"
+              onClick={() => {
+                sound.setThemeAtmosphere('cinema');
+                sound.toggleBackgroundMusic();
+              }}
+              className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[44px] whitespace-nowrap"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Seal &amp; Replay Envelope</span>
+              Toggle Music
             </button>
           </div>
-          {copyError && <p className="text-xs text-rose-300 font-medium">{copyError}</p>}
-        </div>
-      </section>
+
+          <div className="rounded-2xl bg-[#121038]/92 border border-[#C4B5FD]/35 p-6 sm:p-10 text-center space-y-4">
+            <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-[#F8FAFF] text-balance">
+              {config.finaleMessageTitle}
+            </h2>
+            <p className="text-sm sm:text-base text-[#C7D2FE] max-w-xl mx-auto leading-relaxed">
+              {config.finaleMessageBody}
+            </p>
+            <blockquote className="p-4 sm:p-5 rounded-xl bg-[#0A0822]/75 border border-indigo-400/25 font-cormorant italic text-xl sm:text-2xl text-[#F2D29B]">
+              "{config.finalePromise}"
+            </blockquote>
+
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+              {shareId && (
+                <button
+                  type="button"
+                  onClick={handleCopyShare}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[44px]"
+                >
+                  {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+                  <span>{copiedShare ? 'Link Copied' : 'Share Keepsake Link'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setHasEntered(false)}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-full border border-[#C4B5FD]/40 hover:bg-white/5 text-[#E0E7FF] text-xs font-semibold cursor-pointer min-h-[44px]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Seal &amp; Replay Envelope</span>
+              </button>
+            </div>
+            {copyError && <p className="text-xs text-rose-300 font-medium">{copyError}</p>}
+          </div>
+        </section>
+      ),
+    }
+  );
+
+  return (
+    <div className="font-sans-clean text-[#F4F6FF]">
+      <CinematicStoryStage
+        theme="the-big-question"
+        scenes={storyScenes}
+        storyTitle={`${config.senderName} & ${config.recipientName}`}
+        chromeTone={proposalTone}
+        transitionStyle="magical-portal"
+        onReplay={() => setHasEntered(false)}
+        replayLabel="Replay Envelope"
+        onShare={shareId ? handleCopyShare : undefined}
+        shareCopied={copiedShare}
+        onOpenCustomizer={!readOnlyRecipient ? onOpenCustomizer : undefined}
+        embedded={embedded}
+        disableHistorySync={disableHistorySync}
+        historyParam="scene"
+        reserveAudioCorner={false}
+        backdrop={proposalBackdrop}
+        headerActions={
+          <>
+            <button
+              type="button"
+              onClick={() => setEffectsEnabled((v) => !v)}
+              aria-label={effectsEnabled ? 'Turn stars off' : 'Turn stars on'}
+              className="hidden sm:inline-flex items-center px-3 min-h-[38px] rounded-full border border-[#C4B5FD]/35 text-xs font-medium text-[#C7D2FE] hover:bg-white/5 cursor-pointer whitespace-nowrap"
+            >
+              {effectsEnabled ? 'Stars On' : 'Stars Off'}
+            </button>
+            <AudioController config={config} compact={true} />
+          </>
+        }
+        ariaLabel={`The Big Question for ${config.recipientName}`}
+      />
 
       {/* Lightbox */}
       <AnimatePresence>
@@ -1012,23 +1075,6 @@ export function TheBigQuestionExperience({
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Owner Studio Trigger */}
-      {!readOnlyRecipient && onOpenCustomizer && (
-        <div className="fixed bottom-3 left-3 sm:bottom-5 sm:left-5 z-40">
-          <button
-            type="button"
-            onClick={onOpenCustomizer}
-            className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#C4B5FD] text-[#090822] text-xs font-bold shadow-lg cursor-pointer min-h-[40px] sm:min-h-[44px]"
-          >
-            <Wand2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span className="sm:hidden">Customize</span>
-            <span className="hidden sm:inline">Customize Proposal</span>
-          </button>
-        </div>
-      )}
-
-      <AudioController config={config} />
     </div>
   );
 }

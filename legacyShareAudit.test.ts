@@ -210,6 +210,140 @@ async function runUnitTests() {
   assert.ok(truncatedReport.incompleteReason?.includes('surpriseProjects'));
   pass('Truncated pagination reports INCOMPLETE and defers cross-collection missing-ref errors');
 
+  // Verify orders, payments, and users correlation + exact math + zero private value leakage
+  const secretName = 'SECRET_CUSTOMER_NAME_XYZ';
+  const secretMobile = '9876501234';
+  const secretUtr = 'UTR_SECRET_4455667788';
+  const secretProofUrl = 'https://evil.example/SECRET_PROOF_IMG.png';
+
+  const corrReport = evaluateLegacyShareAudit({
+    publicShares: [],
+    projects: [],
+    orders: [
+      {
+        id: 'ord_pending',
+        data: {
+          status: 'pending_payment',
+          customerUid: 'user_clean',
+          amount: 499,
+          customerName: secretName,
+          customerEmail: secretEmail,
+          customerMobile: secretMobile,
+        },
+      },
+      {
+        id: 'ord_approved_no_proj',
+        data: {
+          status: 'approved',
+          customerUid: 'user_clean',
+          amount: 499,
+          customerName: secretName,
+          customerEmail: secretEmail,
+        },
+      },
+      {
+        id: 'ord_broken_proj',
+        data: {
+          status: 'approved',
+          customerUid: 'user_missing_uid',
+          projectId: 'proj_missing_123',
+          shareId: 'share_missing_123',
+          amount: 999,
+          customerName: secretName,
+        },
+      },
+    ],
+    payments: [
+      {
+        id: 'pay_with_proof',
+        data: {
+          orderId: 'ord_pending',
+          customerUid: 'user_clean',
+          amount: 499,
+          status: 'submitted',
+          utrNumber: secretUtr,
+          screenshotUrl: 'firestore:payments/pay_with_proof/proof/latest',
+        },
+      },
+      {
+        id: 'pay_unexpected_ref',
+        data: {
+          orderId: 'ord_missing_999',
+          customerUid: 'user_unexpected_ref',
+          amount: 499,
+          status: 'verified',
+          projectId: 'proj_should_not_be_here',
+          screenshotUrl: secretProofUrl,
+        },
+      },
+    ],
+    users: [
+      {
+        id: 'user_clean',
+        data: { role: 'customer', email: secretEmail, fullName: secretName, status: 'pending' },
+      },
+      {
+        id: 'user_unexpected_ref',
+        data: { role: 'customer', shareId: 'share_should_not_be_here', status: 'active' },
+      },
+    ],
+    truncatedPublicShares: false,
+    truncatedProjects: false,
+    truncatedOrders: false,
+    truncatedPayments: false,
+    truncatedUsers: false,
+    pagesScannedPublicShares: 1,
+    pagesScannedProjects: 1,
+    pagesScannedOrders: 1,
+    pagesScannedPayments: 1,
+    pagesScannedUsers: 1,
+  });
+  assert.equal(corrReport.completionStatus, 'COMPLETE');
+  assert.equal(corrReport.classification, 'LEGACY_DATA_FOUND');
+  assert.equal(corrReport.totalDocumentsInspected, 7);
+  assert.equal(corrReport.totalCleanDocuments + corrReport.totalProblematicDocuments, corrReport.totalDocumentsInspected);
+  assert.equal(corrReport.totalOrders, 3);
+  assert.equal(corrReport.approvedOrdersCount, 2);
+  assert.equal(corrReport.ordersWithProjectRefCount, 1);
+  assert.equal(corrReport.ordersWithShareRefCount, 1);
+  assert.equal(corrReport.ordersMissingProjectOrShareCount, 1);
+  assert.equal(corrReport.orderUserMismatchCount, 1); // ord_broken_proj -> user_missing_uid
+  assert.equal(corrReport.totalPayments, 2);
+  assert.equal(corrReport.paymentsWithProofRefCount, 1);
+  assert.equal(corrReport.paymentsWithLegacyProofCount, 1);
+  assert.equal(corrReport.paymentsWithProjectOrShareRefCount, 1);
+  assert.equal(corrReport.paymentOrderMismatchCount, 1); // pay_unexpected_ref -> ord_missing_999
+  assert.equal(corrReport.paymentUserMismatchCount, 0);
+  assert.equal(corrReport.totalUsers, 2);
+  assert.equal(corrReport.usersWithOrdersCount, 1);
+  assert.equal(corrReport.usersWithProjectOrShareRefCount, 1);
+  assert.equal(corrReport.brokenReferenceCount, 2); // ord_broken_proj + pay_unexpected_ref
+  assert.equal(corrReport.totalProblematicDocuments, 4); // ord_approved_no_proj, ord_broken_proj, pay_unexpected_ref, user_unexpected_ref
+  assert.equal(corrReport.totalCleanDocuments, 3); // ord_pending, pay_with_proof, user_clean
+  const corrSerialized = JSON.stringify(corrReport);
+  for (const leak of [secretName, secretMobile, secretEmail, secretUtr, secretProofUrl, 'proj_missing_123', 'share_missing_123', 'proj_should_not_be_here', 'share_should_not_be_here']) {
+    assert.equal(corrSerialized.includes(leak), false, `Leaked private value: ${leak}`);
+  }
+  const emptyReport = evaluateLegacyShareAudit({
+    publicShares: [],
+    projects: [],
+    orders: [],
+    payments: [],
+    users: [],
+    truncatedPublicShares: false,
+    truncatedProjects: false,
+    truncatedOrders: false,
+    truncatedPayments: false,
+    truncatedUsers: false,
+    pagesScannedPublicShares: 1,
+    pagesScannedProjects: 1,
+    pagesScannedOrders: 1,
+    pagesScannedPayments: 1,
+    pagesScannedUsers: 1,
+  });
+  assert.equal(emptyReport.classification, 'VERIFIED_EMPTY');
+  pass('orders/payments/users consistency, proof counts, classifications, math invariant, and zero-leakage verified');
+
   // Verify zero write calls exist in audit evaluator or audit runner
   const evalSrc = fs.readFileSync(path.join(process.cwd(), 'src/utils/legacyShareAudit.ts'), 'utf-8');
   const svcSrc = fs.readFileSync(path.join(process.cwd(), 'src/services/firestoreService.ts'), 'utf-8');
@@ -270,6 +404,28 @@ async function runEmulatorAccessTests() {
           updatedAt: now,
         });
       }
+      await setDoc(doc(db, 'orders', 'ord_1'), {
+        id: 'ord_1',
+        customerUid: 'cust_1',
+        status: 'pending_payment',
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'payments', 'pay_1'), {
+        id: 'pay_1',
+        orderId: 'ord_1',
+        customerUid: 'cust_1',
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'users', 'cust_1'), {
+        uid: 'cust_1',
+        role: 'customer',
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      });
     });
 
     const admin1Db = testEnv.authenticatedContext('admin_1', { email: 'cboydehradun@gmail.com', email_verified: true }).firestore();
@@ -278,7 +434,7 @@ async function runEmulatorAccessTests() {
     const custDb = testEnv.authenticatedContext('cust_1', { email: 'cust1@example.com', email_verified: true }).firestore();
     const anonDb = testEnv.unauthenticatedContext().firestore();
 
-    // 1. Both authorized Super Admins can paginate publicShares & surpriseProjects (pageSize=2 over 5 docs = 3 pages)
+    // 1. Both authorized Super Admins can paginate all 5 audit collections (pageSize=2 over 5 docs = 3 pages)
     const paginateAll = async (dbRef: any, col: string) => {
       const out: RawAuditDoc[] = [];
       let cursor: DocumentSnapshot | null = null;
@@ -298,52 +454,89 @@ async function runEmulatorAccessTests() {
 
     const a1Shares = await paginateAll(admin1Db, 'publicShares');
     const a1Projs = await paginateAll(admin1Db, 'surpriseProjects');
+    const a1Orders = await paginateAll(admin1Db, 'orders');
+    const a1Payments = await paginateAll(admin1Db, 'payments');
+    const a1Users = await paginateAll(admin1Db, 'users');
     assert.equal(a1Shares.out.length, 5);
     assert.equal(a1Shares.pages, 3);
     assert.equal(a1Projs.out.length, 5);
     assert.equal(a1Projs.pages, 3);
+    assert.equal(a1Orders.out.length, 1);
+    assert.equal(a1Payments.out.length, 1);
+    assert.equal(a1Users.out.length, 1);
     const a1Report = evaluateLegacyShareAudit({
       publicShares: a1Shares.out,
       projects: a1Projs.out,
+      orders: a1Orders.out,
+      payments: a1Payments.out,
+      users: a1Users.out,
       truncatedPublicShares: false,
       truncatedProjects: false,
+      truncatedOrders: false,
+      truncatedPayments: false,
+      truncatedUsers: false,
       pagesScannedPublicShares: a1Shares.pages,
       pagesScannedProjects: a1Projs.pages,
+      pagesScannedOrders: a1Orders.pages,
+      pagesScannedPayments: a1Payments.pages,
+      pagesScannedUsers: a1Users.pages,
     });
     assert.equal(a1Report.completionStatus, 'COMPLETE');
-    assert.equal(a1Report.totalCleanDocuments, 10);
+    assert.equal(a1Report.totalDocumentsInspected, 13);
+    assert.equal(a1Report.totalCleanDocuments, 13);
     assert.equal(a1Report.totalProblematicDocuments, 0);
-    pass('Super Admin cboydehradun@gmail.com paginated audit succeeded (3 pages/col, 10 clean docs)');
+    pass('Super Admin cboydehradun@gmail.com paginated audit succeeded across all 5 collections (13 clean docs)');
 
     const a2Shares = await assertSucceeds(getDocs(query(collection(admin2Db, 'publicShares'), limit(10))));
     const a2Projs = await assertSucceeds(getDocs(query(collection(admin2Db, 'surpriseProjects'), limit(10))));
+    const a2Orders = await assertSucceeds(getDocs(query(collection(admin2Db, 'orders'), limit(10))));
+    const a2Payments = await assertSucceeds(getDocs(query(collection(admin2Db, 'payments'), limit(10))));
+    const a2Users = await assertSucceeds(getDocs(query(collection(admin2Db, 'users'), limit(10))));
     assert.equal(a2Shares.size, 5);
     assert.equal(a2Projs.size, 5);
-    pass('Super Admin technochilde@gmail.com read-only list access succeeded on production rules');
+    assert.equal(a2Orders.size, 1);
+    assert.equal(a2Payments.size, 1);
+    assert.equal(a2Users.size, 1);
+    pass('Super Admin technochilde@gmail.com read-only list access succeeded on all 5 collections');
 
-    // 2. Unauthorized customer denied listing publicShares & full surpriseProjects
+    // 2. Unauthorized customer denied listing all 5 collections
     await assertFails(getDocs(query(collection(custDb, 'publicShares'), limit(10))));
     await assertFails(getDocs(query(collection(custDb, 'surpriseProjects'), limit(10))));
-    pass('Verified non-admin customer denied listing publicShares and all surpriseProjects');
+    await assertFails(getDocs(query(collection(custDb, 'orders'), limit(10))));
+    await assertFails(getDocs(query(collection(custDb, 'payments'), limit(10))));
+    await assertFails(getDocs(query(collection(custDb, 'users'), limit(10))));
+    pass('Verified non-admin customer denied listing all 5 collections');
 
     // 3. Unverified email spoof denied
     await assertFails(getDocs(query(collection(unverifiedAdminDb, 'publicShares'), limit(10))));
     await assertFails(getDocs(query(collection(unverifiedAdminDb, 'surpriseProjects'), limit(10))));
-    pass('Unverified admin email spoof denied listing publicShares and surpriseProjects');
+    await assertFails(getDocs(query(collection(unverifiedAdminDb, 'orders'), limit(10))));
+    await assertFails(getDocs(query(collection(unverifiedAdminDb, 'payments'), limit(10))));
+    await assertFails(getDocs(query(collection(unverifiedAdminDb, 'users'), limit(10))));
+    pass('Unverified admin email spoof denied listing all 5 collections');
 
     // 4. Unauthenticated user denied
     await assertFails(getDocs(query(collection(anonDb, 'publicShares'), limit(10))));
     await assertFails(getDocs(query(collection(anonDb, 'surpriseProjects'), limit(10))));
-    pass('Unauthenticated caller denied listing publicShares and surpriseProjects');
+    await assertFails(getDocs(query(collection(anonDb, 'orders'), limit(10))));
+    await assertFails(getDocs(query(collection(anonDb, 'payments'), limit(10))));
+    await assertFails(getDocs(query(collection(anonDb, 'users'), limit(10))));
+    pass('Unauthenticated caller denied listing all 5 collections');
 
     // 5. Confirm zero documents were added/removed/mutated
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const sCount = (await getDocs(collection(ctx.firestore(), 'publicShares'))).size;
       const pCount = (await getDocs(collection(ctx.firestore(), 'surpriseProjects'))).size;
+      const oCount = (await getDocs(collection(ctx.firestore(), 'orders'))).size;
+      const payCount = (await getDocs(collection(ctx.firestore(), 'payments'))).size;
+      const uCount = (await getDocs(collection(ctx.firestore(), 'users'))).size;
       assert.equal(sCount, 5);
       assert.equal(pCount, 5);
+      assert.equal(oCount, 1);
+      assert.equal(payCount, 1);
+      assert.equal(uCount, 1);
     });
-    pass('Zero Firestore mutations confirmed (5 publicShares, 5 surpriseProjects unchanged)');
+    pass('Zero Firestore mutations confirmed across all 5 collections');
   } finally {
     await testEnv.cleanup();
   }

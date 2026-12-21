@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/apiClient';
 import { signInWithGooglePopup } from '../services/firebaseClient';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   ADMIN_OWNER_EMAILS,
   AdminCloudStoreSnapshot,
@@ -2509,25 +2510,34 @@ export function SuperAdminDashboard() {
                           </h2>
                           {auditError ? (
                             <span className="px-2 py-0.5 rounded-md border border-rose-300 bg-rose-50 text-[11px] font-bold text-rose-800 uppercase">
-                              INCOMPLETE · ERROR
+                              C. INCOMPLETE · ERROR
                             </span>
                           ) : auditReport ? (
                             <span
                               className={`px-2 py-0.5 rounded-md border text-[11px] font-bold uppercase ${
-                                auditReport.completionStatus === 'COMPLETE'
+                                auditReport.classification === 'VERIFIED_EMPTY'
                                   ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                                  : 'border-amber-300 bg-amber-50 text-amber-900'
+                                  : auditReport.classification === 'LEGACY_DATA_FOUND'
+                                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                  : 'border-rose-300 bg-rose-50 text-rose-800'
                               }`}
                             >
-                              {auditReport.completionStatus}
+                              {auditReport.classification === 'VERIFIED_EMPTY'
+                                ? 'A. VERIFIED_EMPTY'
+                                : auditReport.classification === 'LEGACY_DATA_FOUND'
+                                ? 'B. LEGACY_DATA_FOUND'
+                                : 'C. INCOMPLETE'}
                             </span>
                           ) : null}
                         </div>
                         <p className="text-xs text-stone-600">
-                          Reads <code className="font-mono">publicShares</code> and{' '}
-                          <code className="font-mono">surpriseProjects</code> via your verified Google Admin session
+                          Reads <code className="font-mono">publicShares</code>,{' '}
+                          <code className="font-mono">surpriseProjects</code>,{' '}
+                          <code className="font-mono">orders</code>,{' '}
+                          <code className="font-mono">payments</code>, and{' '}
+                          <code className="font-mono">users</code> via your verified Google Admin session
                           (enforced by Firestore Security Rules). Zero writes, zero migrations, and no passwords, hashes,
-                          ciphertexts, or private content are displayed or logged.
+                          ciphertexts, emails, UTRs, or private content are displayed or logged.
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2548,14 +2558,36 @@ export function SuperAdminDashboard() {
                           <button
                             type="button"
                             onClick={async () => {
+                              const formatMap = (m: Record<string, number>) => {
+                                const entries = Object.entries(m);
+                                return entries.length > 0
+                                  ? entries.map(([k, v]) => `${k}=${v}`).join(', ')
+                                  : 'none';
+                              };
+                              const clsLabel =
+                                auditReport.classification === 'VERIFIED_EMPTY'
+                                  ? 'A. VERIFIED_EMPTY'
+                                  : auditReport.classification === 'LEGACY_DATA_FOUND'
+                                  ? 'B. LEGACY_DATA_FOUND'
+                                  : 'C. INCOMPLETE';
+                              const cappedSummaries = auditReport.recordSummaries.slice(0, 100);
                               const lines = [
-                                `LoveWish Read-Only Legacy Share Audit (${auditReport.ranAt})`,
+                                `LoveWish Read-Only Legacy Audit (${auditReport.ranAt})`,
+                                `PROJECT_ID: ${firebaseConfig.projectId}`,
+                                `DATABASE_ID: ${firebaseConfig.firestoreDatabaseId}`,
                                 `STATUS: ${auditReport.completionStatus}${auditReport.incompleteReason ? ` — ${auditReport.incompleteReason}` : ''}`,
+                                `CLASSIFICATION: ${clsLabel}`,
                                 `totalDocumentsInspected: ${auditReport.totalDocumentsInspected}`,
                                 `totalCleanDocuments: ${auditReport.totalCleanDocuments}`,
                                 `totalProblematicDocuments: ${auditReport.totalProblematicDocuments}`,
-                                `publicShares inspected: ${auditReport.totalPublicShares} (${auditReport.pagesScannedPublicShares} page(s)${auditReport.truncatedPublicShares ? ', truncated' : ''})`,
-                                `surpriseProjects inspected: ${auditReport.totalProjects} (${auditReport.pagesScannedProjects} page(s)${auditReport.truncatedProjects ? ', truncated' : ''})`,
+                                `publicShares: ${auditReport.totalPublicShares} (${auditReport.pagesScannedPublicShares}p${auditReport.truncatedPublicShares ? ', truncated' : ''})`,
+                                `surpriseProjects: ${auditReport.totalProjects} (${auditReport.pagesScannedProjects}p${auditReport.truncatedProjects ? ', truncated' : ''})`,
+                                `orders: ${auditReport.totalOrders} (${auditReport.pagesScannedOrders}p${auditReport.truncatedOrders ? ', truncated' : ''}) | status: ${formatMap(auditReport.ordersByStatus)}`,
+                                `  approved: ${auditReport.approvedOrdersCount} | projectRefs: ${auditReport.ordersWithProjectRefCount} | shareRefs: ${auditReport.ordersWithShareRefCount} | approvedMissingProjectOrShare: ${auditReport.ordersMissingProjectOrShareCount} | orderUserMismatches: ${auditReport.orderUserMismatchCount}`,
+                                `payments: ${auditReport.totalPayments} (${auditReport.pagesScannedPayments}p${auditReport.truncatedPayments ? ', truncated' : ''}) | status: ${formatMap(auditReport.paymentsByStatus)}`,
+                                `  proofMarkers: ${auditReport.paymentsWithProofRefCount} | legacyNonMarkerProofs: ${auditReport.paymentsWithLegacyProofCount} | unexpectedProjectOrShareRefs: ${auditReport.paymentsWithProjectOrShareRefCount} | paymentOrderMismatches: ${auditReport.paymentOrderMismatchCount} | paymentUserMismatches: ${auditReport.paymentUserMismatchCount}`,
+                                `users: ${auditReport.totalUsers} (${auditReport.pagesScannedUsers}p${auditReport.truncatedUsers ? ', truncated' : ''}) | status: ${formatMap(auditReport.usersByStatus)}`,
+                                `  withOrders: ${auditReport.usersWithOrdersCount} | unexpectedProjectOrShareRefs: ${auditReport.usersWithProjectOrShareRefCount} | nonCustomerRoleCount: ${auditReport.usersWithNonCustomerRoleCount}`,
                                 `activeProjects: ${auditReport.activeProjectsCount}, unlockedShares: ${auditReport.unlockedSharesCount}, lockedShares: ${auditReport.lockedSharesCount}`,
                                 `A_legacyHash: ${auditReport.legacyHashCount}`,
                                 `B_lockedMissingPayload: ${auditReport.lockedMissingPayloadCount}`,
@@ -2565,7 +2597,17 @@ export function SuperAdminDashboard() {
                                 `brokenReferences: ${auditReport.brokenReferenceCount}`,
                                 `compatIssues: ${auditReport.compatibilityIssueCount}`,
                                 `needsFutureMigrationDocs: ${auditReport.migrationNeededCount}`,
-                                'Findings (ID & issue category only — no values):',
+                                'Record IDs & Sanitized Status (no names/emails/phones/UTRs/URLs):',
+                                ...(cappedSummaries.length === 0
+                                  ? ['- None']
+                                  : cappedSummaries.map(
+                                      (r) =>
+                                        `- [${r.collection}] ${r.docId} | status=${r.status}${r.flags.length ? ` | flags=${r.flags.join(',')}` : ''}`
+                                    )),
+                                ...(auditReport.recordSummaries.length > cappedSummaries.length
+                                  ? [`- ... (${auditReport.recordSummaries.length - cappedSummaries.length} more omitted)`]
+                                  : []),
+                                'Findings (ID & issue category only — no private values):',
                                 ...(auditReport.findings.length === 0
                                   ? ['- None']
                                   : auditReport.findings.map(
@@ -2618,8 +2660,11 @@ export function SuperAdminDashboard() {
                     {!isFirebaseVerifiedAdmin() && (
                       <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
                         Connect verified Google Admin ({ADMIN_OWNER_EMAILS.join(' or ')}) above to read live{' '}
-                        <code className="font-mono">publicShares</code> and{' '}
-                        <code className="font-mono">surpriseProjects</code> collections.
+                        <code className="font-mono">publicShares</code>,{' '}
+                        <code className="font-mono">surpriseProjects</code>,{' '}
+                        <code className="font-mono">orders</code>,{' '}
+                        <code className="font-mono">payments</code>, and{' '}
+                        <code className="font-mono">users</code> collections.
                       </div>
                     )}
 
@@ -2644,7 +2689,7 @@ export function SuperAdminDashboard() {
                               {auditReport.totalDocumentsInspected}
                             </div>
                             <div className="text-[11px] text-stone-500 mt-0.5">
-                              {auditReport.totalPublicShares} shares · {auditReport.totalProjects} projects
+                              {auditReport.totalPublicShares}s · {auditReport.totalProjects}p · {auditReport.totalOrders}o · {auditReport.totalPayments}pay · {auditReport.totalUsers}u
                             </div>
                           </div>
                           <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
@@ -2690,6 +2735,51 @@ export function SuperAdminDashboard() {
                             </div>
                             <div className="text-[11px] text-stone-500 mt-0.5">
                               Compat: {auditReport.compatibilityIssueCount} · {auditReport.pagesScannedPublicShares}/{auditReport.pagesScannedProjects}p
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                          <div className="rounded-xl border border-stone-200 bg-white p-3 space-y-1">
+                            <div className="text-stone-500 font-medium">orders (counts &amp; refs only)</div>
+                            <div className="text-base font-bold text-stone-950 tabular-nums">
+                              {auditReport.totalOrders}{' '}
+                              <span className="text-xs font-normal text-stone-500">
+                                ({auditReport.pagesScannedOrders}p{auditReport.truncatedOrders ? ', truncated' : ''})
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-stone-600 leading-relaxed">
+                              Approved: {auditReport.approvedOrdersCount} · Missing proj/share: {auditReport.ordersMissingProjectOrShareCount}
+                              <br />
+                              Proj refs: {auditReport.ordersWithProjectRefCount} · Share refs: {auditReport.ordersWithShareRefCount} · Owner mismatches: {auditReport.orderUserMismatchCount}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-stone-200 bg-white p-3 space-y-1">
+                            <div className="text-stone-500 font-medium">payments (counts &amp; refs only)</div>
+                            <div className="text-base font-bold text-stone-950 tabular-nums">
+                              {auditReport.totalPayments}{' '}
+                              <span className="text-xs font-normal text-stone-500">
+                                ({auditReport.pagesScannedPayments}p{auditReport.truncatedPayments ? ', truncated' : ''})
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-stone-600 leading-relaxed">
+                              Proof markers: {auditReport.paymentsWithProofRefCount} · Legacy proof format: {auditReport.paymentsWithLegacyProofCount}
+                              <br />
+                              Order mismatches: {auditReport.paymentOrderMismatchCount} · User mismatches: {auditReport.paymentUserMismatchCount}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-stone-200 bg-white p-3 space-y-1">
+                            <div className="text-stone-500 font-medium">users (counts &amp; refs only)</div>
+                            <div className="text-base font-bold text-stone-950 tabular-nums">
+                              {auditReport.totalUsers}{' '}
+                              <span className="text-xs font-normal text-stone-500">
+                                ({auditReport.pagesScannedUsers}p{auditReport.truncatedUsers ? ', truncated' : ''})
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-stone-600 leading-relaxed">
+                              With orders: {auditReport.usersWithOrdersCount} · Non-customer role: {auditReport.usersWithNonCustomerRoleCount}
+                              <br />
+                              Unexpected proj/share refs: {auditReport.usersWithProjectOrShareRefCount}
                             </div>
                           </div>
                         </div>

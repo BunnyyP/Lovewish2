@@ -1,0 +1,682 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  Share2,
+  Check,
+  Wand2,
+  X,
+} from 'lucide-react';
+import { ThemeType } from '../../types';
+import { sound } from '../../utils/audio';
+import {
+  CinematicTransitionStyle,
+  buildSceneMotionSpec,
+  getCinematicTransitionPreset,
+} from './cinematicTransitions';
+import { useCinematicBodyLock, useDocumentHidden } from './useCinematicBodyLock';
+
+export interface CinematicStoryScene {
+  id: string;
+  label: string;
+  title?: string;
+  /** Optional scene-specific transition override */
+  transitionStyle?: CinematicTransitionStyle;
+  /** Content is mounted ONLY when this scene is active (prevents hidden animation waste) */
+  render: (ctx: {
+    isActive: boolean;
+    goNext: () => void;
+    goPrev: () => void;
+    goToScene: (sceneId: string) => void;
+    replay: () => void;
+    isDocumentHidden: boolean;
+  }) => React.ReactNode;
+}
+
+export interface CinematicStoryStageChromeTone {
+  isDark: boolean;
+  surfaceClass: string;
+  borderClass: string;
+  titleClass: string;
+  mutedClass: string;
+  progressFillClass: string;
+  primaryBtnClass: string;
+  secondaryBtnClass: string;
+  dotActiveClass: string;
+  dotIdleClass: string;
+}
+
+interface CinematicStoryStageProps {
+  theme: ThemeType;
+  scenes: CinematicStoryScene[];
+  /** Controlled active scene ID (optional) */
+  activeSceneId?: string;
+  /** Controlled scene change callback (optional) */
+  onSceneChange?: (sceneId: string, direction: 1 | -1) => void;
+  /** Initial scene ID when uncontrolled */
+  initialSceneId?: string;
+  /** Short header title shown in compact story bar */
+  storyTitle?: string;
+  /** Tone styling matching the current theme identity */
+  chromeTone: CinematicStoryStageChromeTone;
+  /** Optional override transition style for all scenes */
+  transitionStyle?: CinematicTransitionStyle;
+  /** Replay callback (e.g., seal envelope again or jump to scene 0) */
+  onReplay?: () => void;
+  replayLabel?: string;
+  /** Share callback rendered on compact top bar & finale */
+  onShare?: () => void;
+  shareCopied?: boolean;
+  /** Customize callback for owner/demo preview */
+  onOpenCustomizer?: () => void;
+  /** Close/Exit callback (optional, e.g. back to studio) */
+  onClose?: () => void;
+  closeLabel?: string;
+  /** Compact banner rendered above top bar (e.g., owner preview strip) */
+  topBanner?: React.ReactNode;
+  /** Disable window history pushState (e.g. inside customizer embedded preview) */
+  disableHistorySync?: boolean;
+  /** URL query parameter name used for logical back-button sync */
+  historyParam?: string;
+  /** When true, fills parent container instead of fixed full viewport & body lock */
+  embedded?: boolean;
+  /** Enable keyboard ArrowLeft/ArrowRight navigation */
+  enableKeyboard?: boolean;
+  /** Enable touch swipe navigation (safely ignores interactive controls & albums) */
+  enableSwipe?: boolean;
+  /** Play subtle sound effects on manual transitions */
+  enableSfx?: boolean;
+  /** Optional ambient backdrop layers rendered inside stage */
+  backdrop?: React.ReactNode;
+  /** Extra right-hand header controls (e.g., Effects toggle) */
+  headerActions?: React.ReactNode;
+  /** Optional persistent mini player or floating slot (kept clear of bottom nav) */
+  bottomAccessory?: React.ReactNode;
+  /** Extra bottom-left clearance so owner customize / audio button never overlaps */
+  reserveAudioCorner?: boolean;
+  /** Custom footer action buttons for the final scene */
+  finaleActions?: React.ReactNode;
+  /** Optional scene-change audio callback */
+  onBeforeExit?: () => void;
+  /** Lock document scrolling when active (defaults to !embedded) */
+  lockBodyScroll?: boolean;
+  /** Test/accessibility ID */
+  ariaLabel?: string;
+}
+
+const INTERACTIVE_SWIPE_IGNORE_SELECTOR = [
+  'button',
+  'a',
+  'input',
+  'textarea',
+  'select',
+  'option',
+  'label',
+  'iframe',
+  'video',
+  'audio',
+  'canvas',
+  '[contenteditable="true"]',
+  '[role="slider"]',
+  '[role="dialog"]',
+  '[data-story-no-swipe]',
+  '.lovebook-root',
+  '.lovebook-stage',
+  '.no-story-swipe',
+].join(',');
+
+function shouldIgnoreSwipeTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target.closest(INTERACTIVE_SWIPE_IGNORE_SELECTOR)) return true;
+
+  // Also ignore swipe gestures starting inside horizontally scrollable tracks (filmstrips, navs)
+  let node: Element | null = target;
+  while (node && node !== document.body) {
+    if (node instanceof HTMLElement) {
+      const style = window.getComputedStyle(node);
+      const overflowX = style.overflowX;
+      if (
+        (overflowX === 'auto' || overflowX === 'scroll') &&
+        node.scrollWidth > node.clientWidth + 6
+      ) {
+        return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
+export function CinematicStoryStage({
+  theme,
+  scenes,
+  activeSceneId: controlledSceneId,
+  onSceneChange,
+  initialSceneId,
+  storyTitle,
+  chromeTone,
+  transitionStyle,
+  onReplay,
+  replayLabel = 'Replay',
+  onShare,
+  shareCopied = false,
+  onOpenCustomizer,
+  onClose,
+  closeLabel = 'Exit',
+  topBanner,
+  disableHistorySync = false,
+  historyParam = 'scene',
+  embedded = false,
+  enableKeyboard = true,
+  enableSwipe = true,
+  enableSfx = true,
+  backdrop,
+  headerActions,
+  bottomAccessory,
+  reserveAudioCorner = true,
+  finaleActions,
+  lockBodyScroll,
+  ariaLabel = 'Interactive greeting story',
+}: CinematicStoryStageProps) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+  const isDocumentHidden = useDocumentHidden();
+  const shouldLockScroll = lockBodyScroll ?? !embedded;
+  useCinematicBodyLock(shouldLockScroll);
+
+  const readInitialScene = (): string => {
+    if (controlledSceneId && scenes.some((s) => s.id === controlledSceneId)) {
+      return controlledSceneId;
+    }
+    if (!disableHistorySync && typeof window !== 'undefined') {
+      const fromUrl = new URLSearchParams(window.location.search).get(historyParam);
+      if (fromUrl && scenes.some((s) => s.id === fromUrl)) {
+        return fromUrl;
+      }
+    }
+    if (initialSceneId && scenes.some((s) => s.id === initialSceneId)) {
+      return initialSceneId;
+    }
+    return scenes[0]?.id || 'scene-0';
+  };
+
+  const [internalSceneId, setInternalSceneId] = useState<string>(readInitialScene);
+  const [direction, setDirection] = useState<1 | -1>(1);
+  const [isLocked, setIsLocked] = useState(false);
+  const [veilKey, setVeilKey] = useState(0);
+  const [showVeil, setShowVeil] = useState(false);
+
+  const lockTimerRef = useRef<number | null>(null);
+  const veilTimerRef = useRef<number | null>(null);
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; ignored: boolean } | null>(null);
+  const scenesRef = useRef(scenes);
+  scenesRef.current = scenes;
+
+  const activeId = useMemo(() => {
+    const candidate = controlledSceneId ?? internalSceneId;
+    if (scenes.some((s) => s.id === candidate)) return candidate;
+    return scenes[0]?.id || 'scene-0';
+  }, [controlledSceneId, internalSceneId, scenes]);
+
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+
+  const currentIdx = Math.max(
+    0,
+    scenes.findIndex((s) => s.id === activeId)
+  );
+  const activeScene = scenes[currentIdx] || scenes[0];
+  const isFirst = currentIdx === 0;
+  const isLast = currentIdx >= scenes.length - 1;
+  const progressPct = scenes.length > 0 ? ((currentIdx + 1) / scenes.length) * 100 : 100;
+
+  const preset = useMemo(
+    () => getCinematicTransitionPreset(theme, activeScene?.transitionStyle ?? transitionStyle),
+    [theme, activeScene?.transitionStyle, transitionStyle]
+  );
+
+  const motionSpec = useMemo(
+    () => buildSceneMotionSpec(preset, direction, prefersReducedMotion),
+    [preset, direction, prefersReducedMotion]
+  );
+
+  // Clean up any active transition timers on unmount
+  useEffect(() => {
+    return () => {
+      if (lockTimerRef.current) window.clearTimeout(lockTimerRef.current);
+      if (veilTimerRef.current) window.clearTimeout(veilTimerRef.current);
+    };
+  }, []);
+
+  // Reset internal scene scroll position whenever active scene changes
+  useEffect(() => {
+    if (scrollViewportRef.current) {
+      scrollViewportRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [activeId]);
+
+  const navigateScene = useCallback(
+    (targetId: string, opts?: { fromHistory?: boolean; forcedDir?: 1 | -1; silent?: boolean }) => {
+      if (isLocked && !opts?.fromHistory) return;
+      const list = scenesRef.current;
+      const nextIdx = list.findIndex((s) => s.id === targetId);
+      if (nextIdx === -1) return;
+      const prevIdx = list.findIndex((s) => s.id === activeIdRef.current);
+      if (nextIdx === prevIdx) return;
+
+      const dir: 1 | -1 = opts?.forcedDir ?? (nextIdx >= prevIdx ? 1 : -1);
+      setDirection(dir);
+
+      const targetPreset = getCinematicTransitionPreset(
+        theme,
+        list[nextIdx]?.transitionStyle ?? transitionStyle
+      );
+
+      if (!opts?.silent && enableSfx) {
+        if (targetPreset.sfx === 'chime') sound.playSparkleChime();
+        else if (targetPreset.sfx === 'page') sound.playPageTurn();
+        else if (targetPreset.sfx === 'petal') sound.playPetalRustle();
+        else sound.playPop();
+      }
+
+      if (!prefersReducedMotion) {
+        setShowVeil(true);
+        setVeilKey((k) => k + 1);
+        if (veilTimerRef.current) window.clearTimeout(veilTimerRef.current);
+        veilTimerRef.current = window.setTimeout(() => setShowVeil(false), targetPreset.lockMs);
+      }
+
+      setIsLocked(true);
+      if (lockTimerRef.current) window.clearTimeout(lockTimerRef.current);
+      lockTimerRef.current = window.setTimeout(
+        () => setIsLocked(false),
+        prefersReducedMotion ? 160 : Math.min(targetPreset.lockMs, 520)
+      );
+
+      if (controlledSceneId === undefined) {
+        setInternalSceneId(targetId);
+      }
+      onSceneChange?.(targetId, dir);
+
+      if (!disableHistorySync && !opts?.fromHistory && typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get(historyParam) !== targetId) {
+          params.set(historyParam, targetId);
+          const nextUrl = `${window.location.pathname}?${params.toString()}${window.location.hash || ''}`;
+          window.history.pushState({ lovewishSceneId: targetId, historyParam }, '', nextUrl);
+        }
+      }
+    },
+    [
+      isLocked,
+      theme,
+      transitionStyle,
+      enableSfx,
+      prefersReducedMotion,
+      controlledSceneId,
+      onSceneChange,
+      disableHistorySync,
+      historyParam,
+    ]
+  );
+
+  const goNext = useCallback(() => {
+    const list = scenesRef.current;
+    const idx = list.findIndex((s) => s.id === activeIdRef.current);
+    if (idx >= 0 && idx < list.length - 1) {
+      navigateScene(list[idx + 1].id, { forcedDir: 1 });
+    }
+  }, [navigateScene]);
+
+  const goPrev = useCallback(() => {
+    const list = scenesRef.current;
+    const idx = list.findIndex((s) => s.id === activeIdRef.current);
+    if (idx > 0) {
+      navigateScene(list[idx - 1].id, { forcedDir: -1 });
+    }
+  }, [navigateScene]);
+
+  const handleReplay = useCallback(() => {
+    if (onReplay) {
+      onReplay();
+      return;
+    }
+    const first = scenesRef.current[0];
+    if (first) {
+      navigateScene(first.id, { forcedDir: -1 });
+    }
+  }, [onReplay, navigateScene]);
+
+  // Browser back/forward button integration (when history sync enabled)
+  useEffect(() => {
+    if (disableHistorySync || typeof window === 'undefined') return;
+    const onPopState = (e: PopStateEvent) => {
+      const list = scenesRef.current;
+      const stateScene = e.state?.lovewishSceneId as string | undefined;
+      const queryScene = new URLSearchParams(window.location.search).get(historyParam);
+      const target = stateScene || queryScene;
+      if (target && list.some((s) => s.id === target)) {
+        navigateScene(target, { fromHistory: true, silent: true });
+      } else if (list[0]) {
+        navigateScene(list[0].id, { fromHistory: true, silent: true, forcedDir: -1 });
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [disableHistorySync, historyParam, navigateScene]);
+
+  // Desktop keyboard navigation
+  useEffect(() => {
+    if (!enableKeyboard || typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          target.closest('[role="dialog"]'))
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowRight' || (e.key === 'PageDown' && !e.shiftKey)) {
+        if (!isLast) {
+          e.preventDefault();
+          goNext();
+        }
+      } else if (e.key === 'ArrowLeft' || (e.key === 'PageUp' && !e.shiftKey)) {
+        if (!isFirst) {
+          e.preventDefault();
+          goPrev();
+        }
+      } else if (e.key === 'Escape' && onClose) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [enableKeyboard, isFirst, isLast, goNext, goPrev, onClose]);
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!enableSwipe || e.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    touchStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      ignored: shouldIgnoreSwipeTarget(e.target),
+    };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!enableSwipe || !start || start.ignored || e.changedTouches.length !== 1) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    // Require clear horizontal intent so vertical scrolling inside dense cards never triggers scene jumps
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.45) return;
+    if (dx < 0 && !isLast) {
+      goNext();
+    } else if (dx > 0 && !isFirst) {
+      goPrev();
+    }
+  };
+
+  if (!activeScene) return null;
+
+  return (
+    <section
+      aria-label={ariaLabel}
+      data-story-stage="true"
+      data-story-theme={theme}
+      data-story-scene={activeScene.id}
+      data-story-transition={preset.style}
+      data-tab-hidden={isDocumentHidden ? 'true' : 'false'}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className={`${
+        embedded ? 'relative h-full min-h-[540px]' : 'fixed inset-0 h-[100dvh]'
+      } w-full overflow-hidden flex flex-col z-20 ${chromeTone.surfaceClass}`}
+      style={{
+        perspective: '1200px',
+      }}
+    >
+      {/* Optional theme ambient backdrop */}
+      {backdrop}
+
+      {/* Brief compositor-only cinematic veil pulse during scene change */}
+      <AnimatePresence>
+        {showVeil && !prefersReducedMotion && (
+          <motion.div
+            key={`veil-${veilKey}`}
+            aria-hidden="true"
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: [0, 0.85, 0], scale: [0.96, 1.03, 1.06] }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: preset.durationSec, ease: 'easeOut' }}
+            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
+            style={{ background: preset.veilGradient }}
+          >
+            {preset.veilGlyph && (
+              <span
+                className={`text-4xl sm:text-5xl opacity-45 select-none ${
+                  chromeTone.isDark ? 'text-amber-200' : 'text-rose-500'
+                }`}
+              >
+                {preset.veilGlyph}
+              </span>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Optional compact owner preview / studio banner */}
+      {topBanner && <div className="relative z-40 shrink-0">{topBanner}</div>}
+
+      {/* Minimal Universal Story Header (<= 10% mobile height, safe-area aware) */}
+      <header
+        className={`relative z-30 shrink-0 backdrop-blur-md border-b ${chromeTone.borderClass}`}
+        style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+      >
+        <div className="h-12 sm:h-14 max-w-6xl mx-auto px-3 sm:px-5 flex items-center justify-between gap-2">
+          {/* Left: Story Title / Exit */}
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={closeLabel}
+                className={`inline-flex items-center justify-center w-9 h-9 min-w-[36px] min-h-[36px] rounded-full cursor-pointer transition-colors shrink-0 ${chromeTone.secondaryBtnClass}`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+            <div className="min-w-0">
+              {storyTitle && (
+                <div className={`text-xs sm:text-sm font-semibold truncate ${chromeTone.titleClass}`}>
+                  {storyTitle}
+                </div>
+              )}
+              <div className={`text-[11px] font-medium truncate tabular-nums ${chromeTone.mutedClass}`}>
+                {currentIdx + 1} / {scenes.length}
+                {activeScene.title ? ` · ${activeScene.title}` : ` · ${activeScene.label}`}
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Compact Actions (<= 3 concise icons/labels) */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {headerActions}
+            {onShare && (
+              <button
+                type="button"
+                onClick={onShare}
+                aria-label={shareCopied ? 'Link copied' : 'Share surprise'}
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] min-w-[38px] rounded-full text-xs font-semibold cursor-pointer transition-all shrink-0 ${chromeTone.secondaryBtnClass}`}
+              >
+                {shareCopied ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                ) : (
+                  <Share2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden sm:inline">{shareCopied ? 'Copied' : 'Share'}</span>
+              </button>
+            )}
+            {onOpenCustomizer && (
+              <button
+                type="button"
+                onClick={onOpenCustomizer}
+                aria-label="Customize surprise"
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] min-w-[38px] rounded-full text-xs font-semibold cursor-pointer transition-all shrink-0 ${chromeTone.primaryBtnClass}`}
+              >
+                <Wand2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Edit</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Hairline Cinematic Progress Rail */}
+        <div className="h-[2.5px] w-full bg-current/10 overflow-hidden" aria-hidden="true">
+          <div
+            className={`h-full transition-all duration-500 ease-out ${chromeTone.progressFillClass}`}
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      </header>
+
+      {/* Main Single-Scene Viewport (contained vertical safety scroll; zero outer webpage scroll) */}
+      <div
+        ref={scrollViewportRef}
+        className="relative z-20 flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-contain scroll-smooth"
+      >
+        <div className="min-h-full w-full flex flex-col justify-center py-4 sm:py-6 px-0">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activeScene.id}
+              initial={motionSpec.initial}
+              animate={motionSpec.animate}
+              exit={motionSpec.exit}
+              transition={motionSpec.transition}
+              className="w-full will-change-transform"
+              style={{ transformStyle: 'preserve-3d' }}
+            >
+              {activeScene.render({
+                isActive: true,
+                goNext,
+                goPrev,
+                goToScene: (id) => navigateScene(id),
+                replay: handleReplay,
+                isDocumentHidden,
+              })}
+
+              {/* Finale Actions appended cleanly inside the last scene */}
+              {isLast && finaleActions && (
+                <div className="max-w-3xl mx-auto px-4 pt-6 pb-2">{finaleActions}</div>
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      </div>
+
+      {/* Optional compact floating accessory (e.g., Mini vinyl bar) */}
+      {bottomAccessory && (
+        <div className="relative z-30 shrink-0 px-3 pt-1">{bottomAccessory}</div>
+      )}
+
+      {/* Minimal Bottom Story Navigation Bar (safe-area aware, 44px touch targets) */}
+      <footer
+        className={`relative z-30 shrink-0 backdrop-blur-md border-t ${chromeTone.borderClass}`}
+        style={{
+          paddingBottom: embedded ? '0px' : 'env(safe-area-inset-bottom, 0px)',
+        }}
+      >
+        <div
+          className={`max-w-5xl mx-auto px-3 sm:px-5 py-2 flex items-center justify-between gap-2 ${
+            reserveAudioCorner ? 'pr-16 sm:pr-20' : ''
+          }`}
+        >
+          {/* Previous Button */}
+          <button
+            type="button"
+            disabled={isFirst || isLocked}
+            onClick={goPrev}
+            aria-label="Previous scene"
+            className={`inline-flex items-center justify-center gap-1 px-3 sm:px-4 min-h-[44px] min-w-[44px] rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer disabled:opacity-30 disabled:cursor-default shrink-0 ${chromeTone.secondaryBtnClass}`}
+          >
+            <ChevronLeft className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Previous</span>
+          </button>
+
+          {/* Subtle Scene Dots / Step Indicator */}
+          <div
+            className="flex items-center justify-center gap-1 overflow-x-auto no-scrollbar max-w-[190px] sm:max-w-[380px] py-1"
+            role="tablist"
+            aria-label="Story scenes"
+          >
+            {scenes.map((scene, idx) => {
+              const active = idx === currentIdx;
+              const visited = idx < currentIdx;
+              return (
+                <button
+                  key={scene.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-label={`${idx + 1}. ${scene.label}`}
+                  title={`${idx + 1}. ${scene.label}`}
+                  disabled={isLocked}
+                  onClick={() => navigateScene(scene.id)}
+                  className="py-2 px-0.5 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded-full shrink-0"
+                >
+                  <span
+                    className={`block h-1.5 rounded-full transition-all duration-300 ${
+                      active
+                        ? `w-5 sm:w-6 ${chromeTone.dotActiveClass}`
+                        : visited
+                          ? `w-2 opacity-75 ${chromeTone.dotActiveClass}`
+                          : `w-1.5 ${chromeTone.dotIdleClass}`
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Primary Next / Replay Action */}
+          {!isLast ? (
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={goNext}
+              aria-label={`Next: ${scenes[currentIdx + 1]?.label || 'Continue'}`}
+              className={`inline-flex items-center justify-center gap-1 px-3.5 sm:px-5 min-h-[44px] rounded-full text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-60 shrink-0 ${chromeTone.primaryBtnClass}`}
+            >
+              <span>Next</span>
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={handleReplay}
+              aria-label={replayLabel}
+              className={`inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-5 min-h-[44px] rounded-full text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] shrink-0 ${chromeTone.primaryBtnClass}`}
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>{replayLabel}</span>
+            </button>
+          )}
+        </div>
+      </footer>
+    </section>
+  );
+}

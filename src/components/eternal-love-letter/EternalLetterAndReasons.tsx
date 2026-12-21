@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Feather, Flower2, Heart, Sparkles, Type } fr
 import { LoveReason, ReasonsDisplayStyle, SurpriseConfig } from '../../types';
 import { getLetterFontClass, getPaperToneClasses } from './loveLetterHelpers';
 import { sound } from '../../utils/audio';
+import { PaginatedMessageView } from '../cinematic/PaginatedMessageView';
 
 interface EternalLetterSectionProps {
   config: SurpriseConfig;
@@ -37,7 +38,6 @@ export function EternalLetterSection({ config }: EternalLetterSectionProps) {
   }, [animateTypewriter, typedCount, fullBody]);
 
   const visibleText = animateTypewriter ? fullBody.slice(0, typedCount) : fullBody;
-  const paragraphs = visibleText.split('\n').filter((line, idx, arr) => line.trim() !== '' || (idx > 0 && arr[idx - 1].trim() !== ''));
 
   return (
     <section id="ell-letter" className="py-12 sm:py-16 px-4 scroll-mt-24">
@@ -105,17 +105,16 @@ export function EternalLetterSection({ config }: EternalLetterSectionProps) {
             </h3>
           )}
 
-          {/* Wrapped Prose Body */}
-          <div className={`relative z-10 ${fontClass} text-lg sm:text-[21px] leading-[1.85] text-[#3A231B] max-w-[68ch] space-y-4 break-words`}>
-            {paragraphs.map((para, i) =>
-              para.trim() ? (
-                <p key={i} className="whitespace-pre-line">
-                  {para}
-                </p>
-              ) : (
-                <div key={i} className="h-2" />
-              )
-            )}
+          {/* Wrapped Prose Body (Auto-paginated for long letters) */}
+          <div className="relative z-10 max-w-[68ch]">
+            <PaginatedMessageView
+              text={visibleText}
+              isDarkSurface={false}
+              showCaret={animateTypewriter && typedCount < fullBody.length}
+              bodyClassName={`${fontClass} text-lg sm:text-[21px] leading-[1.82] text-[#3A231B]`}
+              accentDotClassName="bg-[#881337]"
+              controlClassName="inline-flex items-center gap-1 px-3.5 py-2 rounded-full border border-[#DFC9A6] bg-[#FFFDF9] hover:bg-[#FAF2E6] text-xs font-semibold text-[#5B0E24] min-h-[44px] cursor-pointer disabled:opacity-35 disabled:cursor-default transition-colors"
+            />
           </div>
 
           {/* Ornamental Heart Divider & Sender Signature */}

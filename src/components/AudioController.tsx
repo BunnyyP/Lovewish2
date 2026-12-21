@@ -8,9 +8,17 @@ import { getThemeStyles } from '../utils/themeStyles';
 
 interface AudioControllerProps {
   config?: BirthdayConfig;
+  /** Compact inline icon toggle suited for minimal cinematic story headers */
+  compact?: boolean;
+  /** Optional positioning override when rendered floating above story nav bars */
+  placementClassName?: string;
 }
 
-export function AudioController({ config }: AudioControllerProps) {
+export function AudioController({
+  config,
+  compact = false,
+  placementClassName,
+}: AudioControllerProps) {
   const [isPlaying, setIsPlaying] = useState(() => sound.getIsPlaying());
   const [youtubeLoaded, setYoutubeLoaded] = useState(false);
   const youtubePlayerRef = useRef<HTMLIFrameElement | null>(null);
@@ -141,8 +149,53 @@ export function AudioController({ config }: AudioControllerProps) {
     return isPlaying ? 'Birthday Melody Playing' : 'Play Birthday Song';
   };
 
+  if (compact) {
+    return (
+      <>
+        {isYouTube && youtubeId && (
+          <div className="fixed -bottom-96 -right-96 w-64 h-36 opacity-0 pointer-events-none z-[-50] overflow-hidden">
+            <iframe
+              ref={youtubePlayerRef}
+              src={`https://www.youtube.com/embed/${youtubeId}?enablejsapi=1&version=3&autoplay=1&controls=0&loop=${config?.bgMusicLoop !== false ? 1 : 0}&playlist=${youtubeId}&start=${config?.bgMusicStartTime || 0}${config?.bgMusicEndTime && config.bgMusicEndTime > (config.bgMusicStartTime || 0) ? `&end=${config.bgMusicEndTime}` : ''}&playsinline=1`}
+              title="Background Music Player"
+              allow="autoplay; encrypted-media; fullscreen"
+              onLoad={() => setYoutubeLoaded(true)}
+              className="w-full h-full"
+            />
+          </div>
+        )}
+        <button
+          id="bg-music-toggle-btn"
+          type="button"
+          onClick={toggleMusic}
+          title={isPlaying ? 'Pause music' : 'Play music'}
+          aria-label={isPlaying ? 'Pause background music' : 'Play background music'}
+          className={`inline-flex items-center justify-center gap-1.5 min-w-[38px] min-h-[38px] px-2.5 rounded-full backdrop-blur-md border transition-all cursor-pointer shrink-0 ${
+            isPlaying
+              ? 'bg-rose-600/90 text-white border-rose-300/60 shadow-sm'
+              : 'bg-stone-900/75 text-stone-200 border-white/20 hover:bg-stone-800'
+          }`}
+        >
+          {isPlaying ? (
+            <Volume2 className="w-4 h-4 shrink-0" />
+          ) : (
+            <VolumeX className="w-4 h-4 shrink-0" />
+          )}
+          <span className="hidden sm:inline text-xs font-semibold">
+            {isPlaying ? 'Sound On' : 'Sound Off'}
+          </span>
+        </button>
+      </>
+    );
+  }
+
   return (
-    <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 flex items-center gap-1.5 sm:gap-2">
+    <div
+      className={
+        placementClassName ||
+        'fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 flex items-center gap-1.5 sm:gap-2'
+      }
+    >
       {/* Background YouTube Audio Player with active dimensions so browsers don't throttle audio */}
       {isYouTube && youtubeId && (
         <div className="fixed -bottom-96 -right-96 w-64 h-36 opacity-0 pointer-events-none z-[-50] overflow-hidden">

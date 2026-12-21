@@ -5,6 +5,7 @@ import { BirthdayConfig, LetterFontStyle } from '../types';
 import { sound } from '../utils/audio';
 import { fireHeartConfetti } from '../utils/confetti';
 import { getThemeStyles } from '../utils/themeStyles';
+import { PaginatedMessageView } from './cinematic/PaginatedMessageView';
 
 interface BirthdayHeroProps {
   config: BirthdayConfig;
@@ -267,12 +268,13 @@ export function BirthdayHero({
                     {config.loveLetterTitle}
                   </h3>
 
-                  <div className={`${LETTER_FONT_CLASS_MAP[letterFontStyle]} ${themeStyles.letterBodyColor} leading-relaxed whitespace-pre-line font-medium`}>
-                    {renderedLetterBody}
-                    {typewriterEnabled && typedLength < config.loveLetterBody.length && (
-                      <span className="inline-block w-0.5 h-5 bg-rose-500 ml-0.5 animate-pulse align-middle" />
-                    )}
-                  </div>
+                  <PaginatedMessageView
+                    text={renderedLetterBody}
+                    isDarkSurface={themeStyles.isDark}
+                    showCaret={typewriterEnabled && typedLength < config.loveLetterBody.length}
+                    bodyClassName={`${LETTER_FONT_CLASS_MAP[letterFontStyle]} ${themeStyles.letterBodyColor} leading-relaxed font-medium`}
+                    accentDotClassName={themeStyles.isDark ? 'bg-amber-300' : 'bg-rose-500'}
+                  />
 
                   {typewriterEnabled && typedLength < config.loveLetterBody.length && (
                     <button

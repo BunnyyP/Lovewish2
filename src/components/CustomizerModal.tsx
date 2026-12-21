@@ -1236,6 +1236,7 @@ export function CustomizerModal({
                   config={formData}
                   readOnlyRecipient={false}
                   disableHistorySync={true}
+                  embedded={true}
                   topBannerLabel={
                     previewMode === 'mobile'
                       ? 'Live Mobile Preview (390px) — Unsaved draft included'

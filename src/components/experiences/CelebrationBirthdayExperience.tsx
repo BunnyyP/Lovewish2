@@ -14,7 +14,6 @@ import {
   Calendar,
   Share2,
   Check,
-  Wand2,
   ArrowDown,
   RotateCcw,
   Film,
@@ -38,6 +37,12 @@ import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymb
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
 import { RomanticEnvelopeOpening } from '../RomanticEnvelopeOpening';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import {
+  CinematicStoryScene,
+  CinematicStoryStage,
+  CinematicStoryStageChromeTone,
+} from '../cinematic/CinematicStoryStage';
+import { PaginatedMessageView } from '../cinematic/PaginatedMessageView';
 
 interface CelebrationBirthdayExperienceProps {
   config: SurpriseConfig;
@@ -48,6 +53,8 @@ interface CelebrationBirthdayExperienceProps {
   onSavePhotoBoothStrip?: (strip: { id: string; url: string; caption: string; createdAt: string }) => void;
   onOpenCustomizer?: () => void;
   previewSkipIntro?: boolean;
+  embedded?: boolean;
+  disableHistorySync?: boolean;
 }
 
 interface BranchSeg {
@@ -286,6 +293,8 @@ export function CelebrationBirthdayExperience({
   onSavePhotoBoothStrip,
   onOpenCustomizer,
   previewSkipIntro = false,
+  embedded = false,
+  disableHistorySync = false,
 }: CelebrationBirthdayExperienceProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -298,6 +307,7 @@ export function CelebrationBirthdayExperience({
 
   const [envelopeOpened, setEnvelopeOpened] = useState(previewSkipIntro);
   const [partyUnlocked, setPartyUnlocked] = useState(previewSkipIntro);
+  const [showPartyStage, setShowPartyStage] = useState(previewSkipIntro);
   const [filmFired, setFilmFired] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
 
@@ -498,7 +508,7 @@ export function CelebrationBirthdayExperience({
   // 4-ACT CUPID BOW & BLOSSOM TREE FILM ENGINE (100% PRESERVED)
   // =========================================================================
   useEffect(() => {
-    if (!envelopeOpened) return;
+    if (!envelopeOpened || showPartyStage) return;
     const root = rootRef.current;
     const canvas = canvasRef.current;
     if (!root || !canvas) return;
@@ -1824,10 +1834,7 @@ export function CelebrationBirthdayExperience({
       drawFinal();
       armReplay();
       setPartyUnlocked(true);
-      requestAnimationFrame(() => {
-        const partyEl = document.getElementById('bday-party-start');
-        partyEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
+      setShowPartyStage(true);
     }
 
     resetFilmRef.current = resetAll;
@@ -1930,7 +1937,7 @@ export function CelebrationBirthdayExperience({
         delete window.bdayAPI;
       }
     };
-  }, [envelopeOpened]);
+  }, [envelopeOpened, showPartyStage]);
 
   const toggleCandle = (idx: number) => {
     startMusicOnInteraction();
@@ -2042,18 +2049,30 @@ export function CelebrationBirthdayExperience({
     setTimeout(() => setCopiedShare(false), 2600);
   };
 
-  const scrollToSection = (id: string) => {
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
   const handleReplayCupidFilm = () => {
-    document.getElementById('bday-film')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setShowPartyStage(false);
+    setFilmFired(false);
     if (replayTimerRef.current) clearTimeout(replayTimerRef.current);
     replayTimerRef.current = window.setTimeout(() => {
       resetFilmRef.current?.();
-    }, 350);
+    }, 120);
   };
+
+  const celebrationTone: CinematicStoryStageChromeTone = useMemo(
+    () => ({
+      isDark: false,
+      surfaceClass: 'bg-gradient-to-b from-[#FFF6EB] via-[#FFEFE2] to-[#FFE5D6] text-[#3D0A24]',
+      borderClass: 'bg-[#FFF8F0]/90 border-[#F97316]/22',
+      titleClass: 'text-[#C2410C] font-handwriting',
+      mutedClass: 'text-[#9A3412]',
+      progressFillClass: 'bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B]',
+      primaryBtnClass: 'bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] text-white hover:opacity-95',
+      secondaryBtnClass: 'bg-white border border-[#F97316]/28 text-[#7C2D12] hover:bg-[#FFF3EB]',
+      dotActiveClass: 'bg-[#E11D48]',
+      dotIdleClass: 'bg-[#F97316]/30',
+    }),
+    []
+  );
 
   const flavorMeta = CAKE_FLAVORS.find((f) => f.id === selectedFlavor) || CAKE_FLAVORS[0];
   const photos = (config.polaroids || []).filter((p) => Boolean(p.url?.trim()));
@@ -2095,12 +2114,13 @@ export function CelebrationBirthdayExperience({
     );
   }
 
-  return (
-    <div className="bg-gradient-to-b from-[#FFF2F5] via-[#FFF6F8] to-[#FFEAF0] text-[#3A1422]">
-      {/* =====================================================================
-          STAGE 1: EXACT 4-ACT CUPID BOW, ROSE FLOOD & BLOSSOM TREE FILM
-         ===================================================================== */}
-      <div id="bday-film" ref={rootRef} className="bday-film-root">
+  // =====================================================================
+  // STAGE 1: EXACT 4-ACT CUPID BOW, ROSE FLOOD & BLOSSOM TREE FILM
+  // =====================================================================
+  if (!showPartyStage) {
+    return (
+      <div className={`${embedded ? 'h-full' : 'min-h-[100dvh]'} overflow-hidden bg-gradient-to-b from-[#FFF2F5] via-[#FFF6F8] to-[#FFEAF0] text-[#3A1422]`}>
+        <div id="bday-film" ref={rootRef} className="bday-film-root">
         <main className="scene">
           <canvas
             ref={canvasRef}
@@ -2419,7 +2439,7 @@ export function CelebrationBirthdayExperience({
             hidden={!partyUnlocked}
             onClick={() => {
               startMusicOnInteraction();
-              scrollToSection('bday-party-start');
+              setShowPartyStage(true);
             }}
             className={`film-explore ${partyUnlocked ? 'is-shown' : ''}`}
           >
@@ -2444,867 +2464,877 @@ export function CelebrationBirthdayExperience({
             <div className="grade__grain" />
           </div>
         </main>
+        </div>
       </div>
+    );
+  }
 
-      {/* =====================================================================
-          STAGE 2: MERGED BLOSSOM & ROSE CELEBRATION EXPERIENCE
-         ===================================================================== */}
-      {partyUnlocked && (
-        <div
-          id="bday-party-start"
-          className="relative bg-gradient-to-b from-[#FFF6EB]/68 via-[#FFEFE2]/65 to-[#FFE5D6]/78 text-[#3D0A24] pb-24"
-        >
-          {/* Layer 1 + Layer 2: Live Cinematic Video Backdrop + Atmospheric Overlay */}
-          <CinematicVideoBackdrop
-            category="birthday"
-            customVideoUrl={exp.cinematicVideoUrl}
-            enabled={exp.cinematicBackdropEnabled !== false}
-            intensity="soft"
-          />
+  // =====================================================================
+  // STAGE 2: FULL-SCREEN CINEMATIC CELEBRATION STORY STAGE
+  // =====================================================================
+  const celebrationBackdrop = (
+    <>
+      <CinematicVideoBackdrop
+        category="birthday"
+        customVideoUrl={exp.cinematicVideoUrl}
+        enabled={exp.cinematicBackdropEnabled !== false}
+        intensity="soft"
+      />
+      <RomanticTouchOverlayCanvas
+        category="birthday"
+        enabled={exp.touchTrailsEnabled !== false}
+        ambientEnabled={!prefersReducedMotion}
+      />
+    </>
+  );
 
-          {/* Layer 3 + Layer 5: Floating Celebration Particles + Non-Blocking Touch Trails */}
-          <RomanticTouchOverlayCanvas
-            category="birthday"
-            enabled={exp.touchTrailsEnabled !== false}
-            ambientEnabled={!prefersReducedMotion}
-          />
+  const partyScenes: CinematicStoryScene[] = [
+    {
+      id: 'bday-milestone',
+      label: 'Welcome',
+      title: 'Celebration Milestone',
+      render: () => (
+        <SceneTransitionStage mode="zoom-reveal">
+          <section className="relative z-10 max-w-5xl mx-auto px-4 py-4 text-center space-y-5">
+            <p className="font-serif-romantic italic text-sm sm:text-base tracking-wide text-[#C2410C]">
+              {exp.birthdayAgeOrMilestone || 'Another Radiant Year'} · {config.birthdayDate}
+            </p>
 
-          {/* Sticky 3-Zone Celebration Top Bar */}
-          <header className="sticky top-0 z-30 bg-[#FFF8F0]/92 backdrop-blur-md border-b border-[#F97316]/20">
-            <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-3 sm:gap-8">
-              <a
-                href="#bday-film"
-                onClick={(e) => {
-                  e.preventDefault();
-                  scrollToSection('bday-film');
-                }}
-                className="font-handwriting text-xl sm:text-3xl text-[#C2410C] truncate max-w-[175px] sm:max-w-none"
-              >
-                Happy Birthday, {personalized.recipient}
-              </a>
-
-              <nav className="hidden lg:flex items-center gap-6 text-xs font-semibold text-[#7C2D12]">
-                <a href="#bday-cake" className="hover:text-[#FF2E63] transition-colors whitespace-nowrap shrink-0">
-                  Cake
-                </a>
-                <a href="#bday-balloons" className="hover:text-[#FF2E63] transition-colors whitespace-nowrap shrink-0">
-                  Wish Balloons
-                </a>
-                <a href="#bday-lovebook" className="hover:text-[#FF2E63] transition-colors whitespace-nowrap shrink-0">
-                  Love Book
-                </a>
-                <a href="#bday-memories" className="hover:text-[#FF2E63] transition-colors whitespace-nowrap shrink-0">
-                  Memories
-                </a>
-                <a href="#bday-wishes" className="hover:text-[#FF2E63] transition-colors whitespace-nowrap shrink-0">
-                  Wishes
-                </a>
-              </nav>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    startMusicOnInteraction();
-                    sound.playCelebrationPop();
-                    fireFireworks();
-                  }}
-                  className="px-3 sm:px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] hover:opacity-95 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 shadow-sm min-h-[38px]"
-                >
-                  Launch Fireworks
-                </button>
-              </div>
-            </div>
-          </header>
-
-          {/* 1. CELEBRATION MILESTONE & LIVE COUNTDOWN */}
-          <SceneTransitionStage mode="zoom-reveal">
-            <section className="relative z-10 max-w-5xl mx-auto px-4 pt-12 pb-10 text-center space-y-6">
-              <p className="font-serif-romantic italic text-sm sm:text-base tracking-wide text-[#C2410C]">
-                {exp.birthdayAgeOrMilestone || 'Another Radiant Year'} · {config.birthdayDate}
-              </p>
-
-              <h2
-                className="text-4xl sm:text-6xl font-black text-[#3D0A24] leading-[1.06] text-balance"
-                style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-              >
-                {(config.occasionHeadlinePrefix || 'Happy Birthday,').replace(/,+$/, '')}{' '}
-                <AnimatedRecipientName
-                  name={personalized.recipient}
-                  styleMode={exp.cinematicTypographyStyle || 'gradient-sweep'}
-                  tone="sunset-coral"
-                />
-              </h2>
-
-              <p className="text-base sm:text-lg text-[#7C2D12] max-w-2xl mx-auto leading-relaxed">
-                {config.occasionSubheadline ||
-                  'Today the world celebrates the light, warmth, and joy you bring into every room.'}
-              </p>
-
-              {/* Countdown Strip */}
-              <div className="max-w-xl mx-auto rounded-2xl bg-[#FFFDF9]/95 border border-[#F97316]/25 shadow-sm p-5 space-y-3">
-                <div className="flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#C2410C]">
-                  <Calendar className="w-3.5 h-3.5" />
-                  <span>
-                    {countdown.arrived ? 'Celebration Day Is Here!' : 'Birthday Celebration Countdown'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-4 gap-3">
-                  {[
-                    { label: 'Days', value: countdown.days },
-                    { label: 'Hours', value: countdown.hours },
-                    { label: 'Minutes', value: countdown.mins },
-                    { label: 'Seconds', value: countdown.secs },
-                  ].map((cell) => (
-                    <div
-                      key={cell.label}
-                      className="rounded-xl bg-gradient-to-b from-[#FFF3E0] to-[#FFE2EB] p-3 border border-[#F97316]/20"
-                    >
-                      <div
-                        className="text-2xl sm:text-3xl font-bold text-[#BE185D] tabular-nums"
-                        style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                      >
-                        {String(cell.value).padStart(2, '0')}
-                      </div>
-                      <div className="text-[11px] text-[#9A3412] font-semibold">{cell.label}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <InteractiveRomanticSymbols
-                category="birthday"
-                recipientName={personalized.recipient}
-                senderName={personalized.sender}
-                enabled={exp.interactiveSymbolsEnabled !== false}
-                className="mt-6"
+            <h2
+              className="text-3xl sm:text-6xl font-black text-[#3D0A24] leading-[1.06] text-balance"
+              style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+            >
+              {(config.occasionHeadlinePrefix || 'Happy Birthday,').replace(/,+$/, '')}{' '}
+              <AnimatedRecipientName
+                name={personalized.recipient}
+                styleMode={exp.cinematicTypographyStyle || 'gradient-sweep'}
+                tone="sunset-coral"
               />
-            </section>
-          </SceneTransitionStage>
+            </h2>
 
-          {/* 2. INTERACTIVE BIRTHDAY CAKE + CANDLE BLOWING */}
-          {config.showCakeSection !== false && (
-            <section id="bday-cake" className="relative z-10 max-w-4xl mx-auto px-4 py-10 scroll-mt-16">
-              <div className="rounded-3xl bg-[#FFFDF9] border border-[#F97316]/25 shadow-lg p-6 sm:p-10 text-center space-y-6">
-                <div className="space-y-1.5">
-                  <p className="font-serif-romantic italic text-base text-[#C2410C]">
-                    Make a Birthday Wish
-                  </p>
-                  <h3
-                    className="text-3xl sm:text-4xl font-bold text-[#3D0A24]"
-                    style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                  >
-                    Light &amp; Blow Out Your Cake Candles
-                  </h3>
-                  <p className="text-sm text-[#7C2D12]">
-                    Tap individual candles, press Blow All, or use your microphone to extinguish the flames.
-                  </p>
-                </div>
+            <p className="text-sm sm:text-lg text-[#7C2D12] max-w-2xl mx-auto leading-relaxed">
+              {config.occasionSubheadline ||
+                'Today the world celebrates the light, warmth, and joy you bring into every room.'}
+            </p>
 
-                {/* Flavor Selector */}
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {CAKE_FLAVORS.map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedFlavor(f.id);
-                        sound.playSparkleChime();
-                      }}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap min-h-[38px] ${
-                        selectedFlavor === f.id
-                          ? 'bg-gradient-to-r from-[#FF2E63] to-[#F97316] text-white shadow-sm'
-                          : 'bg-[#FFF3E0] text-[#9A3412] border border-[#F97316]/25 hover:bg-[#FFE6D5]'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Cake Visual */}
-                <div className="pt-4 flex flex-col items-center">
-                  <div className="flex items-end justify-center gap-3 sm:gap-5 h-24 mb-[-8px] z-10">
-                    {litCandles.map((isLit, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => toggleCandle(idx)}
-                        aria-label={isLit ? `Blow out candle ${idx + 1}` : `Relight candle ${idx + 1}`}
-                        className="flex flex-col items-center cursor-pointer group"
-                      >
-                        <div className="h-9 flex items-center justify-center">
-                          {isLit ? (
-                            <div className="w-3.5 h-7 rounded-full bg-gradient-to-t from-[#E85D04] via-[#FFCF6A] to-[#FFFBEB] shadow-[0_0_16px_#F59E0B] animate-pulse" />
-                          ) : (
-                            <span className="text-xs text-[#A9808A]">~</span>
-                          )}
-                        </div>
-                        <div className="w-0.5 h-2 bg-[#3D0A24]" />
-                        <div className="w-3.5 h-11 rounded-t-sm bg-gradient-to-b from-[#FF2E63] via-[#F97316] to-[#FCD34D] border border-white/70 shadow-sm" />
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Tier 1 */}
+            <div className="max-w-xl mx-auto rounded-2xl bg-[#FFFDF9]/95 border border-[#F97316]/25 shadow-sm p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#C2410C]">
+                <Calendar className="w-3.5 h-3.5" />
+                <span>
+                  {countdown.arrived ? 'Celebration Day Is Here!' : 'Birthday Celebration Countdown'}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-2 sm:gap-3">
+                {[
+                  { label: 'Days', value: countdown.days },
+                  { label: 'Hours', value: countdown.hours },
+                  { label: 'Minutes', value: countdown.mins },
+                  { label: 'Seconds', value: countdown.secs },
+                ].map((cell) => (
                   <div
-                    className={`w-52 max-w-full sm:w-64 h-16 rounded-t-2xl bg-gradient-to-r ${flavorMeta.frosting} border-t-4 border-white shadow-md relative flex items-center justify-center`}
+                    key={cell.label}
+                    className="rounded-xl bg-gradient-to-b from-[#FFF3E0] to-[#FFE2EB] p-2.5 sm:p-3 border border-[#F97316]/20"
                   >
-                    <svg
-                      className="absolute -top-1 left-0 right-0 w-full h-5"
-                      viewBox="0 0 240 20"
-                      preserveAspectRatio="none"
-                    >
-                      <path
-                        d="M0 0 Q15 16 30 6 Q45 18 60 6 Q75 16 90 6 Q105 18 120 6 Q135 16 150 6 Q165 18 180 6 Q195 16 210 6 Q225 16 240 0 Z"
-                        fill={flavorMeta.drip}
-                        opacity="0.88"
-                      />
-                    </svg>
-                    <span className="font-handwriting text-2xl font-bold text-[#3D0A24] bg-white/80 px-3.5 py-0.5 rounded-lg shadow-xs">
-                      {personalized.recipient}
-                    </span>
-                  </div>
-
-                  {/* Tier 2 */}
-                  <div
-                    className={`w-64 max-w-full sm:w-80 h-20 rounded-t-xl bg-gradient-to-r ${flavorMeta.frosting} border-t-2 border-white shadow-lg flex items-center justify-center`}
-                  >
-                    <span
-                      className="text-sm font-bold text-[#3D0A24] bg-white/85 px-4 py-1 rounded-xl"
+                    <div
+                      className="text-xl sm:text-3xl font-bold text-[#BE185D] tabular-nums"
                       style={{ fontFamily: '"Fraunces", Georgia, serif' }}
                     >
-                      {cakeSliced ? 'Sweet First Slice Served!' : 'Make A Wish & Celebrate'}
-                    </span>
+                      {String(cell.value).padStart(2, '0')}
+                    </div>
+                    <div className="text-[10px] sm:text-[11px] text-[#9A3412] font-semibold">{cell.label}</div>
                   </div>
-
-                  {/* Gold Pedestal */}
-                  <div className="w-72 max-w-full sm:w-96 h-4 rounded-full bg-gradient-to-r from-[#E8A23D] via-[#FFECBA] to-[#E8A23D] border border-[#D4912A] shadow-md" />
-                  <div className="w-24 h-4 bg-gradient-to-b from-[#E8A23D] to-[#C88424] rounded-b-lg border-x border-b border-[#B5741B]" />
-                </div>
-
-                {allCandlesBlown && (
-                  <div className="p-4 rounded-2xl bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] text-white font-semibold text-sm shadow-md">
-                    All {candleTotal} candles blown out! Every birthday wish is sealed!
-                  </div>
-                )}
-
-                {/* Action Bar */}
-                <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  {!allCandlesBlown ? (
-                    <button
-                      type="button"
-                      onClick={blowAllCandles}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF2E63] to-[#F97316] hover:opacity-95 text-white text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
-                    >
-                      <Flame className="w-4 h-4" />
-                      <span>Blow All Candles</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={relightCandles}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#3D0A24] hover:bg-[#5B1136] text-white text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                      <span>Relight Candles</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      startMusicOnInteraction();
-                      setCakeSliced(true);
-                      sound.playCelebrationPop();
-                      fireHeartConfetti();
-                    }}
-                    className="px-5 py-2.5 rounded-xl bg-[#FCD34D] hover:bg-[#FBBF24] text-[#3D0A24] text-xs sm:text-sm font-bold cursor-pointer min-h-[44px]"
-                  >
-                    Cut Birthday Cake
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={toggleMicBlow}
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px] ${
-                      micListening
-                        ? 'bg-[#A80F43] text-white border-[#A80F43]'
-                        : 'bg-white text-[#3A1422] border-[#D4235C]/25 hover:bg-[#FFF3EB]'
-                    }`}
-                  >
-                    {micListening ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-                    <span>{micListening ? 'Listening... Blow!' : 'Mic Blow'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsVideoModalOpen(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#E8A23D]/40 bg-[#FFF8EA] hover:bg-[#FFF0D1] text-[#6E3F10] text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
-                  >
-                    <Film className="w-4 h-4" />
-                    <span>Birthday Video</span>
-                  </button>
-                </div>
-                {micError && (
-                  <p className="text-xs font-medium text-[#A80F43]">{micError}</p>
-                )}
+                ))}
               </div>
-            </section>
-          )}
-
-          {/* 3. FLOATING BIRTHDAY WISH BALLOONS */}
-          <section
-            id="bday-balloons"
-            className="relative z-10 max-w-5xl mx-auto px-4 py-10 scroll-mt-16 text-center space-y-6"
-          >
-            <div>
-              <p className="font-serif-romantic italic text-base text-[#A80F43]">
-                Tap To Pop Each Wish
-              </p>
-              <h3
-                className="text-3xl sm:text-4xl font-bold text-[#3A1422]"
-                style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-              >
-                Floating Birthday Wish Balloons
-              </h3>
-              <p className="text-sm text-[#7A4A55] mt-1">
-                {poppedBalloons.length} of {balloonMessages.length} wishes popped
-              </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {balloonMessages.map((msg, idx) => {
-                const popped = poppedBalloons.includes(idx);
-                const grad = BALLOON_PALETTES[idx % BALLOON_PALETTES.length];
-                return (
-                  <div
-                    key={idx}
-                    className="rounded-2xl bg-[#FFFCF9] border border-[#D4235C]/20 p-6 flex flex-col items-center justify-center min-h-[190px] shadow-xs"
-                  >
-                    {!popped ? (
-                      <button
-                        type="button"
-                        onClick={() => popBalloon(idx)}
-                        className="flex flex-col items-center gap-2 cursor-pointer group"
-                      >
-                        <div
-                          className={`w-20 h-24 rounded-full bg-gradient-to-br ${grad} border-2 shadow-lg flex items-center justify-center text-white font-bold text-lg group-hover:scale-105 transition-transform`}
-                          style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                        >
-                          #{idx + 1}
-                        </div>
-                        <div className="w-0.5 h-8 bg-[#D4235C]/25" />
-                        <span className="text-xs font-semibold text-[#A80F43]">Tap to pop wish</span>
-                      </button>
-                    ) : (
-                      <motion.div
-                        initial={{ scale: 0.85, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        className="space-y-2 text-center"
-                      >
-                        <Sparkles className="w-5 h-5 text-[#E8A23D] mx-auto" />
-                        <p className="font-handwriting text-3xl text-[#3A1422] font-bold leading-snug">
-                          “{msg}”
-                        </p>
-                      </motion.div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <InteractiveRomanticSymbols
+              category="birthday"
+              recipientName={personalized.recipient}
+              senderName={personalized.sender}
+              enabled={exp.interactiveSymbolsEnabled !== false}
+            />
           </section>
+        </SceneTransitionStage>
+      ),
+    },
+  ];
 
-          {/* 4. INTERACTIVE BIRTHDAY GIFT BOX REVEAL */}
-          <section
-            id="bday-gift"
-            className="relative z-10 max-w-4xl mx-auto px-4 py-10 scroll-mt-16 text-center space-y-6"
-          >
-            <div>
-              <p className="font-serif-romantic italic text-base text-[#A80F43]">
-                Unwrap Your Birthday Present
+  if (config.showCakeSection !== false) {
+    partyScenes.push({
+      id: 'bday-cake',
+      label: 'Cake',
+      title: 'Make A Wish & Cake',
+      render: () => (
+        <section className="relative z-10 max-w-4xl mx-auto px-4 py-2">
+          <div className="rounded-3xl bg-[#FFFDF9] border border-[#F97316]/25 shadow-lg p-5 sm:p-8 text-center space-y-5">
+            <div className="space-y-1">
+              <p className="font-serif-romantic italic text-base text-[#C2410C]">
+                Make a Birthday Wish
               </p>
               <h3
-                className="text-3xl sm:text-4xl font-bold text-[#3A1422]"
+                className="text-2xl sm:text-4xl font-bold text-[#3D0A24]"
                 style={{ fontFamily: '"Fraunces", Georgia, serif' }}
               >
-                Interactive Gift Box Reveal
+                Light &amp; Blow Out Your Cake Candles
               </h3>
+              <p className="text-xs sm:text-sm text-[#7C2D12]">
+                Tap individual candles, press Blow All, or use your microphone to extinguish the flames.
+              </p>
             </div>
 
-            {!giftOpened ? (
+            <div className="flex flex-wrap items-center justify-center gap-2" data-story-no-swipe="true">
+              {CAKE_FLAVORS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedFlavor(f.id);
+                    sound.playSparkleChime();
+                  }}
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap min-h-[40px] ${
+                    selectedFlavor === f.id
+                      ? 'bg-gradient-to-r from-[#FF2E63] to-[#F97316] text-white shadow-sm'
+                      : 'bg-[#FFF3E0] text-[#9A3412] border border-[#F97316]/25 hover:bg-[#FFE6D5]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="pt-2 flex flex-col items-center" data-story-no-swipe="true">
+              <div className="flex items-end justify-center gap-3 sm:gap-5 h-22 mb-[-8px] z-10">
+                {litCandles.map((isLit, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => toggleCandle(idx)}
+                    aria-label={isLit ? `Blow out candle ${idx + 1}` : `Relight candle ${idx + 1}`}
+                    className="flex flex-col items-center cursor-pointer group"
+                  >
+                    <div className="h-8 flex items-center justify-center">
+                      {isLit ? (
+                        <div className="w-3.5 h-7 rounded-full bg-gradient-to-t from-[#E85D04] via-[#FFCF6A] to-[#FFFBEB] shadow-[0_0_16px_#F59E0B] animate-pulse" />
+                      ) : (
+                        <span className="text-xs text-[#A9808A]">~</span>
+                      )}
+                    </div>
+                    <div className="w-0.5 h-2 bg-[#3D0A24]" />
+                    <div className="w-3.5 h-10 rounded-t-sm bg-gradient-to-b from-[#FF2E63] via-[#F97316] to-[#FCD34D] border border-white/70 shadow-sm" />
+                  </button>
+                ))}
+              </div>
+
+              <div
+                className={`w-52 max-w-full sm:w-64 h-16 rounded-t-2xl bg-gradient-to-r ${flavorMeta.frosting} border-t-4 border-white shadow-md relative flex items-center justify-center`}
+              >
+                <svg
+                  className="absolute -top-1 left-0 right-0 w-full h-5"
+                  viewBox="0 0 240 20"
+                  preserveAspectRatio="none"
+                >
+                  <path
+                    d="M0 0 Q15 16 30 6 Q45 18 60 6 Q75 16 90 6 Q105 18 120 6 Q135 16 150 6 Q165 18 180 6 Q195 16 210 6 Q225 16 240 0 Z"
+                    fill={flavorMeta.drip}
+                    opacity="0.88"
+                  />
+                </svg>
+                <span className="font-handwriting text-2xl font-bold text-[#3D0A24] bg-white/80 px-3.5 py-0.5 rounded-lg shadow-xs">
+                  {personalized.recipient}
+                </span>
+              </div>
+
+              <div
+                className={`w-64 max-w-full sm:w-80 h-20 rounded-t-xl bg-gradient-to-r ${flavorMeta.frosting} border-t-2 border-white shadow-lg flex items-center justify-center`}
+              >
+                <span
+                  className="text-sm font-bold text-[#3D0A24] bg-white/85 px-4 py-1 rounded-xl"
+                  style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+                >
+                  {cakeSliced ? 'Sweet First Slice Served!' : 'Make A Wish & Celebrate'}
+                </span>
+              </div>
+
+              <div className="w-72 max-w-full sm:w-96 h-4 rounded-full bg-gradient-to-r from-[#E8A23D] via-[#FFECBA] to-[#E8A23D] border border-[#D4912A] shadow-md" />
+              <div className="w-24 h-4 bg-gradient-to-b from-[#E8A23D] to-[#C88424] rounded-b-lg border-x border-b border-[#B5741B]" />
+            </div>
+
+            {allCandlesBlown && (
+              <div className="p-3.5 rounded-2xl bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] text-white font-semibold text-sm shadow-md">
+                All {candleTotal} candles blown out! Every birthday wish is sealed!
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5" data-story-no-swipe="true">
+              {!allCandlesBlown ? (
+                <button
+                  type="button"
+                  onClick={blowAllCandles}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF2E63] to-[#F97316] hover:opacity-95 text-white text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
+                >
+                  <Flame className="w-4 h-4" />
+                  <span>Blow All Candles</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={relightCandles}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#3D0A24] hover:bg-[#5B1136] text-white text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Relight Candles</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
                   startMusicOnInteraction();
-                  setGiftOpened(true);
+                  setCakeSliced(true);
                   sound.playCelebrationPop();
                   fireHeartConfetti();
-                  setTimeout(() => fireFireworks(), 300);
                 }}
-                className="mx-auto w-72 max-w-full rounded-3xl bg-gradient-to-br from-[#FF2E63] via-[#F97316] to-[#F59E0B] p-8 text-white shadow-2xl cursor-pointer hover:scale-[1.02] transition-transform flex flex-col items-center gap-4 border border-[#FCD34D]/50"
+                className="px-5 py-2.5 rounded-xl bg-[#FCD34D] hover:bg-[#FBBF24] text-[#3D0A24] text-xs sm:text-sm font-bold cursor-pointer min-h-[44px]"
               >
-                <div className="w-16 h-16 rounded-2xl bg-white/20 flex items-center justify-center">
-                  <Gift className="w-9 h-9" />
-                </div>
-                <div
-                  className="text-2xl font-bold"
-                  style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                >
-                  Tap To Unwrap Gift
-                </div>
-                <span className="text-xs text-white/95">Ribboned with birthday surprises inside</span>
+                Cut Birthday Cake
               </button>
-            ) : (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.94 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="rounded-3xl bg-[#FFFCF9] border-2 border-[#E8A23D]/45 shadow-xl p-5 sm:p-8 text-left space-y-5"
+
+              <button
+                type="button"
+                onClick={toggleMicBlow}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px] ${
+                  micListening
+                    ? 'bg-[#A80F43] text-white border-[#A80F43]'
+                    : 'bg-white text-[#3A1422] border-[#D4235C]/25 hover:bg-[#FFF3EB]'
+                }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4235C]/15 pb-3">
-                  <span
-                    className="text-xl font-bold text-[#A80F43]"
-                    style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                  >
-                    Surprise Unlocked For {personalized.recipient}!
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setGiftOpened(false)}
-                    className="text-xs font-semibold text-[#7A4A55] hover:text-[#3A1422] cursor-pointer min-h-[36px] shrink-0"
-                  >
-                    Wrap Again
-                  </button>
-                </div>
+                {micListening ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+                <span>{micListening ? 'Listening... Blow!' : 'Mic Blow'}</span>
+              </button>
 
-                {config.surpriseBoxMediaType === 'image' && config.surpriseBoxMediaUrl && (
-                  <div className="rounded-2xl overflow-hidden bg-[#FFF3EB]">
-                    <img
-                      loading="lazy"
-                      decoding="async"
-                      src={resolveAssetUrl(
-                        config.surpriseBoxMediaUrl,
-                        DEFAULT_MEDIA_ASSETS.surpriseRosesImg
-                      )}
-                      alt="Birthday gift surprise"
-                      referrerPolicy="no-referrer"
-                      className="w-full max-h-[380px] object-cover"
-                    />
-                  </div>
-                )}
-
-                {config.surpriseBoxMediaType === 'video' &&
-                  config.surpriseBoxMediaUrl &&
-                  !driveGiftUrl && (
-                    <video
-                      src={dataUrlToBlobUrl(config.surpriseBoxMediaUrl)}
-                      controls
-                      playsInline
-                      className="w-full max-h-[380px] rounded-2xl bg-black"
-                    />
-                  )}
-
-                {ytGiftUrl && (
-                  <div className="aspect-video rounded-2xl overflow-hidden bg-black">
-                    <iframe
-                      src={ytGiftUrl}
-                      title="Birthday Gift Video"
-                      allowFullScreen
-                      className="w-full h-full border-0"
-                    />
-                  </div>
-                )}
-
-                {driveGiftUrl && (
-                  <div className="aspect-video rounded-2xl overflow-hidden bg-black">
-                    <iframe
-                      src={driveGiftUrl}
-                      title="Birthday Gift Drive Video"
-                      allowFullScreen
-                      className="w-full h-full border-0"
-                    />
-                  </div>
-                )}
-
-                <p className="font-serif-romantic text-lg text-[#3A1422] leading-relaxed">
-                  {exp.giftBoxSurpriseNote || config.surpriseBoxMediaCaption}
-                </p>
-              </motion.div>
-            )}
-          </section>
-
-          {/* 5. PERSONALISED BIRTHDAY LETTER + SEAL WISH */}
-          <section id="bday-letter" className="relative z-10 max-w-3xl mx-auto px-4 py-10 scroll-mt-16">
-            <div className="rounded-3xl bg-[#FFFCF9] border border-[#D4235C]/20 shadow-lg p-6 sm:p-10 space-y-5">
-              <div className="space-y-1">
-                <p className="font-serif-romantic italic text-base text-[#A80F43]">
-                  Personalised Birthday Letter
-                </p>
-                <h3
-                  className="text-2xl sm:text-3xl font-bold text-[#3A1422]"
-                  style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                >
-                  {config.loveLetterTitle}
-                </h3>
-              </div>
-
-              <div className="h-0.5 w-20 bg-gradient-to-r from-[#E8A23D] to-transparent" />
-
-              <p className="text-base sm:text-lg leading-[1.85] text-[#4A202D] whitespace-pre-line">
-                {config.loveLetterBody}
-              </p>
-
-              <div className="pt-4 border-t border-[#D4235C]/15 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span className="text-[#7A4A55]">With birthday warmth,</span>
-                <span className="font-handwriting text-3xl text-[#A80F43]">
-                  {personalized.sender || 'With Love'}
-                </span>
-              </div>
-
-              {/* Interactive Secret Birthday Wish */}
-              <div className="pt-4 border-t border-[#D4235C]/15 space-y-2">
-                <div className="text-xs font-semibold text-[#A80F43]">
-                  Seal Your Birthday Wish
-                </div>
-                {!wishSaved ? (
-                  <div className="space-y-2">
-                    <form onSubmit={handleSaveWishSubmit} className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        value={wishInput}
-                        onChange={(e) => {
-                          setWishInput(e.target.value);
-                          if (wishError) setWishError('');
-                        }}
-                        placeholder={config.secretWishPrompt || 'Write your birthday wish here...'}
-                        className="flex-1 px-4 py-2.5 rounded-xl border border-[#D4235C]/25 bg-[#FFF6EE]/60 text-sm text-[#3A1422] focus:outline-none focus:ring-2 focus:ring-[#D4235C]"
-                      />
-                      <button
-                        type="submit"
-                        className="px-5 py-2.5 rounded-xl bg-[#D4235C] hover:bg-[#A80F43] text-white text-xs font-semibold cursor-pointer min-h-[44px]"
-                      >
-                        Save Wish
-                      </button>
-                    </form>
-                    {wishError && <p className="text-xs font-medium text-[#A80F43]">{wishError}</p>}
-                  </div>
-                ) : (
-                  <div className="p-3.5 rounded-xl bg-[#FFF3EB] border border-[#D4235C]/20 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 text-sm text-[#3A1422]">
-                    <span className="break-words min-w-0">
-                      Wish sealed: <strong className="italic">“{wishInput}”</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setWishSaved(false)}
-                      className="text-xs font-semibold underline text-[#A80F43] cursor-pointer shrink-0"
-                    >
-                      Edit
-                    </button>
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsVideoModalOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#E8A23D]/40 bg-[#FFF8EA] hover:bg-[#FFF0D1] text-[#6E3F10] text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
+              >
+                <Film className="w-4 h-4" />
+                <span>Birthday Video</span>
+              </button>
             </div>
-          </section>
+            {micError && (
+              <p className="text-xs font-medium text-[#A80F43]">{micError}</p>
+            )}
+          </div>
+        </section>
+      ),
+    });
+  }
 
-          {/* 5B. INTERACTIVE 3D LIVING LOVE BOOK (BIRTHDAY EDITION) */}
-          {exp.loveBookEnabled !== false && (
-            <LivingLoveBook3D config={config} sectionId="bday-lovebook" />
-          )}
-
-          {/* 6. PHOTO MEMORIES GALLERY + PHOTO BOOTH */}
-          {photos.length > 0 && (
-            <section
-              id="bday-memories"
-              className="relative z-10 max-w-5xl mx-auto px-4 py-10 scroll-mt-16 space-y-6"
+  partyScenes.push(
+    {
+      id: 'bday-balloons',
+      label: 'Balloons',
+      title: 'Wish Balloons',
+      render: () => (
+        <section className="relative z-10 max-w-5xl mx-auto px-4 py-2 text-center space-y-5">
+          <div>
+            <p className="font-serif-romantic italic text-base text-[#A80F43]">
+              Tap To Pop Each Wish
+            </p>
+            <h3
+              className="text-2xl sm:text-4xl font-bold text-[#3A1422]"
+              style={{ fontFamily: '"Fraunces", Georgia, serif' }}
             >
-              <div className="flex flex-wrap items-end justify-between gap-4">
-                <div>
-                  <p className="font-serif-romantic italic text-base text-[#A80F43]">
-                    Captured Snapshots
-                  </p>
-                  <h3
-                    className="text-3xl sm:text-4xl font-bold text-[#3A1422]"
-                    style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                  >
-                    Birthday Photo Memories
-                  </h3>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowPhotoBooth((p) => !p)}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#D4235C]/25 bg-[#FFFCF9] hover:bg-[#FFF3EB] text-xs font-semibold text-[#A80F43] cursor-pointer min-h-[44px]"
-                >
-                  <Camera className="w-4 h-4" />
-                  <span>{showPhotoBooth ? 'View Memory Grid' : 'Open Birthday Photo Booth'}</span>
-                </button>
-              </div>
-
-              {showPhotoBooth ? (
-                <PhotoBoothMode
-                  config={config}
-                  onSavePhotoBoothStrip={onSavePhotoBoothStrip}
-                  readOnlyRecipient={readOnlyRecipient}
-                />
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {photos.map((photo, idx) => (
-                    <div
-                      key={photo.id || idx}
-                      className="rounded-2xl bg-[#FFFCF9] border border-[#D4235C]/20 shadow-xs p-3.5 space-y-3 group"
-                    >
-                      <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#FFF3EB]">
-                        <img
-                          loading="lazy"
-                          decoding="async"
-                          src={photo.url}
-                          alt={photo.caption || `Memory ${idx + 1}`}
-                          referrerPolicy="no-referrer"
-                          onClick={() => setLightboxIdx(idx)}
-                          className="w-full h-full object-cover cursor-zoom-in group-hover:scale-[1.03] transition-transform"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setLightboxIdx(idx)}
-                          aria-label="Zoom memory"
-                          className="absolute top-2.5 right-2.5 p-2 rounded-full bg-black/60 text-white cursor-pointer"
-                        >
-                          <Maximize2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      <div className="px-1 space-y-1">
-                        {photo.caption && (
-                          <p className="font-handwriting text-2xl font-bold text-[#3A1422]">
-                            {photo.caption}
-                          </p>
-                        )}
-                        <p className="text-xs text-[#7A4A55]">
-                          {[photo.date, photo.location].filter(Boolean).join(' · ')}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* 7. VOICE NOTE + BIRTHDAY WISHES & COUPONS */}
-          <div className="relative z-10">
-            <VinylVoiceNotePlayer
-              config={config}
-              onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
-              readOnlyRecipient={readOnlyRecipient}
-            />
+              Floating Birthday Wish Balloons
+            </h3>
+            <p className="text-sm text-[#7A4A55] mt-1">
+              {poppedBalloons.length} of {balloonMessages.length} wishes popped
+            </p>
           </div>
 
-          <section id="bday-wishes" className="relative z-10 max-w-5xl mx-auto px-4 py-10 scroll-mt-16 space-y-8">
-            {config.reasons && config.reasons.length > 0 && (
-              <div className="space-y-4">
-                <h3
-                  className="text-3xl font-bold text-[#3A1422] text-center"
-                  style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-story-no-swipe="true">
+            {balloonMessages.map((msg, idx) => {
+              const popped = poppedBalloons.includes(idx);
+              const grad = BALLOON_PALETTES[idx % BALLOON_PALETTES.length];
+              return (
+                <div
+                  key={idx}
+                  className="rounded-2xl bg-[#FFFCF9] border border-[#D4235C]/20 p-5 flex flex-col items-center justify-center min-h-[168px] shadow-xs"
                 >
-                  Birthday Wishes &amp; Reasons To Celebrate You
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {config.reasons.map((r) => (
-                    <div
-                      key={r.id}
-                      className="rounded-2xl bg-[#FFFCF9] border border-[#D4235C]/20 p-5 space-y-2 shadow-xs"
+                  {!popped ? (
+                    <button
+                      type="button"
+                      onClick={() => popBalloon(idx)}
+                      className="flex flex-col items-center gap-2 cursor-pointer group"
                     >
                       <div
-                        className="flex items-center gap-2 text-[#A80F43] font-bold text-base"
+                        className={`w-18 h-22 rounded-full bg-gradient-to-br ${grad} border-2 shadow-lg flex items-center justify-center text-white font-bold text-lg group-hover:scale-105 transition-transform`}
                         style={{ fontFamily: '"Fraunces", Georgia, serif' }}
                       >
-                        <Heart className="w-4 h-4 fill-[#D4235C]" />
-                        <span>{r.title}</span>
+                        #{idx + 1}
                       </div>
-                      <p className="text-sm text-[#6E3F4A] leading-relaxed">{r.message}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {config.coupons && config.coupons.length > 0 && (
-              <div className="space-y-4">
-                <h3
-                  className="text-2xl font-bold text-[#3A1422] text-center"
-                  style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                >
-                  {config.occasionVoucherLabel || 'Birthday Treat Vouchers'}
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {config.coupons.map((c) => (
-                    <div
-                      key={c.id}
-                      className="rounded-2xl bg-[#FFFCF9] border-2 border-dashed border-[#E8A23D]/60 p-5 flex flex-col justify-between gap-4"
+                      <div className="w-0.5 h-6 bg-[#D4235C]/25" />
+                      <span className="text-xs font-semibold text-[#A80F43]">Tap to pop wish</span>
+                    </button>
+                  ) : (
+                    <motion.div
+                      initial={{ scale: 0.85, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      className="space-y-2 text-center"
                     >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs font-semibold text-[#9C5C14]">
-                          <span className="inline-flex items-center gap-1">
-                            <Ticket className="w-3.5 h-3.5" />
-                            {c.code}
-                          </span>
-                          {c.redeemed && <span className="text-emerald-700">Claimed</span>}
-                        </div>
-                        <h4
-                          className="text-lg font-bold text-[#3A1422]"
-                          style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                        >
-                          {c.title}
-                        </h4>
-                        <p className="text-xs text-[#6E3F4A] leading-relaxed">{c.description}</p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={c.redeemed}
-                        onClick={() => handleRedeemCoupon(c.id)}
-                        className={`w-full py-2.5 rounded-xl text-xs font-bold cursor-pointer min-h-[40px] ${
-                          c.redeemed
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
-                            : 'bg-gradient-to-r from-[#D4235C] to-[#A80F43] text-white hover:opacity-95'
-                        }`}
-                      >
-                        {c.redeemed ? 'Voucher Claimed' : 'Claim Birthday Treat'}
-                      </button>
-                    </div>
-                  ))}
+                      <Sparkles className="w-5 h-5 text-[#E8A23D] mx-auto" />
+                      <p className="font-handwriting text-2xl sm:text-3xl text-[#3A1422] font-bold leading-snug">
+                        “{msg}”
+                      </p>
+                    </motion.div>
+                  )}
                 </div>
-              </div>
-            )}
-          </section>
+              );
+            })}
+          </div>
+        </section>
+      ),
+    },
+    {
+      id: 'bday-gift',
+      label: 'Gift Box',
+      title: 'Birthday Gift Reveal',
+      render: () => (
+        <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 text-center space-y-5">
+          <div>
+            <p className="font-serif-romantic italic text-base text-[#A80F43]">
+              Unwrap Your Birthday Present
+            </p>
+            <h3
+              className="text-2xl sm:text-4xl font-bold text-[#3A1422]"
+              style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+            >
+              Interactive Gift Box Reveal
+            </h3>
+          </div>
 
-          {/* 8. GRAND FINALE CELEBRATION SCENE */}
-          <section className="relative z-10 max-w-3xl mx-auto px-4 py-12 text-center">
-            <div className="rounded-3xl bg-gradient-to-br from-[#9D174D] via-[#E11D48] to-[#F97316] text-[#FFF8F0] p-8 sm:p-12 shadow-2xl space-y-5 border border-[#FCD34D]/45">
-              <p className="font-serif-romantic italic text-base tracking-wide text-[#FDE68A]">
-                Finale Celebration
-              </p>
-              <h3
-                className="text-3xl sm:text-5xl font-bold text-balance"
+          {!giftOpened ? (
+            <button
+              type="button"
+              onClick={() => {
+                startMusicOnInteraction();
+                setGiftOpened(true);
+                sound.playCelebrationPop();
+                fireHeartConfetti();
+                setTimeout(() => fireFireworks(), 300);
+              }}
+              className="mx-auto w-72 max-w-full rounded-3xl bg-gradient-to-br from-[#FF2E63] via-[#F97316] to-[#F59E0B] p-8 text-white shadow-2xl cursor-pointer hover:scale-[1.02] transition-transform flex flex-col items-center gap-4 border border-[#FCD34D]/50"
+            >
+              <div className="w-16 h-16 rounded-2xl bg-white/20 flex items-center justify-center">
+                <Gift className="w-9 h-9" />
+              </div>
+              <div
+                className="text-2xl font-bold"
                 style={{ fontFamily: '"Fraunces", Georgia, serif' }}
               >
-                {config.finaleMessageTitle}
-              </h3>
-              <p className="text-sm sm:text-base text-[#FFE8DF] max-w-xl mx-auto leading-relaxed">
-                {config.finaleMessageBody}
-              </p>
-              <div className="p-4 rounded-2xl bg-white/10 border border-[#FFCF6A]/30 font-serif-romantic italic text-lg">
-                “{config.finalePromise}”
+                Tap To Unwrap Gift
               </div>
-              <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+              <span className="text-xs text-white/95">Ribboned with birthday surprises inside</span>
+            </button>
+          ) : (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="rounded-3xl bg-[#FFFCF9] border-2 border-[#E8A23D]/45 shadow-xl p-5 sm:p-8 text-left space-y-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4235C]/15 pb-3">
+                <span
+                  className="text-xl font-bold text-[#A80F43]"
+                  style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+                >
+                  Surprise Unlocked For {personalized.recipient}!
+                </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    startMusicOnInteraction();
-                    sound.playCelebrationPop();
-                    fireFireworks();
-                  }}
-                  className="px-5 py-2.5 rounded-xl bg-[#FFCF6A] hover:bg-[#F7BE49] text-[#3A1422] text-xs sm:text-sm font-bold cursor-pointer min-h-[44px]"
+                  onClick={() => setGiftOpened(false)}
+                  className="text-xs font-semibold text-[#7A4A55] hover:text-[#3A1422] cursor-pointer min-h-[36px] shrink-0"
                 >
-                  Celebrate Again
-                </button>
-                {shareId && (
-                  <button
-                    type="button"
-                    onClick={handleCopyShare}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
-                  >
-                    {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
-                    <span>{copiedShare ? 'Link Copied' : 'Share Birthday Link'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleReplayCupidFilm}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer min-h-[44px]"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Replay Cupid Film</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEnvelopeOpened(false);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer min-h-[44px]"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Seal &amp; Replay Envelope</span>
+                  Wrap Again
                 </button>
               </div>
-              {copyError && <p className="text-xs text-[#FDE68A] font-medium">{copyError}</p>}
-            </div>
-          </section>
 
-          {/* Lightbox */}
-          <AnimatePresence>
-            {lightboxIdx !== null && photos[lightboxIdx] && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setLightboxIdx(null)}
-                className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
-              >
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="max-w-3xl w-full bg-[#FFFCF9] rounded-2xl p-4 space-y-3 relative"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setLightboxIdx(null)}
-                    aria-label="Close photo"
-                    className="absolute top-3 right-3 p-2 rounded-full bg-[#3A1422] text-white cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+              {config.surpriseBoxMediaType === 'image' && config.surpriseBoxMediaUrl && (
+                <div className="rounded-2xl overflow-hidden bg-[#FFF3EB]">
                   <img
                     loading="lazy"
                     decoding="async"
-                    src={photos[lightboxIdx].url}
-                    alt={photos[lightboxIdx].caption || 'Birthday Memory'}
+                    src={resolveAssetUrl(
+                      config.surpriseBoxMediaUrl,
+                      DEFAULT_MEDIA_ASSETS.surpriseRosesImg
+                    )}
+                    alt="Birthday gift surprise"
                     referrerPolicy="no-referrer"
-                    className="w-full max-h-[70vh] object-contain rounded-xl bg-[#FFF3EB]"
+                    className="w-full max-h-[320px] object-cover"
                   />
-                  {photos[lightboxIdx].caption && (
-                    <p className="font-handwriting text-3xl text-center text-[#3A1422]">
-                      {photos[lightboxIdx].caption}
-                    </p>
-                  )}
                 </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+              )}
 
-          {/* Owner Studio Trigger */}
-          {!readOnlyRecipient && onOpenCustomizer && (
-            <div className="fixed bottom-3 left-3 sm:bottom-5 sm:left-5 z-40">
-              <button
-                type="button"
-                onClick={onOpenCustomizer}
-                className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-full bg-gradient-to-r from-[#D4235C] to-[#A80F43] text-white text-xs font-semibold shadow-lg cursor-pointer min-h-[40px] sm:min-h-[44px]"
+              {config.surpriseBoxMediaType === 'video' &&
+                config.surpriseBoxMediaUrl &&
+                !driveGiftUrl && (
+                  <video
+                    src={dataUrlToBlobUrl(config.surpriseBoxMediaUrl)}
+                    controls
+                    playsInline
+                    className="w-full max-h-[320px] rounded-2xl bg-black"
+                  />
+                )}
+
+              {ytGiftUrl && (
+                <div className="aspect-video rounded-2xl overflow-hidden bg-black">
+                  <iframe
+                    src={ytGiftUrl}
+                    title="Birthday Gift Video"
+                    allowFullScreen
+                    className="w-full h-full border-0"
+                  />
+                </div>
+              )}
+
+              {driveGiftUrl && (
+                <div className="aspect-video rounded-2xl overflow-hidden bg-black">
+                  <iframe
+                    src={driveGiftUrl}
+                    title="Birthday Gift Drive Video"
+                    allowFullScreen
+                    className="w-full h-full border-0"
+                  />
+                </div>
+              )}
+
+              <p className="font-serif-romantic text-lg text-[#3A1422] leading-relaxed">
+                {exp.giftBoxSurpriseNote || config.surpriseBoxMediaCaption}
+              </p>
+            </motion.div>
+          )}
+        </section>
+      ),
+    },
+    {
+      id: 'bday-letter',
+      label: 'Letter',
+      title: 'Personalised Birthday Letter',
+      render: () => (
+        <section className="relative z-10 max-w-3xl mx-auto px-4 py-2">
+          <div className="rounded-3xl bg-[#FFFCF9] border border-[#D4235C]/20 shadow-lg p-5 sm:p-9 space-y-4">
+            <div className="space-y-1">
+              <p className="font-serif-romantic italic text-base text-[#A80F43]">
+                Personalised Birthday Letter
+              </p>
+              <h3
+                className="text-2xl sm:text-3xl font-bold text-[#3A1422]"
+                style={{ fontFamily: '"Fraunces", Georgia, serif' }}
               >
-                <Wand2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="sm:hidden">Customize</span>
-                <span className="hidden sm:inline">Customize Celebration</span>
-              </button>
+                {config.loveLetterTitle}
+              </h3>
+            </div>
+
+            <div className="h-0.5 w-20 bg-gradient-to-r from-[#E8A23D] to-transparent" />
+
+            <PaginatedMessageView
+              text={config.loveLetterBody}
+              isDarkSurface={false}
+              bodyClassName="text-base sm:text-lg leading-[1.82] text-[#4A202D]"
+              accentDotClassName="bg-[#D4235C]"
+              controlClassName="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-[#D4235C]/25 bg-[#FFF3EB] hover:bg-[#FFE6D5] text-xs font-semibold text-[#A80F43] min-h-[44px] cursor-pointer disabled:opacity-35 disabled:cursor-default transition-colors"
+            />
+
+            <div className="pt-3 border-t border-[#D4235C]/15 flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="text-[#7A4A55]">With birthday warmth,</span>
+              <span className="font-handwriting text-3xl text-[#A80F43]">
+                {personalized.sender || 'With Love'}
+              </span>
+            </div>
+
+            <div className="pt-3 border-t border-[#D4235C]/15 space-y-2" data-story-no-swipe="true">
+              <div className="text-xs font-semibold text-[#A80F43]">
+                Seal Your Birthday Wish
+              </div>
+              {!wishSaved ? (
+                <div className="space-y-2">
+                  <form onSubmit={handleSaveWishSubmit} className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={wishInput}
+                      onChange={(e) => {
+                        setWishInput(e.target.value);
+                        if (wishError) setWishError('');
+                      }}
+                      placeholder={config.secretWishPrompt || 'Write your birthday wish here...'}
+                      className="flex-1 px-4 py-2.5 rounded-xl border border-[#D4235C]/25 bg-[#FFF6EE]/60 text-sm text-[#3A1422] focus:outline-none focus:ring-2 focus:ring-[#D4235C]"
+                    />
+                    <button
+                      type="submit"
+                      className="px-5 py-2.5 rounded-xl bg-[#D4235C] hover:bg-[#A80F43] text-white text-xs font-semibold cursor-pointer min-h-[44px]"
+                    >
+                      Save Wish
+                    </button>
+                  </form>
+                  {wishError && <p className="text-xs font-medium text-[#A80F43]">{wishError}</p>}
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-[#FFF3EB] border border-[#D4235C]/20 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 text-sm text-[#3A1422]">
+                  <span className="break-words min-w-0">
+                    Wish sealed: <strong className="italic">“{wishInput}”</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setWishSaved(false)}
+                    className="text-xs font-semibold underline text-[#A80F43] cursor-pointer shrink-0 min-h-[36px]"
+                  >
+                    Edit
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      ),
+    }
+  );
+
+  if (exp.loveBookEnabled !== false) {
+    partyScenes.push({
+      id: 'bday-lovebook',
+      label: 'Love Book',
+      title: 'Living Love Book',
+      transitionStyle: 'page-turn',
+      render: () => <LivingLoveBook3D config={config} sectionId="bday-lovebook" />,
+    });
+  }
+
+  if (photos.length > 0) {
+    partyScenes.push({
+      id: 'bday-memories',
+      label: 'Memories',
+      title: 'Birthday Photo Memories',
+      render: () => (
+        <section className="relative z-10 max-w-5xl mx-auto px-4 py-2 space-y-5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="font-serif-romantic italic text-base text-[#A80F43]">
+                Captured Snapshots
+              </p>
+              <h3
+                className="text-2xl sm:text-4xl font-bold text-[#3A1422]"
+                style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+              >
+                Birthday Photo Memories
+              </h3>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowPhotoBooth((p) => !p)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#D4235C]/25 bg-[#FFFCF9] hover:bg-[#FFF3EB] text-xs font-semibold text-[#A80F43] cursor-pointer min-h-[44px]"
+            >
+              <Camera className="w-4 h-4" />
+              <span>{showPhotoBooth ? 'View Memory Grid' : 'Open Birthday Photo Booth'}</span>
+            </button>
+          </div>
+
+          {showPhotoBooth ? (
+            <PhotoBoothMode
+              config={config}
+              onSavePhotoBoothStrip={onSavePhotoBoothStrip}
+              readOnlyRecipient={readOnlyRecipient}
+            />
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {photos.map((photo, idx) => (
+                <div
+                  key={photo.id || idx}
+                  className="rounded-2xl bg-[#FFFCF9] border border-[#D4235C]/20 shadow-xs p-3 space-y-2.5 group"
+                >
+                  <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#FFF3EB]">
+                    <img
+                      loading="lazy"
+                      decoding="async"
+                      src={photo.url}
+                      alt={photo.caption || `Memory ${idx + 1}`}
+                      referrerPolicy="no-referrer"
+                      onClick={() => setLightboxIdx(idx)}
+                      className="w-full h-full object-cover cursor-zoom-in group-hover:scale-[1.03] transition-transform"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setLightboxIdx(idx)}
+                      aria-label="Zoom memory"
+                      className="absolute top-2.5 right-2.5 p-2 rounded-full bg-black/60 text-white cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="px-1 space-y-0.5">
+                    {photo.caption && (
+                      <p className="font-handwriting text-xl sm:text-2xl font-bold text-[#3A1422]">
+                        {photo.caption}
+                      </p>
+                    )}
+                    <p className="text-xs text-[#7A4A55]">
+                      {[photo.date, photo.location].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      ),
+    });
+  }
+
+  partyScenes.push(
+    {
+      id: 'bday-wishes',
+      label: 'Wishes',
+      title: 'Voice Note, Wishes & Treats',
+      render: () => (
+        <section className="relative z-10 max-w-5xl mx-auto px-4 py-2 space-y-6">
+          <VinylVoiceNotePlayer
+            config={config}
+            onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+            readOnlyRecipient={readOnlyRecipient}
+          />
+
+          {config.reasons && config.reasons.length > 0 && (
+            <div className="space-y-3.5">
+              <h3
+                className="text-2xl sm:text-3xl font-bold text-[#3A1422] text-center"
+                style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+              >
+                Birthday Wishes &amp; Reasons To Celebrate You
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {config.reasons.map((r) => (
+                  <div
+                    key={r.id}
+                    className="rounded-2xl bg-[#FFFCF9] border border-[#D4235C]/20 p-4 sm:p-5 space-y-1.5 shadow-xs"
+                  >
+                    <div
+                      className="flex items-center gap-2 text-[#A80F43] font-bold text-base"
+                      style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+                    >
+                      <Heart className="w-4 h-4 fill-[#D4235C]" />
+                      <span>{r.title}</span>
+                    </div>
+                    <p className="text-sm text-[#6E3F4A] leading-relaxed">{r.message}</p>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
-          <CelebrationVideoModal
-            isOpen={isVideoModalOpen}
-            onClose={() => setIsVideoModalOpen(false)}
-            config={config}
-            onRelightCandles={relightCandles}
-          />
+          {config.coupons && config.coupons.length > 0 && (
+            <div className="space-y-3.5">
+              <h3
+                className="text-2xl font-bold text-[#3A1422] text-center"
+                style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+              >
+                {config.occasionVoucherLabel || 'Birthday Treat Vouchers'}
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-story-no-swipe="true">
+                {config.coupons.map((c) => (
+                  <div
+                    key={c.id}
+                    className="rounded-2xl bg-[#FFFCF9] border-2 border-dashed border-[#E8A23D]/60 p-4 sm:p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-semibold text-[#9C5C14]">
+                        <span className="inline-flex items-center gap-1">
+                          <Ticket className="w-3.5 h-3.5" />
+                          {c.code}
+                        </span>
+                        {c.redeemed && <span className="text-emerald-700">Claimed</span>}
+                      </div>
+                      <h4
+                        className="text-lg font-bold text-[#3A1422]"
+                        style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+                      >
+                        {c.title}
+                      </h4>
+                      <p className="text-xs text-[#6E3F4A] leading-relaxed">{c.description}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={c.redeemed}
+                      onClick={() => handleRedeemCoupon(c.id)}
+                      className={`w-full py-2.5 rounded-xl text-xs font-bold cursor-pointer min-h-[44px] ${
+                        c.redeemed
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
+                          : 'bg-gradient-to-r from-[#D4235C] to-[#A80F43] text-white hover:opacity-95'
+                      }`}
+                    >
+                      {c.redeemed ? 'Voucher Claimed' : 'Claim Birthday Treat'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      ),
+    },
+    {
+      id: 'bday-finale',
+      label: 'Finale',
+      title: 'Grand Finale Celebration',
+      render: () => (
+        <section className="relative z-10 max-w-3xl mx-auto px-4 py-2 text-center">
+          <div className="rounded-3xl bg-gradient-to-br from-[#9D174D] via-[#E11D48] to-[#F97316] text-[#FFF8F0] p-6 sm:p-11 shadow-2xl space-y-5 border border-[#FCD34D]/45">
+            <p className="font-serif-romantic italic text-base tracking-wide text-[#FDE68A]">
+              Finale Celebration
+            </p>
+            <h3
+              className="text-3xl sm:text-5xl font-bold text-balance"
+              style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+            >
+              {config.finaleMessageTitle}
+            </h3>
+            <p className="text-sm sm:text-base text-[#FFE8DF] max-w-xl mx-auto leading-relaxed">
+              {config.finaleMessageBody}
+            </p>
+            <div className="p-4 rounded-2xl bg-white/10 border border-[#FFCF6A]/30 font-serif-romantic italic text-lg">
+              “{config.finalePromise}”
+            </div>
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  startMusicOnInteraction();
+                  sound.playCelebrationPop();
+                  fireFireworks();
+                }}
+                className="px-5 py-2.5 rounded-xl bg-[#FFCF6A] hover:bg-[#F7BE49] text-[#3A1422] text-xs sm:text-sm font-bold cursor-pointer min-h-[44px]"
+              >
+                Celebrate Again
+              </button>
+              {shareId && (
+                <button
+                  type="button"
+                  onClick={handleCopyShare}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-semibold cursor-pointer min-h-[44px]"
+                >
+                  {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+                  <span>{copiedShare ? 'Link Copied' : 'Share Birthday Link'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleReplayCupidFilm}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer min-h-[44px]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Replay Cupid Film</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPartyStage(false);
+                  setEnvelopeOpened(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer min-h-[44px]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Seal &amp; Replay Envelope</span>
+              </button>
+            </div>
+            {copyError && <p className="text-xs text-[#FDE68A] font-medium">{copyError}</p>}
+          </div>
+        </section>
+      ),
+    }
+  );
 
-          <AudioController config={config} />
-        </div>
-      )}
+  return (
+    <div className="text-[#3D0A24]">
+      <CinematicStoryStage
+        theme="celebration-experience"
+        scenes={partyScenes}
+        storyTitle={`Happy Birthday, ${personalized.recipient}`}
+        chromeTone={celebrationTone}
+        transitionStyle="zoom-reveal"
+        onReplay={handleReplayCupidFilm}
+        replayLabel="Cupid Film"
+        onShare={shareId ? handleCopyShare : undefined}
+        shareCopied={copiedShare}
+        onOpenCustomizer={!readOnlyRecipient ? onOpenCustomizer : undefined}
+        embedded={embedded}
+        disableHistorySync={disableHistorySync}
+        historyParam="scene"
+        reserveAudioCorner={false}
+        backdrop={celebrationBackdrop}
+        headerActions={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                startMusicOnInteraction();
+                sound.playCelebrationPop();
+                fireFireworks();
+              }}
+              className="hidden sm:inline-flex items-center px-3 min-h-[38px] rounded-full bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] hover:opacity-95 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+            >
+              Fireworks
+            </button>
+            <AudioController config={config} compact={true} />
+          </>
+        }
+        ariaLabel={`Birthday Celebration for ${personalized.recipient}`}
+      />
+
+      {/* Lightbox */}
+      <AnimatePresence>
+        {lightboxIdx !== null && photos[lightboxIdx] && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setLightboxIdx(null)}
+            className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-3xl w-full bg-[#FFFCF9] rounded-2xl p-4 space-y-3 relative"
+            >
+              <button
+                type="button"
+                onClick={() => setLightboxIdx(null)}
+                aria-label="Close photo"
+                className="absolute top-3 right-3 p-2 rounded-full bg-[#3A1422] text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <img
+                loading="lazy"
+                decoding="async"
+                src={photos[lightboxIdx].url}
+                alt={photos[lightboxIdx].caption || 'Birthday Memory'}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-[70vh] object-contain rounded-xl bg-[#FFF3EB]"
+              />
+              {photos[lightboxIdx].caption && (
+                <p className="font-handwriting text-3xl text-center text-[#3A1422]">
+                  {photos[lightboxIdx].caption}
+                </p>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <CelebrationVideoModal
+        isOpen={isVideoModalOpen}
+        onClose={() => setIsVideoModalOpen(false)}
+        config={config}
+        onRelightCandles={relightCandles}
+      />
     </div>
   );
 }
+

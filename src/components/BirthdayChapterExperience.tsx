@@ -168,6 +168,8 @@ interface BirthdayChapterExperienceProps {
   onSaveWish?: (wish: string) => void;
   onSavePhotoBoothStrip?: (strip: { id: string; url: string; caption: string; createdAt: string }) => void;
   onOpenCustomizer?: () => void;
+  /** When true, rendered inside CinematicStoryStage (avoids duplicate header/footer nav bars) */
+  embeddedInStage?: boolean;
 }
 
 export function BirthdayChapterExperience({
@@ -184,6 +186,7 @@ export function BirthdayChapterExperience({
   onSaveWish,
   onSavePhotoBoothStrip,
   onOpenCustomizer,
+  embeddedInStage = false,
 }: BirthdayChapterExperienceProps) {
   const themeStyles = useMemo(() => getThemeStyles(config.theme), [config.theme]);
   const prefersReducedMotion = useReducedMotion();
@@ -209,8 +212,9 @@ export function BirthdayChapterExperience({
     }
   }, [isLast]);
 
-  // Keyboard arrow navigation between chapters when not typing inside form fields
+  // Keyboard arrow navigation between chapters when standalone (CinematicStoryStage handles it when embedded)
   useEffect(() => {
+    if (embeddedInStage) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -236,7 +240,7 @@ export function BirthdayChapterExperience({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [nextChapter, prevChapter, onSelectChapter, showFinaleCompleteModal]);
+  }, [embeddedInStage, nextChapter, prevChapter, onSelectChapter, showFinaleCompleteModal]);
 
   const handleGoPrev = () => {
     if (!prevChapter) return;
@@ -386,6 +390,114 @@ export function BirthdayChapterExperience({
 
   const redeemedCount = (config.coupons || []).filter((c) => c.redeemed).length;
   const totalCoupons = (config.coupons || []).length;
+
+  if (embeddedInStage) {
+    return (
+      <div className="relative z-10 w-full max-w-5xl mx-auto px-3 sm:px-6">
+        {renderChapterBody(currentChapter.id)}
+
+        {isLast && (
+          <div className="flex justify-center pt-6 pb-2">
+            <button
+              id="chapter-finish-btn"
+              type="button"
+              onClick={handleFinishCelebration}
+              className={`inline-flex items-center justify-center gap-2 px-6 py-3 ${themeStyles.buttonShapeClass} bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-sm font-semibold shadow-lg hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer min-h-[46px]`}
+            >
+              <Sparkles className="w-4 h-4 text-amber-200 shrink-0" />
+              <span>Finish Surprise</span>
+            </button>
+          </div>
+        )}
+
+        <AnimatePresence>
+          {showFinaleCompleteModal && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowFinaleCompleteModal(false)}
+              className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            >
+              <motion.div
+                initial={{ scale: 0.92, opacity: 0, y: 18 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.92, opacity: 0, y: 18 }}
+                transition={{ duration: 0.25 }}
+                onClick={(e) => e.stopPropagation()}
+                className={`relative max-w-md w-full ${themeStyles.cardBg} border-2 ${themeStyles.cardBorder} ${themeStyles.cardRadiusClass} p-6 sm:p-8 shadow-2xl text-center space-y-5`}
+              >
+                <button
+                  type="button"
+                  aria-label="Close celebration summary"
+                  onClick={() => setShowFinaleCompleteModal(false)}
+                  className="absolute top-4 right-4 p-2 rounded-full text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+                <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-rose-500 to-amber-500 flex items-center justify-center text-white shadow-lg">
+                  <Award className="w-7 h-7" />
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className={`${themeStyles.displayFontClass} text-2xl sm:text-3xl font-bold ${themeStyles.cardTitleColor}`}>
+                    Happy Birthday, {config.recipientName}!
+                  </h3>
+                  <p className={`text-sm ${themeStyles.cardBodyColor} leading-relaxed`}>
+                    You have explored all {chapters.length} chapters crafted with love by {config.senderName}.
+                  </p>
+                </div>
+                <div className={`p-4 rounded-2xl ${themeStyles.cardHighlightBg} border ${themeStyles.cardBorder} text-left space-y-2 text-xs sm:text-sm`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={themeStyles.cardMutedColor}>Memories Shared</span>
+                    <span className={`font-semibold tabular-nums-clean ${themeStyles.cardTitleColor}`}>
+                      {config.polaroids.length}
+                    </span>
+                  </div>
+                  {totalCoupons > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={themeStyles.cardMutedColor}>Love Coupons Claimed</span>
+                      <span className={`font-semibold tabular-nums-clean ${themeStyles.cardTitleColor}`}>
+                        {redeemedCount} / {totalCoupons}
+                      </span>
+                    </div>
+                  )}
+                  {config.sealedWish && (
+                    <div className="pt-2 border-t border-stone-400/20">
+                      <div className={`text-[11px] font-semibold flex items-center gap-1 ${themeStyles.badgeText}`}>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Sealed Birthday Wish</span>
+                      </div>
+                      <p className={`italic mt-0.5 ${themeStyles.cardTitleColor}`}>
+                        "{config.sealedWish}"
+                      </p>
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleReplay}
+                    className={`flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 ${themeStyles.buttonShapeClass} bg-gradient-to-r ${themeStyles.accentBtnGradient} text-white text-sm font-semibold shadow-md hover:brightness-110 cursor-pointer min-h-[46px]`}
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Replay from Start</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFinaleCompleteModal(false)}
+                    className={`flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 ${themeStyles.buttonShapeClass} border ${themeStyles.cardBorder} ${themeStyles.cardTitleColor} text-sm font-semibold hover:brightness-105 cursor-pointer min-h-[46px]`}
+                  >
+                    <Heart className="w-4 h-4 text-rose-500" />
+                    <span>Stay on Finale</span>
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  }
 
   return (
     <div className="relative z-10 flex flex-col min-h-[calc(100vh-140px)]">

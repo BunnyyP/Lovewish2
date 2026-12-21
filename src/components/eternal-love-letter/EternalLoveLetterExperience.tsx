@@ -1,16 +1,10 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
-  BookOpen,
-  CalendarHeart,
   Camera,
-  Compass,
-  Feather,
-  Flower2,
   Heart,
-  Mic,
-  Music,
+  Pause,
+  Play,
   RotateCcw,
-  Sparkles,
 } from 'lucide-react';
 import { LoveLetterEffectMode, SurpriseConfig } from '../../types';
 import { extractYouTubeId } from '../../utils/media';
@@ -28,7 +22,6 @@ import {
 import {
   EternalAudioControls,
   EternalFinaleSection,
-  EternalSongMiniPlayer,
   EternalSongSection,
 } from './EternalSongAndFinale';
 import { evaluateEternalVisibleSections } from './loveLetterHelpers';
@@ -36,6 +29,11 @@ import { CinematicVideoBackdrop } from '../cinematic/CinematicVideoBackdrop';
 import { RomanticTouchOverlayCanvas } from '../cinematic/RomanticTouchOverlayCanvas';
 import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymbols';
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
+import {
+  CinematicStoryScene,
+  CinematicStoryStage,
+  CinematicStoryStageChromeTone,
+} from '../cinematic/CinematicStoryStage';
 
 interface EternalLoveLetterExperienceProps {
   config: SurpriseConfig;
@@ -44,6 +42,8 @@ interface EternalLoveLetterExperienceProps {
   onSavePhotoBoothStrip?: (strip: { id: string; url: string; caption: string; createdAt: string }) => void;
   onOpenCustomizer?: () => void;
   previewSkipEnvelope?: boolean;
+  embedded?: boolean;
+  disableHistorySync?: boolean;
 }
 
 interface PetalSeed {
@@ -129,6 +129,8 @@ export function EternalLoveLetterExperience({
   onSavePhotoBoothStrip,
   onOpenCustomizer,
   previewSkipEnvelope = false,
+  embedded = false,
+  disableHistorySync = false,
 }: EternalLoveLetterExperienceProps) {
   const [hasEntered, setHasEntered] = useState(previewSkipEnvelope);
   const [effectsEnabled, setEffectsEnabled] = useState(
@@ -137,7 +139,6 @@ export function EternalLoveLetterExperience({
   const [showPhotoBooth, setShowPhotoBooth] = useState(
     config.experience?.photoMode === 'photo-booth'
   );
-  const [activeNavId, setActiveNavId] = useState<string>('ell-letter');
 
   const visible = useMemo(
     () => evaluateEternalVisibleSections(config, readOnlyRecipient),
@@ -276,26 +277,252 @@ export function EternalLoveLetterExperience({
     toggleLoop: () => setIsLooping((prev) => !prev),
   };
 
-  const navItems = useMemo(() => {
-    const items: Array<{ id: string; label: string; icon: typeof Feather }> = [];
-    if (visible.letter) items.push({ id: 'ell-letter', label: 'Letter', icon: Feather });
-    if (showVoiceNote) items.push({ id: 'voice-note', label: 'Voice Note', icon: Mic });
-    if (visible.reasons) items.push({ id: 'ell-reasons', label: 'Reasons', icon: Flower2 });
-    if (visible.story) items.push({ id: 'ell-story', label: 'Our Story', icon: BookOpen });
-    if (visible.photos) items.push({ id: 'ell-photos', label: 'Photos', icon: Camera });
-    if (visible.dateCounter) items.push({ id: 'ell-date', label: 'Our Date', icon: CalendarHeart });
-    if (visible.places) items.push({ id: 'ell-places', label: 'Places', icon: Compass });
-    if (visible.dreams) items.push({ id: 'ell-dreams', label: 'Dreams', icon: Sparkles });
-    if (visible.song) items.push({ id: 'ell-song', label: 'Our Song', icon: Music });
-    if (visible.finale) items.push({ id: 'ell-finale', label: 'Finale', icon: Heart });
-    return items;
-  }, [visible, showVoiceNote]);
+  const eternalTone: CinematicStoryStageChromeTone = useMemo(
+    () => ({
+      isDark: false,
+      surfaceClass:
+        config.experience?.cinematicBackdropEnabled === false
+          ? 'bg-gradient-to-b from-[#FAF6F0] via-[#F7EFE4] to-[#F3E8D8] text-[#2C1810]'
+          : 'bg-[#FAF6F0] text-[#2C1810]',
+      borderClass: 'bg-[#FAF6F0]/88 border-[#DFC9A6]',
+      titleClass: 'text-[#3E0D1D] font-cormorant',
+      mutedClass: 'text-[#7C6356]',
+      progressFillClass: 'bg-gradient-to-r from-[#881337] via-[#9F1239] to-[#D4AF37]',
+      primaryBtnClass: 'bg-gradient-to-r from-[#881337] to-[#9F1239] text-white hover:brightness-110',
+      secondaryBtnClass: 'bg-[#FFFDF9]/90 border border-[#DFC9A6] text-[#5B0E24] hover:bg-[#FAF2E6]',
+      dotActiveClass: 'bg-[#881337]',
+      dotIdleClass: 'bg-[#C9A66B]/45',
+    }),
+    [config.experience?.cinematicBackdropEnabled]
+  );
 
-  const jumpTo = (id: string) => {
-    setActiveNavId(id);
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+  const storyScenes: CinematicStoryScene[] = useMemo(() => {
+    const list: CinematicStoryScene[] = [];
+
+    if (visible.letter) {
+      list.push({
+        id: 'ell-letter',
+        label: 'Letter',
+        title: 'Words Held Close',
+        render: () => (
+          <SceneTransitionStage mode="petal-veil">
+            <div className="pt-2 pb-2 px-4 text-center space-y-2 max-w-3xl mx-auto">
+              <p className="text-[11px] uppercase tracking-[0.28em] text-[#881337] font-semibold">
+                {config.occasionBadge || 'Eternal Love Letter'}
+              </p>
+              <h1 className="font-cormorant text-3xl sm:text-5xl font-bold text-[#3E0D1D] leading-tight">
+                Dearest{' '}
+                <AnimatedRecipientName
+                  name={config.recipientName}
+                  styleMode={config.experience?.cinematicTypographyStyle || 'calligraphy'}
+                  tone="burgundy-gold"
+                  className="italic"
+                />
+              </h1>
+              {config.experience?.loveLetterSubtitle && (
+                <p className="font-lora italic text-sm sm:text-base text-[#6B4E42]">
+                  {config.experience.loveLetterSubtitle}
+                </p>
+              )}
+            </div>
+            <div className="px-4 pb-2">
+              <InteractiveRomanticSymbols
+                category="valentine"
+                recipientName={config.recipientName}
+                senderName={config.senderName}
+                enabled={config.experience?.interactiveSymbolsEnabled !== false}
+              />
+            </div>
+            <EternalLetterSection config={config} />
+          </SceneTransitionStage>
+        ),
+      });
+    }
+
+    if (showVoiceNote) {
+      list.push({
+        id: 'voice-note',
+        label: 'Voice Note',
+        title: 'Listen To My Voice',
+        render: () => (
+          <div className="px-4">
+            <VinylVoiceNotePlayer
+              config={config}
+              onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+              readOnlyRecipient={readOnlyRecipient}
+            />
+          </div>
+        ),
+      });
+    }
+
+    if (visible.reasons) {
+      list.push({
+        id: 'ell-reasons',
+        label: 'Reasons',
+        title: 'Reasons I Adore You',
+        render: () => <EternalReasonsSection config={config} />,
+      });
+    }
+
+    if (visible.story) {
+      list.push({
+        id: 'ell-story',
+        label: 'Our Story',
+        title: '3D Keepsake Story Book',
+        transitionStyle: 'page-turn',
+        render: () => <EternalStoryBookSection config={config} />,
+      });
+    }
+
+    if (visible.photos || showPhotoBoothBlock) {
+      list.push({
+        id: 'ell-photos',
+        label: 'Photos',
+        title: 'Captured Moments',
+        render: () => (
+          <div>
+            {visible.photos && <EternalPhotoGallerySection config={config} />}
+            {showPhotoBoothBlock && (
+              <section className="max-w-5xl mx-auto px-4 pb-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#DFC9A6] pt-6">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#881337] font-semibold">
+                      Keepsake Camera Strip
+                    </p>
+                    <h3 className="font-cormorant text-2xl font-bold text-[#3E0D1D]">
+                      Love Letter Photo Booth
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPhotoBooth((p) => !p)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[#DFC9A6] bg-[#FFFDF9] hover:bg-[#FAF2E6] text-xs font-semibold text-[#5B0E24] cursor-pointer min-h-[44px]"
+                  >
+                    <Camera className="w-4 h-4 text-[#881337]" />
+                    <span>{showPhotoBooth ? 'Hide Photo Booth' : 'Open Photo Booth Studio'}</span>
+                  </button>
+                </div>
+
+                {showPhotoBooth && (
+                  <PhotoBoothMode
+                    config={config}
+                    onSavePhotoBoothStrip={onSavePhotoBoothStrip}
+                    readOnlyRecipient={readOnlyRecipient}
+                  />
+                )}
+
+                {savedStrips.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    {savedStrips.map((strip) => (
+                      <div
+                        key={strip.id}
+                        className="rounded-2xl bg-[#FFFDF9] border border-[#DFC9A6] p-3 space-y-2 text-center shadow-xs"
+                      >
+                        <img
+                          loading="lazy"
+                          decoding="async"
+                          src={strip.url}
+                          alt={strip.caption || 'Saved keepsake strip'}
+                          referrerPolicy="no-referrer"
+                          className="w-full max-h-60 object-contain rounded-lg bg-[#FAF6F0]"
+                        />
+                        <p className="font-handwriting text-lg text-[#4A0E22]">{strip.caption}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        ),
+      });
+    }
+
+    if (visible.dateCounter) {
+      list.push({
+        id: 'ell-date',
+        label: 'Our Date',
+        title: 'Time Spent Together',
+        render: () => <EternalDateCounterSection config={config} />,
+      });
+    }
+
+    if (visible.places) {
+      list.push({
+        id: 'ell-places',
+        label: 'Places',
+        title: 'Places We Cherish',
+        render: () => <EternalMemoryMapSection config={config} />,
+      });
+    }
+
+    if (visible.dreams) {
+      list.push({
+        id: 'ell-dreams',
+        label: 'Dreams',
+        title: 'Our Dreams Ahead',
+        render: () => <EternalDreamsSection config={config} />,
+      });
+    }
+
+    if (visible.song) {
+      list.push({
+        id: 'ell-song',
+        label: 'Our Song',
+        title: 'Soundtrack Of Us',
+        render: () => <EternalSongSection config={config} audio={audioControls} />,
+      });
+    }
+
+    if (visible.finale) {
+      list.push({
+        id: 'ell-finale',
+        label: 'Finale',
+        title: 'Forever Yours',
+        render: () => (
+          <EternalFinaleSection
+            config={config}
+            onReplayEnvelope={() => {
+              pauseConfiguredMusic();
+              setHasEntered(false);
+            }}
+          />
+        ),
+      });
+    }
+
+    if (list.length === 0) {
+      list.push({
+        id: 'ell-welcome',
+        label: 'Welcome',
+        title: 'Eternal Love Letter',
+        render: () => (
+          <div className="px-4 text-center max-w-2xl mx-auto space-y-3">
+            <Heart className="w-8 h-8 fill-[#881337] text-[#881337] mx-auto" />
+            <h2 className="font-cormorant text-4xl font-bold text-[#3E0D1D]">
+              Dearest {config.recipientName}
+            </h2>
+            <p className="font-lora text-base text-[#5B0E24]">{config.loveLetterBody}</p>
+          </div>
+        ),
+      });
+    }
+
+    return list;
+  }, [
+    visible,
+    showVoiceNote,
+    showPhotoBoothBlock,
+    showPhotoBooth,
+    savedStrips,
+    config,
+    readOnlyRecipient,
+    onOpenCustomizer,
+    onSavePhotoBoothStrip,
+    audioControls,
+    pauseConfiguredMusic,
+  ]);
 
   if (!hasEntered) {
     return (
@@ -313,38 +540,30 @@ export function EternalLoveLetterExperience({
     );
   }
 
-  return (
-    <div
-      className={`min-h-screen relative text-[#2C1810] font-lora pb-20 ${
-        config.experience?.cinematicBackdropEnabled === false
-          ? 'bg-gradient-to-b from-[#FAF6F0] via-[#F7EFE4] to-[#F3E8D8]'
-          : 'bg-[#FAF6F0]/45'
-      }`}
-    >
-      {/* Layer 1 + Layer 2: Muted Live Video Backdrop + Rain/Candlelight Scrim */}
+  const eternalBackdrop = (
+    <>
       <CinematicVideoBackdrop
         category="valentine"
         customVideoUrl={config.experience?.cinematicVideoUrl}
         enabled={config.experience?.cinematicBackdropEnabled !== false}
         intensity="soft"
       />
-
-      {/* Layer 3 + Layer 5: Floating Petals/Hearts & Touch Sparkle Trails */}
       <RomanticTouchOverlayCanvas
         category="valentine"
         enabled={config.experience?.touchTrailsEnabled !== false}
         ambientEnabled={effectsEnabled}
       />
-
-      {/* Fallback DOM Ambient Layer only if Touch Canvas is explicitly disabled */}
       {config.experience?.touchTrailsEnabled === false && (
         <RomanticAmbientLayer
           mode={config.experience?.loveLetterEffectMode || 'rose-petals'}
           enabled={effectsEnabled}
         />
       )}
+    </>
+  );
 
-      {/* Hidden Direct Audio Element & YouTube Iframe */}
+  return (
+    <div className="font-lora text-[#2C1810]">
       {isDirectAudio && config.musicAudioUrl && (
         <audio
           ref={directAudioRef}
@@ -382,53 +601,43 @@ export function EternalLoveLetterExperience({
         </div>
       )}
 
-      {/* Editorial Quick Chapter Header */}
-      <header className="sticky top-0 z-30 bg-[#FAF6F0]/90 backdrop-blur-md border-b border-[#DFC9A6]">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 shrink-0">
-            <Heart className="w-4 h-4 fill-[#881337] text-[#881337]" />
-            <span className="font-cormorant font-bold text-base sm:text-lg text-[#3E0D1D] truncate max-w-[170px] sm:max-w-none">
-              {config.senderName} &amp; {config.recipientName}
-            </span>
-          </div>
-
-          <nav
-            aria-label="Love letter sections"
-            className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
-          >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeNavId === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => jumpTo(item.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                    isActive
-                      ? 'bg-[#881337] text-white'
-                      : 'text-[#5B0E24] hover:bg-[#F3E8D8]'
-                  }`}
-                >
-                  <Icon className="w-3 h-3" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="hidden md:flex items-center gap-1.5 shrink-0">
+      <CinematicStoryStage
+        theme="eternal-love-letter"
+        scenes={storyScenes}
+        storyTitle={`${config.senderName} & ${config.recipientName}`}
+        chromeTone={eternalTone}
+        transitionStyle="envelope-3d"
+        onReplay={() => {
+          pauseConfiguredMusic();
+          setHasEntered(false);
+        }}
+        replayLabel="Replay Seal"
+        onOpenCustomizer={!readOnlyRecipient ? onOpenCustomizer : undefined}
+        embedded={embedded}
+        disableHistorySync={disableHistorySync}
+        historyParam="scene"
+        reserveAudioCorner={false}
+        backdrop={eternalBackdrop}
+        headerActions={
+          <>
+            {visible.song && (
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={isPlaying ? 'Pause song' : 'Play song'}
+                className="inline-flex items-center justify-center w-[38px] h-[38px] rounded-full bg-[#881337] text-white hover:bg-[#9F1239] cursor-pointer shrink-0 transition-colors"
+              >
+                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setEffectsEnabled((e) => !e)}
               title={effectsEnabled ? 'Pause floating petals' : 'Show floating petals'}
-              className={`px-3 py-1.5 rounded-full border text-xs font-semibold cursor-pointer ${
-                effectsEnabled
-                  ? 'border-[#C9A66B] bg-[#FFFDF9] text-[#881337]'
-                  : 'border-[#DFC9A6] text-[#7C6356]'
-              }`}
+              aria-label={effectsEnabled ? 'Pause floating petals' : 'Show floating petals'}
+              className="hidden sm:inline-flex items-center px-3 min-h-[38px] rounded-full border border-[#DFC9A6] bg-[#FFFDF9] text-xs font-semibold text-[#5B0E24] cursor-pointer"
             >
-              {effectsEnabled ? 'Effects On' : 'Effects Off'}
+              {effectsEnabled ? 'Petals On' : 'Petals Off'}
             </button>
             <button
               type="button"
@@ -436,137 +645,15 @@ export function EternalLoveLetterExperience({
                 pauseConfiguredMusic();
                 setHasEntered(false);
               }}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[#DFC9A6] bg-[#FFFDF9] hover:bg-[#FAF2E6] text-xs font-semibold text-[#5B0E24] cursor-pointer"
+              aria-label="Replay wax seal"
+              className="inline-flex items-center justify-center w-[38px] h-[38px] rounded-full border border-[#DFC9A6] bg-[#FFFDF9] text-[#5B0E24] hover:bg-[#FAF2E6] cursor-pointer shrink-0"
             >
-              <RotateCcw className="w-3 h-3" />
-              <span>Replay Seal</span>
+              <RotateCcw className="w-3.5 h-3.5" />
             </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Subtle Editorial Masthead Banner */}
-      <SceneTransitionStage mode="petal-veil">
-        <div className="relative z-20 pt-10 pb-4 px-4 text-center space-y-2 max-w-3xl mx-auto">
-          <p className="text-[11px] uppercase tracking-[0.28em] text-[#881337] font-semibold">
-            {config.occasionBadge || 'Eternal Love Letter'}
-          </p>
-          <h1 className="font-cormorant text-4xl sm:text-5xl font-bold text-[#3E0D1D] leading-tight">
-            Dearest{' '}
-            <AnimatedRecipientName
-              name={config.recipientName}
-              styleMode={config.experience?.cinematicTypographyStyle || 'calligraphy'}
-              tone="burgundy-gold"
-              className="italic"
-            />
-          </h1>
-          {config.experience?.loveLetterSubtitle && (
-            <p className="font-lora italic text-sm sm:text-base text-[#6B4E42]">
-              {config.experience.loveLetterSubtitle}
-            </p>
-          )}
-        </div>
-
-        <div className="px-4 pb-6">
-          <InteractiveRomanticSymbols
-            category="valentine"
-            recipientName={config.recipientName}
-            senderName={config.senderName}
-            enabled={config.experience?.interactiveSymbolsEnabled !== false}
-          />
-        </div>
-      </SceneTransitionStage>
-
-      {/* Main Keepsake Flow — Strict Empty-Section Filtering */}
-      <main className="relative z-20">
-        {visible.letter && <EternalLetterSection config={config} />}
-        {showVoiceNote && (
-          <VinylVoiceNotePlayer
-            config={config}
-            onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
-            readOnlyRecipient={readOnlyRecipient}
-          />
-        )}
-        {visible.reasons && <EternalReasonsSection config={config} />}
-        {visible.story && <EternalStoryBookSection config={config} />}
-        {visible.photos && <EternalPhotoGallerySection config={config} />}
-
-        {showPhotoBoothBlock && (
-          <section className="max-w-5xl mx-auto px-4 pb-10 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#DFC9A6] pt-6">
-              <div>
-                <p className="text-[11px] uppercase tracking-[0.2em] text-[#881337] font-semibold">
-                  Keepsake Camera Strip
-                </p>
-                <h3 className="font-cormorant text-2xl font-bold text-[#3E0D1D]">
-                  Love Letter Photo Booth
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowPhotoBooth((p) => !p)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[#DFC9A6] bg-[#FFFDF9] hover:bg-[#FAF2E6] text-xs font-semibold text-[#5B0E24] cursor-pointer min-h-[40px]"
-              >
-                <Camera className="w-4 h-4 text-[#881337]" />
-                <span>{showPhotoBooth ? 'Hide Photo Booth' : 'Open Photo Booth Studio'}</span>
-              </button>
-            </div>
-
-            {showPhotoBooth && (
-              <PhotoBoothMode
-                config={config}
-                onSavePhotoBoothStrip={onSavePhotoBoothStrip}
-                readOnlyRecipient={readOnlyRecipient}
-              />
-            )}
-
-            {savedStrips.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {savedStrips.map((strip) => (
-                  <div
-                    key={strip.id}
-                    className="rounded-2xl bg-[#FFFDF9] border border-[#DFC9A6] p-3 space-y-2 text-center shadow-xs"
-                  >
-                    <img
-                      loading="lazy"
-                      decoding="async"
-                      src={strip.url}
-                      alt={strip.caption || 'Saved keepsake strip'}
-                      referrerPolicy="no-referrer"
-                      className="w-full max-h-60 object-contain rounded-lg bg-[#FAF6F0]"
-                    />
-                    <p className="font-handwriting text-lg text-[#4A0E22]">{strip.caption}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {visible.dateCounter && <EternalDateCounterSection config={config} />}
-        {visible.places && <EternalMemoryMapSection config={config} />}
-        {visible.dreams && <EternalDreamsSection config={config} />}
-        {visible.song && <EternalSongSection config={config} audio={audioControls} />}
-        {visible.finale && (
-          <EternalFinaleSection
-            config={config}
-            onReplayEnvelope={() => {
-              pauseConfiguredMusic();
-              setHasEntered(false);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          />
-        )}
-      </main>
-
-      {/* Persistent Mini Song Player */}
-      {visible.song && (
-        <EternalSongMiniPlayer
-          config={config}
-          audio={audioControls}
-          onJumpToSongSection={() => jumpTo('ell-song')}
-        />
-      )}
+          </>
+        }
+        ariaLabel={`Eternal Love Letter for ${config.recipientName}`}
+      />
     </div>
   );
 }

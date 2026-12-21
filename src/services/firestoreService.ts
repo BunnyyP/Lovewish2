@@ -1803,7 +1803,7 @@ export async function syncFullStoreToFirestore(data: {
 }
 
 async function fetchPaginatedDocsReadOnly(
-  collectionName: 'publicShares' | 'surpriseProjects',
+  collectionName: 'publicShares' | 'surpriseProjects' | 'orders' | 'payments' | 'users',
   maxPages = 5,
   pageSize = 100
 ): Promise<{ docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number }> {
@@ -1858,21 +1858,36 @@ export async function runReadOnlyLegacyShareAudit(options?: {
 
   let sharesResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
   let projectsResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
+  let ordersResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
+  let paymentsResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
+  let usersResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
   try {
-    [sharesResult, projectsResult] = await Promise.all([
+    [sharesResult, projectsResult, ordersResult, paymentsResult, usersResult] = await Promise.all([
       fetchPaginatedDocsReadOnly('publicShares', safeMaxPages, safePageSize),
       fetchPaginatedDocsReadOnly('surpriseProjects', safeMaxPages, safePageSize),
+      fetchPaginatedDocsReadOnly('orders', safeMaxPages, safePageSize),
+      fetchPaginatedDocsReadOnly('payments', safeMaxPages, safePageSize),
+      fetchPaginatedDocsReadOnly('users', safeMaxPages, safePageSize),
     ]);
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'publicShares|surpriseProjects');
+    handleFirestoreError(error, OperationType.LIST, 'publicShares|surpriseProjects|orders|payments|users');
   }
 
   return evaluateLegacyShareAudit({
     publicShares: sharesResult.docs,
     projects: projectsResult.docs,
+    orders: ordersResult.docs,
+    payments: paymentsResult.docs,
+    users: usersResult.docs,
     truncatedPublicShares: sharesResult.truncated,
     truncatedProjects: projectsResult.truncated,
+    truncatedOrders: ordersResult.truncated,
+    truncatedPayments: paymentsResult.truncated,
+    truncatedUsers: usersResult.truncated,
     pagesScannedPublicShares: sharesResult.pagesScanned,
     pagesScannedProjects: projectsResult.pagesScanned,
+    pagesScannedOrders: ordersResult.pagesScanned,
+    pagesScannedPayments: paymentsResult.pagesScanned,
+    pagesScannedUsers: usersResult.pagesScanned,
   });
 }
