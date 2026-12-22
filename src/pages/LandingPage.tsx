@@ -178,7 +178,7 @@ const FAQS = [
   },
   {
     q: 'Can I preview each theme before placing an order?',
-    a: 'Yes. Tap Customize Your Surprise on any of the four occasion cards above to try the interactive visuals, scenes, and audio live before deciding.',
+    a: 'Yes. Tap any occasion card image or the Featured Themes preview links to try the interactive visuals, scenes, and audio live—then tap Customize Your Surprise to place your order.',
   },
 ];
 
@@ -498,7 +498,7 @@ export function LandingPage() {
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          navigateTo(demoUrl);
+                          navigateTo(`/order?category=${encodeURIComponent(cat.slug)}`);
                         }}
                         className={`w-full min-h-[42px] px-2 py-2 sm:px-3 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-semibold leading-tight text-center flex items-center justify-center gap-1 cursor-pointer transition-colors ${meta.buttonClass}`}
                       >
