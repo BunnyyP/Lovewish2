@@ -305,11 +305,11 @@ export function TheBigQuestionExperience({
   // =========================================================================
   if (!hasEntered) {
     return (
-      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} flex flex-col bg-[#0B1021]`}>
+      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} relative flex flex-col bg-[#0B1021]`}>
         {topBanner && (
           <div
-            className="relative z-40 shrink-0"
-            style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+            className="absolute inset-x-0 top-0 z-50 pointer-events-none px-2.5 sm:px-4 flex items-center"
+            style={{ paddingTop: embedded ? '0.5rem' : 'max(0.5rem, env(safe-area-inset-top, 0px))' }}
           >
             {topBanner}
           </div>
@@ -1054,7 +1054,7 @@ export function TheBigQuestionExperience({
               type="button"
               onClick={() => setEffectsEnabled((v) => !v)}
               aria-label={effectsEnabled ? 'Turn stars off' : 'Turn stars on'}
-              className="hidden sm:inline-flex items-center px-3 min-h-[38px] rounded-full border border-[#C4B5FD]/35 text-xs font-medium text-[#C7D2FE] hover:bg-white/5 cursor-pointer whitespace-nowrap"
+              className="hidden sm:inline-flex items-center px-3 h-9 rounded-full bg-stone-950/55 hover:bg-stone-900/75 backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.2)] text-xs font-medium text-[#C7D2FE] cursor-pointer whitespace-nowrap transition-colors"
             >
               {effectsEnabled ? 'Stars On' : 'Stars Off'}
             </button>

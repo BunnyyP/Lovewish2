@@ -250,7 +250,6 @@ export function CinematicStoryStage({
   const activeScene = scenes[currentIdx] || scenes[0];
   const isFirst = currentIdx === 0;
   const isLast = currentIdx >= scenes.length - 1;
-  const progressPct = scenes.length > 0 ? ((currentIdx + 1) / scenes.length) * 100 : 100;
 
   const preset = useMemo(
     () => getCinematicTransitionPreset(theme, activeScene?.transitionStyle ?? transitionStyle),
@@ -577,113 +576,28 @@ export function CinematicStoryStage({
         )}
       </AnimatePresence>
 
-      {/* Optional compact owner preview / studio banner */}
-      {topBanner && (
-        <div
-          className="relative z-40 shrink-0"
-          style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
-        >
-          {topBanner}
-        </div>
-      )}
-
-      {/* Minimal Universal Story Header (compact 44-48px mobile height, safe-area aware) */}
-      <header
-        className={`relative z-30 shrink-0 backdrop-blur-md border-b ${chromeTone.borderClass}`}
-        style={{
-          paddingTop: embedded || topBanner ? undefined : 'env(safe-area-inset-top, 0px)',
-        }}
-      >
-        <div className="h-11 sm:h-12 max-w-6xl mx-auto px-2.5 sm:px-5 flex items-center justify-between gap-2">
-          {/* Left: Story Title / Exit */}
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label={closeLabel}
-                className={`inline-flex items-center justify-center w-9 h-9 min-w-[36px] min-h-[36px] rounded-full cursor-pointer transition-colors shrink-0 ${chromeTone.secondaryBtnClass}`}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-            <div className="min-w-0 leading-tight">
-              {storyTitle && (
-                <div className={`text-xs sm:text-sm font-semibold truncate ${chromeTone.titleClass}`}>
-                  {storyTitle}
-                </div>
-              )}
-              <div className={`text-[10.5px] sm:text-[11px] font-medium truncate tabular-nums ${chromeTone.mutedClass}`}>
-                {currentIdx + 1} / {scenes.length}
-                {activeScene.title ? ` · ${activeScene.title}` : ` · ${activeScene.label}`}
-              </div>
-            </div>
-          </div>
-
-          {/* Right: Compact Actions (Skip + Share/Edit) */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            {headerActions}
-            {!isLast && (scenes.length > 2 || onSkip) && (
-              <button
-                type="button"
-                disabled={isLocked}
-                onClick={handleSkip}
-                aria-label={`${skipLabel} to finale`}
-                title={`${skipLabel} to finale`}
-                className={`inline-flex items-center justify-center gap-1 px-2.5 h-9 min-w-[36px] rounded-full text-[11px] font-semibold cursor-pointer transition-all disabled:opacity-40 shrink-0 ${chromeTone.secondaryBtnClass}`}
-              >
-                <span className="hidden min-[390px]:inline">{skipLabel}</span>
-                <SkipForward className="w-3.5 h-3.5 shrink-0" />
-              </button>
-            )}
-            {onShare && (
-              <button
-                type="button"
-                onClick={onShare}
-                aria-label={shareCopied ? 'Link copied' : 'Share surprise'}
-                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 min-w-[36px] rounded-full text-xs font-semibold cursor-pointer transition-all shrink-0 ${chromeTone.secondaryBtnClass}`}
-              >
-                {shareCopied ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                ) : (
-                  <Share2 className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span className="hidden sm:inline">{shareCopied ? 'Copied' : 'Share'}</span>
-              </button>
-            )}
-            {onOpenCustomizer && (
-              <button
-                type="button"
-                onClick={onOpenCustomizer}
-                aria-label="Customize surprise"
-                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 min-w-[36px] rounded-full text-xs font-semibold cursor-pointer transition-all shrink-0 ${chromeTone.primaryBtnClass}`}
-              >
-                <Wand2 className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">Edit</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Hairline Cinematic Progress Rail */}
-        <div className="h-[2px] w-full bg-current/10 overflow-hidden" aria-hidden="true">
-          <div
-            className={`h-full transition-all duration-500 ease-out ${chromeTone.progressFillClass}`}
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
-      </header>
-
-      {/* Main Single-Scene Viewport (scroll-free when fitted; safety scroll only if overflowing) */}
+      {/* Full-Bleed Edge-to-Edge Scene Viewport (theme artwork continues behind floating overlays) */}
       <div
         ref={scrollViewportRef}
-        className={`relative z-20 flex-1 min-h-0 overflow-x-clip overscroll-contain ${
+        className={`absolute inset-0 z-20 overflow-x-clip overscroll-contain ${
           isLocked || !hasSceneOverflow ? 'overflow-y-hidden' : 'overflow-y-auto scroll-smooth'
         }`}
       >
         <div
-          className="min-h-full w-full flex flex-col justify-center py-1.5 sm:py-4 px-0"
-          style={{ perspective: '1400px' }}
+          className="min-h-full w-full flex flex-col justify-center px-0"
+          style={{
+            perspective: '1400px',
+            paddingTop: embedded
+              ? '3.4rem'
+              : 'max(3.4rem, calc(env(safe-area-inset-top, 0px) + 2.9rem))',
+            paddingBottom: embedded
+              ? bottomAccessory
+                ? '6.2rem'
+                : '4.1rem'
+              : bottomAccessory
+                ? 'max(6.2rem, calc(env(safe-area-inset-bottom, 0px) + 5.6rem))'
+                : 'max(4.1rem, calc(env(safe-area-inset-bottom, 0px) + 3.6rem))',
+          }}
         >
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
@@ -717,40 +631,163 @@ export function CinematicStoryStage({
         </div>
       </div>
 
-      {/* Optional compact floating accessory (e.g., Mini vinyl bar) */}
-      {bottomAccessory && (
-        <div className="relative z-30 shrink-0 px-3 pt-1">{bottomAccessory}</div>
-      )}
-
-      {/* Slim Bottom Story Navigation Dock (~58px excluding safe-area inset, centered indicators) */}
-      <footer
-        className={`relative z-30 shrink-0 backdrop-blur-md border-t shadow-[0_-4px_20px_rgba(0,0,0,0.08)] ${chromeTone.borderClass}`}
+      {/* Single Borderless Floating Top Overlay (zero black bar, zero divider lines, zero double headers) */}
+      <div
+        className="absolute inset-x-0 top-0 z-40 pointer-events-none px-2.5 sm:px-4"
         style={{
-          paddingBottom: embedded ? '0px' : 'env(safe-area-inset-bottom, 0px)',
+          paddingTop: embedded ? '0.5rem' : 'max(0.5rem, env(safe-area-inset-top, 0px))',
         }}
       >
-        <div
-          className={`max-w-5xl mx-auto px-3 sm:px-5 h-[58px] sm:h-[60px] grid grid-cols-[1fr_auto_1fr] items-center gap-2 ${
-            reserveAudioCorner ? 'pr-16 sm:pr-20' : ''
-          }`}
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-1.5">
+          {topBanner ? (
+            /* Preview mode: single compact floating row merging Home / Step / Audio / Order */
+            <>
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 pointer-events-none">
+                {topBanner}
+                <span
+                  aria-label={`Scene ${currentIdx + 1} of ${scenes.length}`}
+                  className={`inline-flex items-center px-2 h-8 rounded-full text-[10.5px] font-semibold tabular-nums backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.14)] pointer-events-auto shrink-0 ${
+                    chromeTone.isDark
+                      ? 'bg-stone-950/55 text-stone-100'
+                      : 'bg-white/62 text-stone-800'
+                  }`}
+                >
+                  {currentIdx + 1}/{scenes.length}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
+                {headerActions}
+              </div>
+            </>
+          ) : (
+            /* Shared live / owner mode: floating scene chip on left + floating icon pills on right */
+            <>
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 pointer-events-none">
+                {onClose && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label={closeLabel}
+                    className={`pointer-events-auto inline-flex items-center justify-center w-9 h-9 rounded-full backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.16)] cursor-pointer transition-colors shrink-0 ${
+                      chromeTone.isDark
+                        ? 'bg-stone-950/55 text-stone-100 hover:bg-stone-900/75'
+                        : 'bg-white/68 text-stone-800 hover:bg-white/85'
+                    }`}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+                <div
+                  className={`pointer-events-auto inline-flex items-center gap-1.5 px-2.5 h-8 max-w-[60vw] sm:max-w-[340px] rounded-full backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.14)] min-w-0 ${
+                    chromeTone.isDark
+                      ? 'bg-stone-950/52 text-stone-100'
+                      : 'bg-white/64 text-stone-850'
+                  }`}
+                >
+                  <span className="text-[10.5px] sm:text-[11px] font-bold tabular-nums shrink-0 opacity-90">
+                    {currentIdx + 1}/{scenes.length}
+                  </span>
+                  {(activeScene.title || activeScene.label || storyTitle) && (
+                    <span className="hidden min-[380px]:inline text-[11px] font-medium truncate opacity-85">
+                      {activeScene.title || activeScene.label || storyTitle}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
+                {headerActions}
+                {!isLast && (scenes.length > 2 || onSkip) && (
+                  <button
+                    type="button"
+                    disabled={isLocked}
+                    onClick={handleSkip}
+                    aria-label={`${skipLabel} to finale`}
+                    title={`${skipLabel} to finale`}
+                    className={`inline-flex items-center justify-center gap-1 px-2.5 h-9 min-w-[36px] rounded-full text-[11px] font-semibold backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.14)] cursor-pointer transition-all disabled:opacity-40 shrink-0 ${
+                      chromeTone.isDark
+                        ? 'bg-stone-950/55 text-stone-100 hover:bg-stone-900/75'
+                        : 'bg-white/68 text-stone-800 hover:bg-white/85'
+                    }`}
+                  >
+                    <span className="hidden sm:inline">{skipLabel}</span>
+                    <SkipForward className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+                )}
+                {onShare && (
+                  <button
+                    type="button"
+                    onClick={onShare}
+                    aria-label={shareCopied ? 'Link copied' : 'Share surprise'}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 min-w-[36px] rounded-full text-xs font-semibold backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.14)] cursor-pointer transition-all shrink-0 ${
+                      chromeTone.isDark
+                        ? 'bg-stone-950/55 text-stone-100 hover:bg-stone-900/75'
+                        : 'bg-white/68 text-stone-800 hover:bg-white/85'
+                    }`}
+                  >
+                    {shareCopied ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    ) : (
+                      <Share2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="hidden sm:inline">{shareCopied ? 'Copied' : 'Share'}</span>
+                  </button>
+                )}
+                {onOpenCustomizer && (
+                  <button
+                    type="button"
+                    onClick={onOpenCustomizer}
+                    aria-label="Customize surprise"
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 min-w-[36px] rounded-full text-xs font-semibold shadow-[0_4px_14px_rgba(0,0,0,0.18)] cursor-pointer transition-all shrink-0 ${chromeTone.primaryBtnClass}`}
+                  >
+                    <Wand2 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Edit</span>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Borderless Floating Bottom Navigation Capsule (no footer slab, no horizontal divider) */}
+      <div
+        className="absolute inset-x-0 bottom-0 z-40 pointer-events-none flex flex-col items-center gap-1.5 px-3"
+        style={{
+          paddingBottom: embedded ? '0.6rem' : 'max(0.6rem, env(safe-area-inset-bottom, 0px))',
+        }}
+      >
+        {bottomAccessory && (
+          <div className="pointer-events-auto w-full max-w-md">{bottomAccessory}</div>
+        )}
+
+        <nav
+          aria-label="Scene navigation"
+          className={`pointer-events-auto inline-flex items-center justify-center gap-1 sm:gap-2 p-1.5 rounded-full backdrop-blur-xl max-w-full ${
+            chromeTone.isDark
+              ? 'bg-stone-950/58 shadow-[0_8px_28px_rgba(0,0,0,0.42)]'
+              : 'bg-white/64 shadow-[0_8px_28px_rgba(30,15,20,0.16)]'
+          } ${reserveAudioCorner ? 'mr-12 sm:mr-14' : ''}`}
         >
           {/* Previous Button */}
-          <div className="flex items-center justify-start">
-            <button
-              type="button"
-              disabled={isFirst || isLocked}
-              onClick={goPrev}
-              aria-label="Previous scene"
-              className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-4 h-[38px] sm:h-[40px] min-w-[40px] rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer disabled:opacity-30 disabled:cursor-default shrink-0 ${chromeTone.secondaryBtnClass}`}
-            >
-              <ChevronLeft className="w-4 h-4 shrink-0" />
-              <span className="hidden min-[400px]:inline">Prev</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={isFirst || isLocked}
+            onClick={goPrev}
+            aria-label="Previous scene"
+            className={`inline-flex items-center justify-center gap-1 h-[38px] min-w-[38px] px-2.5 sm:px-3.5 rounded-full text-xs font-semibold transition-all cursor-pointer disabled:opacity-30 disabled:cursor-default shrink-0 ${
+              chromeTone.isDark
+                ? 'bg-white/12 text-white hover:bg-white/20'
+                : 'bg-stone-900/7 text-stone-800 hover:bg-stone-900/12'
+            }`}
+          >
+            <ChevronLeft className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Prev</span>
+          </button>
 
-          {/* Centered Scene Dots / Step Indicator */}
+          {/* Centered Scene Progress Dots */}
           <div
-            className="flex items-center justify-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar max-w-[175px] sm:max-w-[380px] px-1"
+            className="flex items-center justify-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar max-w-[155px] sm:max-w-[340px] px-1"
             role="tablist"
             aria-label="Story scenes"
           >
@@ -772,9 +809,9 @@ export function CinematicStoryStage({
                   <span
                     className={`block h-1.5 rounded-full transition-all duration-300 ${
                       active
-                        ? `w-5 sm:w-6 ${chromeTone.dotActiveClass}`
+                        ? `w-4 sm:w-6 ${chromeTone.dotActiveClass}`
                         : visited
-                          ? `w-2 opacity-75 ${chromeTone.dotActiveClass}`
+                          ? `w-1.5 opacity-70 ${chromeTone.dotActiveClass}`
                           : `w-1.5 ${chromeTone.dotIdleClass}`
                     }`}
                   />
@@ -784,33 +821,31 @@ export function CinematicStoryStage({
           </div>
 
           {/* Primary Next / Replay Action */}
-          <div className="flex items-center justify-end">
-            {!isLast ? (
-              <button
-                type="button"
-                disabled={isLocked}
-                onClick={goNext}
-                aria-label={`Next: ${scenes[currentIdx + 1]?.label || 'Continue'}`}
-                className={`inline-flex items-center justify-center gap-1 px-3 sm:px-5 h-[38px] sm:h-[40px] rounded-full text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-60 shrink-0 ${chromeTone.primaryBtnClass}`}
-              >
-                <span>Next</span>
-                <ChevronRight className="w-4 h-4 shrink-0" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={isLocked}
-                onClick={handleReplay}
-                aria-label={replayLabel}
-                className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 h-[38px] sm:h-[40px] rounded-full text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] shrink-0 ${chromeTone.primaryBtnClass}`}
-              >
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate max-w-[92px] sm:max-w-none">{replayLabel}</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </footer>
+          {!isLast ? (
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={goNext}
+              aria-label={`Next: ${scenes[currentIdx + 1]?.label || 'Continue'}`}
+              className={`inline-flex items-center justify-center gap-0.5 px-3.5 sm:px-4 h-[38px] rounded-full text-xs font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-60 shrink-0 ${chromeTone.primaryBtnClass}`}
+            >
+              <span>Next</span>
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={handleReplay}
+              aria-label={replayLabel}
+              className={`inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 h-[38px] rounded-full text-xs font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] shrink-0 ${chromeTone.primaryBtnClass}`}
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate max-w-[84px] sm:max-w-none">{replayLabel}</span>
+            </button>
+          )}
+        </nav>
+      </div>
     </section>
   );
 }

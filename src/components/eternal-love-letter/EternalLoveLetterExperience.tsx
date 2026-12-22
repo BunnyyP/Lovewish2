@@ -537,11 +537,11 @@ export function EternalLoveLetterExperience({
 
   if (!hasEntered) {
     return (
-      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} flex flex-col bg-[#1A020A]`}>
+      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} relative flex flex-col bg-[#1A020A]`}>
         {topBanner && (
           <div
-            className="relative z-40 shrink-0"
-            style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+            className="absolute inset-x-0 top-0 z-50 pointer-events-none px-2.5 sm:px-4 flex items-center"
+            style={{ paddingTop: embedded ? '0.5rem' : 'max(0.5rem, env(safe-area-inset-top, 0px))' }}
           >
             {topBanner}
           </div>
@@ -649,7 +649,7 @@ export function EternalLoveLetterExperience({
                 type="button"
                 onClick={togglePlay}
                 aria-label={isPlaying ? 'Pause song' : 'Play song'}
-                className="inline-flex items-center justify-center w-[38px] h-[38px] rounded-full bg-[#881337] text-white hover:bg-[#9F1239] cursor-pointer shrink-0 transition-colors"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#881337]/92 text-white hover:bg-[#9F1239] backdrop-blur-xl shadow-[0_4px_14px_rgba(136,19,55,0.28)] cursor-pointer shrink-0 transition-colors"
               >
                 {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
               </button>
@@ -659,7 +659,7 @@ export function EternalLoveLetterExperience({
               onClick={() => setEffectsEnabled((e) => !e)}
               title={effectsEnabled ? 'Pause floating petals' : 'Show floating petals'}
               aria-label={effectsEnabled ? 'Pause floating petals' : 'Show floating petals'}
-              className="hidden sm:inline-flex items-center px-3 min-h-[38px] rounded-full border border-[#DFC9A6] bg-[#FFFDF9] text-xs font-semibold text-[#5B0E24] cursor-pointer"
+              className="hidden sm:inline-flex items-center px-3 h-9 rounded-full bg-white/68 hover:bg-white/85 backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.14)] text-xs font-semibold text-[#5B0E24] cursor-pointer transition-colors"
             >
               {effectsEnabled ? 'Petals On' : 'Petals Off'}
             </button>
@@ -670,7 +670,7 @@ export function EternalLoveLetterExperience({
                 setHasEntered(false);
               }}
               aria-label="Replay wax seal"
-              className="inline-flex items-center justify-center w-[38px] h-[38px] rounded-full border border-[#DFC9A6] bg-[#FFFDF9] text-[#5B0E24] hover:bg-[#FAF2E6] cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white/68 hover:bg-white/85 backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.14)] text-[#5B0E24] cursor-pointer shrink-0 transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>

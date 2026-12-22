@@ -181,10 +181,10 @@ export function AudioController({
           onClick={toggleMusic}
           title={isPlaying ? 'Pause music' : 'Play music'}
           aria-label={isPlaying ? 'Pause background music' : 'Play background music'}
-          className={`inline-flex items-center justify-center gap-1.5 min-w-[38px] min-h-[38px] px-2.5 rounded-full backdrop-blur-md border transition-all cursor-pointer shrink-0 ${
+          className={`inline-flex items-center justify-center gap-1.5 min-w-[36px] h-9 px-2.5 rounded-full backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.18)] transition-all cursor-pointer shrink-0 ${
             isPlaying
-              ? 'bg-rose-600/90 text-white border-rose-300/60 shadow-sm'
-              : 'bg-stone-900/75 text-stone-200 border-white/20 hover:bg-stone-800'
+              ? 'bg-rose-600/90 text-white'
+              : 'bg-stone-950/58 text-stone-100 hover:bg-stone-950/76'
           }`}
         >
           {isPlaying ? (
@@ -193,7 +193,7 @@ export function AudioController({
             <VolumeX className="w-4 h-4 shrink-0" />
           )}
           <span className="hidden sm:inline text-xs font-semibold">
-            {isPlaying ? 'Sound On' : 'Sound Off'}
+            {isPlaying ? 'Sound' : 'Muted'}
           </span>
         </button>
       </>

@@ -194,9 +194,9 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
 
   return (
     <div
-      className={`relative min-h-[calc(100dvh-3rem)] flex items-center justify-center ${themeStyles.canvasBg} ${
+      className={`relative min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh] flex items-center justify-center ${themeStyles.canvasBg} ${
         themeStyles.isDark ? 'text-stone-100' : 'text-stone-900'
-      } backdrop-blur-md px-4 py-5 sm:py-8 overflow-y-auto`}
+      } backdrop-blur-md px-4 pt-16 pb-8 sm:py-8 overflow-y-auto`}
     >
       {themeStyles.worldAtmosphereStyle && (
         <div

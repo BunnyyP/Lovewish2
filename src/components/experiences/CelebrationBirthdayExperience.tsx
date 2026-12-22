@@ -2098,11 +2098,11 @@ export function CelebrationBirthdayExperience({
 
   if (!envelopeOpened) {
     return (
-      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} flex flex-col bg-[#FFF2F5]`}>
+      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} relative flex flex-col bg-[#FFF2F5]`}>
         {topBanner && (
           <div
-            className="relative z-40 shrink-0"
-            style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+            className="absolute inset-x-0 top-0 z-50 pointer-events-none px-2.5 sm:px-4 flex items-center"
+            style={{ paddingTop: embedded ? '0.5rem' : 'max(0.5rem, env(safe-area-inset-top, 0px))' }}
           >
             {topBanner}
           </div>
@@ -2142,8 +2142,15 @@ export function CelebrationBirthdayExperience({
   // =====================================================================
   if (!showPartyStage) {
     return (
-      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} flex flex-col overflow-hidden bg-gradient-to-b from-[#FFF2F5] via-[#FFF6F8] to-[#FFEAF0] text-[#3A1422]`}>
-        {topBanner && <div className="relative z-40 shrink-0">{topBanner}</div>}
+      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} relative flex flex-col overflow-hidden bg-gradient-to-b from-[#FFF2F5] via-[#FFF6F8] to-[#FFEAF0] text-[#3A1422]`}>
+        {topBanner && (
+          <div
+            className="absolute inset-x-0 top-0 z-50 pointer-events-none px-2.5 sm:px-4 flex items-center"
+            style={{ paddingTop: embedded ? '0.5rem' : 'max(0.5rem, env(safe-area-inset-top, 0px))' }}
+          >
+            {topBanner}
+          </div>
+        )}
         <div id="bday-film" ref={rootRef} className="bday-film-root flex-1 min-h-0">
         <main className="scene">
           <canvas
@@ -3331,7 +3338,7 @@ export function CelebrationBirthdayExperience({
                 sound.playCelebrationPop();
                 fireFireworks();
               }}
-              className="hidden sm:inline-flex items-center px-3 min-h-[38px] rounded-full bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] hover:opacity-95 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+              className="hidden sm:inline-flex items-center px-3 h-9 rounded-full bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] hover:opacity-95 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(249,115,22,0.3)]"
             >
               Fireworks
             </button>

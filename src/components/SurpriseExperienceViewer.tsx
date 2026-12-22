@@ -486,6 +486,49 @@ export function SurpriseExperienceViewer({
     sectionLabelMap,
   ]);
 
+  // Single DRY Borderless Floating Preview Toolbar (zero full-width slab, zero border-b)
+  const floatingPreviewBar = topBannerLabel ? (
+    <div className="flex items-center justify-between gap-1.5 flex-1 min-w-0 pointer-events-none">
+      <div className="flex items-center gap-1.5 min-w-0 pointer-events-none">
+        {onBackToStudio && (
+          <button
+            type="button"
+            onClick={onBackToStudio}
+            aria-label={backButtonLabel}
+            className="pointer-events-auto inline-flex items-center gap-1 px-2.5 sm:px-3 h-9 rounded-full bg-stone-950/58 hover:bg-stone-950/76 text-white text-xs font-semibold backdrop-blur-xl shadow-[0_4px_16px_rgba(0,0,0,0.2)] cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+            <span className="sm:hidden">{backButtonLabel.replace(/^Back to\s+/i, '')}</span>
+            <span className="hidden sm:inline">{backButtonLabel}</span>
+          </button>
+        )}
+        <span className="hidden min-[460px]:inline-flex items-center px-2.5 h-8 rounded-full bg-stone-950/42 text-amber-100 text-[11px] font-medium backdrop-blur-xl shadow-[0_4px_14px_rgba(0,0,0,0.14)] whitespace-nowrap shrink-0 pointer-events-auto">
+          Preview Only
+        </span>
+      </div>
+
+      {!readOnlyRecipient && onOpenCustomizer ? (
+        <button
+          type="button"
+          onClick={onOpenCustomizer}
+          className="pointer-events-auto px-3 h-9 rounded-full bg-rose-600/92 hover:bg-rose-500 text-white text-xs font-semibold backdrop-blur-xl shadow-[0_4px_16px_rgba(225,29,72,0.3)] cursor-pointer shrink-0 whitespace-nowrap transition-all"
+        >
+          <span className="sm:hidden">Customize</span>
+          <span className="hidden sm:inline">Open Customizer</span>
+        </button>
+      ) : onOrderDemo ? (
+        <button
+          type="button"
+          onClick={onOrderDemo}
+          className="pointer-events-auto px-3 sm:px-3.5 h-9 rounded-full bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white text-[11.5px] sm:text-xs font-semibold shadow-[0_4px_16px_rgba(225,29,72,0.32)] cursor-pointer shrink-0 whitespace-nowrap transition-all"
+        >
+          <span className="min-[420px]:hidden">Order</span>
+          <span className="hidden min-[420px]:inline">Order &amp; Customize</span>
+        </button>
+      ) : null}
+    </div>
+  ) : null;
+
   if (isExclusive) {
     const isBirthdayFilm = resolvedTheme === 'celebration-experience';
 
@@ -519,47 +562,14 @@ export function SurpriseExperienceViewer({
           />
         )}
 
-        {((requiresSiteLock && !isSiteUnlocked) || isCountdownLocked) && topBannerLabel && (
-          <div className="bg-stone-950/95 backdrop-blur-md text-white px-2.5 sm:px-4 h-12 flex items-center justify-between gap-2 relative z-50 border-b border-white/10 shrink-0">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              {onBackToStudio && (
-                <button
-                  type="button"
-                  onClick={onBackToStudio}
-                  aria-label={backButtonLabel}
-                  className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                  <span className="sm:hidden">{backButtonLabel.replace(/^Back to\s+/i, '')}</span>
-                  <span className="hidden sm:inline">{backButtonLabel}</span>
-                </button>
-              )}
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-semibold text-amber-200 whitespace-nowrap shrink-0">
-                Preview Only
-              </span>
-              <span className="hidden sm:inline truncate text-xs font-medium text-stone-300">
-                {topBannerLabel.replace(/^Preview Only\s*[·—-]\s*/i, '')}
-              </span>
-            </div>
-            {!readOnlyRecipient && onOpenCustomizer ? (
-              <button
-                type="button"
-                onClick={onOpenCustomizer}
-                className="px-3 h-9 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                <span className="sm:hidden">Customize</span>
-                <span className="hidden sm:inline">Open Customizer</span>
-              </button>
-            ) : onOrderDemo ? (
-              <button
-                type="button"
-                onClick={onOrderDemo}
-                className="px-2.5 sm:px-3.5 h-9 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white text-[11px] sm:text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                <span className="min-[390px]:hidden">Order</span>
-                <span className="hidden min-[390px]:inline">Order &amp; Customize</span>
-              </button>
-            ) : null}
+        {((requiresSiteLock && !isSiteUnlocked) || isCountdownLocked) && floatingPreviewBar && (
+          <div
+            className="absolute inset-x-0 top-0 z-50 pointer-events-none px-2.5 sm:px-4 flex items-center"
+            style={{
+              paddingTop: embedded ? '0.5rem' : 'max(0.5rem, env(safe-area-inset-top, 0px))',
+            }}
+          >
+            {floatingPreviewBar}
           </div>
         )}
 
@@ -619,51 +629,7 @@ export function SurpriseExperienceViewer({
                 previewSkipIntro={Boolean(topBannerLabel && !readOnlyRecipient)}
                 embedded={embedded}
                 disableHistorySync={disableHistorySync}
-                topBanner={
-                  topBannerLabel ? (
-                    <div className="bg-stone-950/95 backdrop-blur-md text-white px-2.5 sm:px-4 h-12 flex items-center justify-between gap-2 border-b border-white/10">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        {onBackToStudio && (
-                          <button
-                            type="button"
-                            onClick={onBackToStudio}
-                            aria-label={backButtonLabel}
-                            className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
-                          >
-                            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                            <span className="sm:hidden">{backButtonLabel.replace(/^Back to\s+/i, '')}</span>
-                            <span className="hidden sm:inline">{backButtonLabel}</span>
-                          </button>
-                        )}
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-semibold text-amber-200 whitespace-nowrap shrink-0">
-                          Preview Only
-                        </span>
-                        <span className="hidden sm:inline truncate text-xs font-medium text-stone-300">
-                          {topBannerLabel.replace(/^Preview Only\s*[·—-]\s*/i, '')}
-                        </span>
-                      </div>
-                      {!readOnlyRecipient && onOpenCustomizer ? (
-                        <button
-                          type="button"
-                          onClick={onOpenCustomizer}
-                          className="px-3 h-9 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          <span className="sm:hidden">Customize</span>
-                          <span className="hidden sm:inline">Open Customizer</span>
-                        </button>
-                      ) : onOrderDemo ? (
-                        <button
-                          type="button"
-                          onClick={onOrderDemo}
-                          className="px-2.5 sm:px-3.5 h-9 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white text-[11px] sm:text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          <span className="min-[390px]:hidden">Order</span>
-                          <span className="hidden min-[390px]:inline">Order &amp; Customize</span>
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null
-                }
+                topBanner={floatingPreviewBar}
               />
             ) : resolvedTheme === 'eternal-love-letter' ? (
               <EternalLoveLetterExperience
@@ -675,51 +641,7 @@ export function SurpriseExperienceViewer({
                 previewSkipEnvelope={Boolean(topBannerLabel && !readOnlyRecipient)}
                 embedded={embedded}
                 disableHistorySync={disableHistorySync}
-                topBanner={
-                  topBannerLabel ? (
-                    <div className="bg-stone-950/95 backdrop-blur-md text-white px-2.5 sm:px-4 h-12 flex items-center justify-between gap-2 border-b border-white/10">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        {onBackToStudio && (
-                          <button
-                            type="button"
-                            onClick={onBackToStudio}
-                            aria-label={backButtonLabel}
-                            className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
-                          >
-                            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                            <span className="sm:hidden">{backButtonLabel.replace(/^Back to\s+/i, '')}</span>
-                            <span className="hidden sm:inline">{backButtonLabel}</span>
-                          </button>
-                        )}
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-semibold text-amber-200 whitespace-nowrap shrink-0">
-                          Preview Only
-                        </span>
-                        <span className="hidden sm:inline truncate text-xs font-medium text-stone-300">
-                          {topBannerLabel.replace(/^Preview Only\s*[·—-]\s*/i, '')}
-                        </span>
-                      </div>
-                      {!readOnlyRecipient && onOpenCustomizer ? (
-                        <button
-                          type="button"
-                          onClick={onOpenCustomizer}
-                          className="px-3 h-9 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          <span className="sm:hidden">Customize</span>
-                          <span className="hidden sm:inline">Open Customizer</span>
-                        </button>
-                      ) : onOrderDemo ? (
-                        <button
-                          type="button"
-                          onClick={onOrderDemo}
-                          className="px-2.5 sm:px-3.5 h-9 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white text-[11px] sm:text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          <span className="min-[390px]:hidden">Order</span>
-                          <span className="hidden min-[390px]:inline">Order &amp; Customize</span>
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null
-                }
+                topBanner={floatingPreviewBar}
               />
             ) : resolvedTheme === 'our-forever-story' ? (
               <OurForeverStoryExperience
@@ -732,51 +654,7 @@ export function SurpriseExperienceViewer({
                 previewSkipIntro={Boolean(topBannerLabel && !readOnlyRecipient)}
                 embedded={embedded}
                 disableHistorySync={disableHistorySync}
-                topBanner={
-                  topBannerLabel ? (
-                    <div className="bg-stone-950/95 backdrop-blur-md text-white px-2.5 sm:px-4 h-12 flex items-center justify-between gap-2 border-b border-white/10">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        {onBackToStudio && (
-                          <button
-                            type="button"
-                            onClick={onBackToStudio}
-                            aria-label={backButtonLabel}
-                            className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
-                          >
-                            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                            <span className="sm:hidden">{backButtonLabel.replace(/^Back to\s+/i, '')}</span>
-                            <span className="hidden sm:inline">{backButtonLabel}</span>
-                          </button>
-                        )}
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-semibold text-amber-200 whitespace-nowrap shrink-0">
-                          Preview Only
-                        </span>
-                        <span className="hidden sm:inline truncate text-xs font-medium text-stone-300">
-                          {topBannerLabel.replace(/^Preview Only\s*[·—-]\s*/i, '')}
-                        </span>
-                      </div>
-                      {!readOnlyRecipient && onOpenCustomizer ? (
-                        <button
-                          type="button"
-                          onClick={onOpenCustomizer}
-                          className="px-3 h-9 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          <span className="sm:hidden">Customize</span>
-                          <span className="hidden sm:inline">Open Customizer</span>
-                        </button>
-                      ) : onOrderDemo ? (
-                        <button
-                          type="button"
-                          onClick={onOrderDemo}
-                          className="px-2.5 sm:px-3.5 h-9 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white text-[11px] sm:text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          <span className="min-[390px]:hidden">Order</span>
-                          <span className="hidden min-[390px]:inline">Order &amp; Customize</span>
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null
-                }
+                topBanner={floatingPreviewBar}
               />
             ) : (
               <TheBigQuestionExperience
@@ -789,101 +667,23 @@ export function SurpriseExperienceViewer({
                 previewSkipIntro={Boolean(topBannerLabel && !readOnlyRecipient)}
                 embedded={embedded}
                 disableHistorySync={disableHistorySync}
-                topBanner={
-                  topBannerLabel ? (
-                    <div className="bg-stone-950/95 backdrop-blur-md text-white px-2.5 sm:px-4 h-12 flex items-center justify-between gap-2 border-b border-white/10">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        {onBackToStudio && (
-                          <button
-                            type="button"
-                            onClick={onBackToStudio}
-                            aria-label={backButtonLabel}
-                            className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
-                          >
-                            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                            <span className="sm:hidden">{backButtonLabel.replace(/^Back to\s+/i, '')}</span>
-                            <span className="hidden sm:inline">{backButtonLabel}</span>
-                          </button>
-                        )}
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-semibold text-amber-200 whitespace-nowrap shrink-0">
-                          Preview Only
-                        </span>
-                        <span className="hidden sm:inline truncate text-xs font-medium text-stone-300">
-                          {topBannerLabel.replace(/^Preview Only\s*[·—-]\s*/i, '')}
-                        </span>
-                      </div>
-                      {!readOnlyRecipient && onOpenCustomizer ? (
-                        <button
-                          type="button"
-                          onClick={onOpenCustomizer}
-                          className="px-3 h-9 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          <span className="sm:hidden">Customize</span>
-                          <span className="hidden sm:inline">Open Customizer</span>
-                        </button>
-                      ) : onOrderDemo ? (
-                        <button
-                          type="button"
-                          onClick={onOrderDemo}
-                          className="px-2.5 sm:px-3.5 h-9 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white text-[11px] sm:text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-                        >
-                          <span className="min-[390px]:hidden">Order</span>
-                          <span className="hidden min-[390px]:inline">Order &amp; Customize</span>
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null
-                }
+                topBanner={floatingPreviewBar}
               />
             )}
           </Suspense>
         )}
-
       </div>
     );
   }
 
-  const topBannerNode = topBannerLabel ? (
-    <div className="bg-stone-950/95 backdrop-blur-md text-white px-2.5 sm:px-4 h-12 flex items-center justify-between gap-2 border-b border-white/10">
-      <div className="flex items-center gap-2 min-w-0 flex-1">
-        {onBackToStudio && (
-          <button
-            type="button"
-            onClick={onBackToStudio}
-            aria-label={backButtonLabel}
-            className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-            <span className="sm:hidden">{backButtonLabel.replace(/^Back to\s+/i, '')}</span>
-            <span className="hidden sm:inline">{backButtonLabel}</span>
-          </button>
-        )}
-        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white/10 text-[11px] font-semibold text-amber-200 whitespace-nowrap shrink-0">
-          Preview Only
-        </span>
-        <span className="hidden sm:inline truncate text-xs font-medium text-stone-300">
-          {topBannerLabel.replace(/^Preview Only\s*[·—-]\s*/i, '')}
-        </span>
-      </div>
-      {!readOnlyRecipient && onOpenCustomizer ? (
-        <button
-          type="button"
-          onClick={onOpenCustomizer}
-          className="px-3 h-9 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-        >
-          <span className="sm:hidden">Customize</span>
-          <span className="hidden sm:inline">Open Customizer</span>
-        </button>
-      ) : onOrderDemo ? (
-        <button
-          type="button"
-          onClick={onOrderDemo}
-          className="px-2.5 sm:px-3.5 h-9 rounded-lg bg-gradient-to-r from-rose-600 to-amber-600 hover:brightness-110 text-white text-[11px] sm:text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-        >
-          <span className="min-[390px]:hidden">Order</span>
-          <span className="hidden min-[390px]:inline">Order &amp; Customize</span>
-        </button>
-      ) : null}
+  const topBannerNode = floatingPreviewBar ? (
+    <div
+      className="absolute inset-x-0 top-0 z-50 pointer-events-none px-2.5 sm:px-4 flex items-center"
+      style={{
+        paddingTop: embedded ? '0.5rem' : 'max(0.5rem, env(safe-area-inset-top, 0px))',
+      }}
+    >
+      {floatingPreviewBar}
     </div>
   ) : null;
 
@@ -1042,7 +842,7 @@ export function SurpriseExperienceViewer({
         onShare={shareId ? handleCopyShareLink : undefined}
         shareCopied={shareCopied}
         onOpenCustomizer={!readOnlyRecipient ? onOpenCustomizer : undefined}
-        topBanner={topBannerNode}
+        topBanner={floatingPreviewBar}
         disableHistorySync={disableHistorySync}
         historyParam={isBirthdayExperience ? 'chapter' : 'scene'}
         embedded={embedded}

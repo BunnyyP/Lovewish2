@@ -208,11 +208,11 @@ export function OurForeverStoryExperience({
   // =========================================================================
   if (!hasEntered) {
     return (
-      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} flex flex-col bg-[#062E22]`}>
+      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} relative flex flex-col bg-[#062E22]`}>
         {topBanner && (
           <div
-            className="relative z-40 shrink-0"
-            style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+            className="absolute inset-x-0 top-0 z-50 pointer-events-none px-2.5 sm:px-4 flex items-center"
+            style={{ paddingTop: embedded ? '0.5rem' : 'max(0.5rem, env(safe-area-inset-top, 0px))' }}
           >
             {topBanner}
           </div>
