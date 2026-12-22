@@ -1601,6 +1601,109 @@ body {
   }
 }
 
+/* ==========================================================================
+   LOVEWISH — UNIVERSAL SCROLL-FREE MOBILE STORY VIEWPORT SYSTEM
+   Scoped exclusively inside [data-story-stage="true"] .story-scene-content
+   so landing pages, customizer, and admin dashboards are untouched.
+   ========================================================================== */
+[data-story-stage="true"] .story-scene-content {
+  width: 100%;
+}
+
+/* Neutralize legacy full-page webpage vertical padding inside single-screen scenes */
+[data-story-stage="true"] .story-scene-content > section,
+[data-story-stage="true"] .story-scene-content > div > section {
+  padding-top: clamp(0.45rem, 1.5dvh, 1.25rem) !important;
+  padding-bottom: clamp(0.45rem, 1.5dvh, 1.25rem) !important;
+  padding-left: clamp(0.65rem, 2.8vw, 1.25rem) !important;
+  padding-right: clamp(0.65rem, 2.8vw, 1.25rem) !important;
+  scroll-margin-top: 0 !important;
+}
+
+@media (max-width: 767px) {
+  [data-story-stage="true"] .story-scene-content h1 {
+    font-size: clamp(1.55rem, 6.2vw, 2.35rem) !important;
+    line-height: 1.12 !important;
+  }
+  [data-story-stage="true"] .story-scene-content h2 {
+    font-size: clamp(1.3rem, 5vw, 1.95rem) !important;
+    line-height: 1.16 !important;
+  }
+  [data-story-stage="true"] .story-scene-content h3 {
+    font-size: clamp(1.05rem, 4.1vw, 1.4rem) !important;
+    line-height: 1.22 !important;
+  }
+
+  /* Compact vertical gaps & section header spacing on mobile */
+  [data-story-stage="true"] .story-scene-content .space-y-8 > :not(:first-child),
+  [data-story-stage="true"] .story-scene-content .space-y-10 > :not(:first-child),
+  [data-story-stage="true"] .story-scene-content .space-y-12 > :not(:first-child) {
+    margin-top: clamp(0.65rem, 1.6dvh, 1.15rem) !important;
+  }
+  [data-story-stage="true"] .story-scene-content .space-y-6 > :not(:first-child) {
+    margin-top: clamp(0.5rem, 1.3dvh, 0.9rem) !important;
+  }
+  [data-story-stage="true"] .story-scene-content .mb-12,
+  [data-story-stage="true"] .story-scene-content .mb-10,
+  [data-story-stage="true"] .story-scene-content .mb-8 {
+    margin-bottom: clamp(0.55rem, 1.5dvh, 1rem) !important;
+  }
+
+  /* Prevent large inline card paddings from pushing CTAs below the fold */
+  [data-story-stage="true"] .story-scene-content .p-8,
+  [data-story-stage="true"] .story-scene-content .p-7,
+  [data-story-stage="true"] .story-scene-content .p-6 {
+    padding: clamp(0.85rem, 2.4vw, 1.15rem) !important;
+  }
+
+  /* Keep non-modal inline media sized proportionally to mobile viewport */
+  [data-story-stage="true"] .story-scene-content img:not(.fixed img):not([data-allow-tall="true"]) {
+    max-height: clamp(150px, 32dvh, 270px);
+  }
+}
+
+/* Extra compact rhythm for short mobile heights (e.g., 360x640, 375x667, toolbar open) */
+@media (max-height: 700px) {
+  [data-story-stage="true"] .story-scene-content > section,
+  [data-story-stage="true"] .story-scene-content > div > section {
+    padding-top: 0.35rem !important;
+    padding-bottom: 0.35rem !important;
+  }
+  [data-story-stage="true"] .story-scene-content h1 {
+    font-size: clamp(1.35rem, 5.2vw, 1.9rem) !important;
+    line-height: 1.08 !important;
+  }
+  [data-story-stage="true"] .story-scene-content h2 {
+    font-size: clamp(1.18rem, 4.4vw, 1.6rem) !important;
+    line-height: 1.12 !important;
+  }
+  [data-story-stage="true"] .story-scene-content img:not(.fixed img):not([data-allow-tall="true"]) {
+    max-height: clamp(128px, 26dvh, 210px);
+  }
+}
+
+/* Automatic tight-fit fallback triggered by CinematicStoryStage ResizeObserver */
+[data-story-stage="true"][data-story-compact="tight"] .story-scene-content > section,
+[data-story-stage="true"][data-story-compact="tight"] .story-scene-content > div > section {
+  padding-top: 0.25rem !important;
+  padding-bottom: 0.25rem !important;
+}
+[data-story-stage="true"][data-story-compact="tight"] .story-scene-content .space-y-8 > :not(:first-child),
+[data-story-stage="true"][data-story-compact="tight"] .story-scene-content .space-y-6 > :not(:first-child),
+[data-story-stage="true"][data-story-compact="tight"] .story-scene-content .space-y-5 > :not(:first-child),
+[data-story-stage="true"][data-story-compact="tight"] .story-scene-content .space-y-4 > :not(:first-child) {
+  margin-top: 0.45rem !important;
+}
+[data-story-stage="true"][data-story-compact="tight"] .story-scene-content .p-6,
+[data-story-stage="true"][data-story-compact="tight"] .story-scene-content .p-5,
+[data-story-stage="true"][data-story-compact="tight"] .story-scene-content .p-4 {
+  padding: 0.7rem !important;
+}
+[data-story-stage="true"][data-story-compact="tight"] .story-scene-content img:not(.fixed img):not([data-allow-tall="true"]) {
+  max-height: clamp(120px, 24dvh, 195px);
+}
+
+
 @media (prefers-reduced-motion: no-preference) {
   html {
     scroll-behavior: smooth;

@@ -35,6 +35,7 @@ import {
   CinematicStoryStageChromeTone,
 } from '../cinematic/CinematicStoryStage';
 import { PaginatedMessageView } from '../cinematic/PaginatedMessageView';
+import { MobileSlideDeck } from '../cinematic/MobileSlideDeck';
 
 interface OurForeverStoryExperienceProps {
   config: SurpriseConfig;
@@ -558,11 +559,17 @@ export function OurForeverStoryExperience({
           <h3 className="font-cormorant text-2xl sm:text-4xl font-bold text-[#043927] text-center">
             {config.occasionVoucherLabel || 'Anniversary Promises'}
           </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {config.coupons.map((c) => (
+          <MobileSlideDeck
+            items={config.coupons}
+            itemLabel="Promise"
+            tone="light"
+            desktopClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+            desktopMinWidthPx={640}
+            getKey={(c) => c.id}
+            renderItem={(c) => (
               <div
                 key={c.id}
-                className="bg-[#FAFDFB] border border-[#D4AF37]/55 p-5 flex flex-col justify-between gap-4 shadow-xs"
+                className="bg-[#FAFDFB] border border-[#D4AF37]/55 p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-4 shadow-xs"
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-[#B45309] font-semibold">
@@ -573,7 +580,7 @@ export function OurForeverStoryExperience({
                     {c.redeemed && <span className="text-emerald-700">Honored</span>}
                   </div>
                   <h4 className="font-cormorant text-xl font-bold text-[#043927]">{c.title}</h4>
-                  <p className="text-xs text-[#144333] leading-relaxed">{c.description}</p>
+                  <p className="text-xs sm:text-sm text-[#144333] leading-relaxed">{c.description}</p>
                 </div>
                 <button
                   type="button"
@@ -588,8 +595,8 @@ export function OurForeverStoryExperience({
                   {c.redeemed ? 'Promise Redeemed' : 'Redeem Promise'}
                 </button>
               </div>
-            ))}
-          </div>
+            )}
+          />
         </section>
       ),
     });

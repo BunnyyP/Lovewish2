@@ -90,7 +90,7 @@ interface CinematicStoryStageProps {
   embedded?: boolean;
   /** Enable keyboard ArrowLeft/ArrowRight navigation */
   enableKeyboard?: boolean;
-  /** Enable touch swipe navigation (safely ignores interactive controls & albums) */
+  /** Enable touch swipe navigation between scenes (disabled by default across all themes) */
   enableSwipe?: boolean;
   /** Play subtle sound effects on manual transitions */
   enableSfx?: boolean;
@@ -178,7 +178,7 @@ export function CinematicStoryStage({
   historyParam = 'scene',
   embedded = false,
   enableKeyboard = true,
-  enableSwipe = true,
+  enableSwipe = false,
   enableSfx = true,
   backdrop,
   headerActions,
@@ -215,10 +215,17 @@ export function CinematicStoryStage({
   const [veilKey, setVeilKey] = useState(0);
   const [showVeil, setShowVeil] = useState(false);
   const [veilPreset, setVeilPreset] = useState<CinematicTransitionPreset | null>(null);
+  const [compactTight, setCompactTight] = useState(false);
+  const [hasSceneOverflow, setHasSceneOverflow] = useState(false);
+  const [sceneMetrics, setSceneMetrics] = useState<{ scrollH: number; clientH: number }>({
+    scrollH: 0,
+    clientH: 0,
+  });
 
   const lockTimerRef = useRef<number | null>(null);
   const veilTimerRef = useRef<number | null>(null);
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  const sceneContentRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; ignored: boolean } | null>(null);
   const scenesRef = useRef(scenes);
   scenesRef.current = scenes;
@@ -259,12 +266,58 @@ export function CinematicStoryStage({
     };
   }, []);
 
-  // Reset internal scene scroll position whenever active scene changes
+  // Reset internal scroll & compact mode whenever active scene changes
   useEffect(() => {
+    setCompactTight(false);
+    setHasSceneOverflow(false);
     if (scrollViewportRef.current) {
       scrollViewportRef.current.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, [activeId]);
+
+  // Measure actual rendered scene height vs available viewport height.
+  // Automatically enables compactTight density before allowing any fallback scroll.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const viewport = scrollViewportRef.current;
+    const content = sceneContentRef.current;
+    if (!viewport || !content) return;
+
+    let rafId = 0;
+    const measure = () => {
+      cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        const clientH = viewport.clientHeight;
+        const scrollH = Math.max(content.scrollHeight, viewport.scrollHeight);
+        setSceneMetrics((prev) =>
+          prev.scrollH === Math.round(scrollH) && prev.clientH === Math.round(clientH)
+            ? prev
+            : { scrollH: Math.round(scrollH), clientH: Math.round(clientH) }
+        );
+        const overflowing = clientH > 0 && scrollH > clientH + 6;
+        if (overflowing && !compactTight) {
+          setCompactTight(true);
+          return;
+        }
+        setHasSceneOverflow(overflowing);
+      });
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(viewport);
+    ro.observe(content);
+    window.addEventListener('resize', measure);
+
+    // Re-check once transitions settle so images/fonts are accounted for
+    const settleId = window.setTimeout(measure, 420);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(settleId);
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [activeId, compactTight, isLocked]);
 
   const navigateScene = useCallback(
     (targetId: string, opts?: { fromHistory?: boolean; forcedDir?: 1 | -1; silent?: boolean }) => {
@@ -461,6 +514,10 @@ export function CinematicStoryStage({
       data-story-theme={theme}
       data-story-scene={activeScene.id}
       data-story-transition={preset.style}
+      data-story-compact={compactTight ? 'tight' : 'normal'}
+      data-story-overflow={hasSceneOverflow ? 'true' : 'false'}
+      data-story-scroll-h={sceneMetrics.scrollH}
+      data-story-client-h={sceneMetrics.clientH}
       data-tab-hidden={isDocumentHidden ? 'true' : 'false'}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
@@ -468,7 +525,7 @@ export function CinematicStoryStage({
         embedded
           ? 'relative h-full min-h-[540px]'
           : 'fixed inset-0 h-[100vh] supports-[height:100svh]:h-[100svh] supports-[height:100dvh]:h-[100dvh]'
-      } w-full overflow-hidden flex flex-col z-20 ${chromeTone.surfaceClass}`}
+      } w-full overflow-hidden overscroll-x-none flex flex-col z-20 ${chromeTone.surfaceClass}`}
       style={{
         perspective: '1400px',
       }}
@@ -496,7 +553,7 @@ export function CinematicStoryStage({
         className={`relative z-30 shrink-0 backdrop-blur-md border-b ${chromeTone.borderClass}`}
         style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
       >
-        <div className="h-12 sm:h-14 max-w-6xl mx-auto px-3 sm:px-5 flex items-center justify-between gap-2">
+        <div className="h-11 sm:h-14 max-w-6xl mx-auto px-2.5 sm:px-5 flex items-center justify-between gap-2">
           {/* Left: Story Title / Exit */}
           <div className="flex items-center gap-2 min-w-0 flex-1">
             {onClose && (
@@ -576,13 +633,15 @@ export function CinematicStoryStage({
         </div>
       </header>
 
-      {/* Main Single-Scene Viewport (contained vertical safety scroll; zero outer webpage scroll) */}
+      {/* Main Single-Scene Viewport (scroll-free when fitted; safety scroll only if overflowing) */}
       <div
         ref={scrollViewportRef}
-        className="relative z-20 flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-contain scroll-smooth"
+        className={`relative z-20 flex-1 min-h-0 overflow-x-clip overscroll-contain ${
+          isLocked || !hasSceneOverflow ? 'overflow-y-hidden' : 'overflow-y-auto scroll-smooth'
+        }`}
       >
         <div
-          className="min-h-full w-full flex flex-col justify-center py-4 sm:py-6 px-0"
+          className="min-h-full w-full flex flex-col justify-center py-1.5 sm:py-4 px-0"
           style={{ perspective: '1400px' }}
         >
           <AnimatePresence mode="wait" initial={false}>
@@ -597,19 +656,21 @@ export function CinematicStoryStage({
                 transformOrigin: motionSpec.transformOrigin,
               }}
             >
-              {activeScene.render({
-                isActive: true,
-                goNext,
-                goPrev,
-                goToScene: (id) => navigateScene(id),
-                replay: handleReplay,
-                isDocumentHidden,
-              })}
+              <div ref={sceneContentRef} className="story-scene-content w-full">
+                {activeScene.render({
+                  isActive: true,
+                  goNext,
+                  goPrev,
+                  goToScene: (id) => navigateScene(id),
+                  replay: handleReplay,
+                  isDocumentHidden,
+                })}
 
-              {/* Finale Actions appended cleanly inside the last scene */}
-              {isLast && finaleActions && (
-                <div className="max-w-3xl mx-auto px-4 pt-6 pb-2">{finaleActions}</div>
-              )}
+                {/* Finale Actions appended cleanly inside the last scene */}
+                {isLast && finaleActions && (
+                  <div className="max-w-3xl mx-auto px-4 pt-3 pb-1">{finaleActions}</div>
+                )}
+              </div>
             </motion.div>
           </AnimatePresence>
         </div>
@@ -620,7 +681,7 @@ export function CinematicStoryStage({
         <div className="relative z-30 shrink-0 px-3 pt-1">{bottomAccessory}</div>
       )}
 
-      {/* Minimal Bottom Story Navigation Bar (safe-area aware, 44px touch targets) */}
+      {/* Minimal Bottom Story Navigation Bar (safe-area aware, compact mobile height) */}
       <footer
         className={`relative z-30 shrink-0 backdrop-blur-md border-t ${chromeTone.borderClass}`}
         style={{
@@ -628,7 +689,7 @@ export function CinematicStoryStage({
         }}
       >
         <div
-          className={`max-w-5xl mx-auto px-3 sm:px-5 py-2 flex items-center justify-between gap-2 ${
+          className={`max-w-5xl mx-auto px-2.5 sm:px-5 py-1.5 sm:py-2 flex items-center justify-between gap-2 ${
             reserveAudioCorner ? 'pr-16 sm:pr-20' : ''
           }`}
         >

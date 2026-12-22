@@ -201,13 +201,13 @@ export function GiftBoxReveal({ config, onOpenCustomizer, readOnlyRecipient = fa
                 {/* 1. CUSTOM SURPRISE PHOTO */}
                 {hasImage && config.surpriseBoxMediaUrl && (
                   <div className="relative flex flex-col items-center">
-                    <div className="relative w-full max-h-[420px] overflow-hidden bg-stone-950 flex items-center justify-center">
+                    <div className="relative w-full max-h-[clamp(170px,34dvh,380px)] overflow-hidden bg-stone-950 flex items-center justify-center">
                       <img
                         loading="lazy"
                         decoding="async"
                         src={resolveAssetUrl(config.surpriseBoxMediaUrl, DEFAULT_MEDIA_ASSETS.surpriseRosesImg)}
                         alt={config.surpriseBoxMediaName || 'Surprise Gift Photo'}
-                        className="w-full h-auto max-h-[420px] object-contain cursor-pointer hover:scale-102 transition-transform duration-300"
+                        className="w-full h-auto max-h-[clamp(170px,34dvh,380px)] object-contain cursor-pointer hover:scale-102 transition-transform duration-300"
                         onClick={() => setIsPhotoZoomed(true)}
                       />
                       {/* Zoom button badge */}
@@ -254,7 +254,7 @@ export function GiftBoxReveal({ config, onOpenCustomizer, readOnlyRecipient = fa
                         onStalled={(e) => {
                           e.currentTarget.play().catch(() => {});
                         }}
-                        className="w-full max-h-[420px] rounded-t-2xl object-contain bg-black shadow-inner"
+                        className="w-full max-h-[clamp(170px,34dvh,380px)] rounded-t-2xl object-contain bg-black shadow-inner"
                       />
                     ) : (
                       <div className="w-full py-16 px-6 flex flex-col items-center justify-center bg-stone-900 text-center text-rose-200">

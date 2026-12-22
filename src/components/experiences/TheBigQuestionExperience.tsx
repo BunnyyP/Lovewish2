@@ -36,6 +36,7 @@ import {
   CinematicStoryStageChromeTone,
 } from '../cinematic/CinematicStoryStage';
 import { PaginatedMessageView } from '../cinematic/PaginatedMessageView';
+import { MobileSlideDeck } from '../cinematic/MobileSlideDeck';
 
 interface TheBigQuestionExperienceProps {
   config: SurpriseConfig;
@@ -724,8 +725,14 @@ export function TheBigQuestionExperience({
           ) : (
             <div className="space-y-6">
               {photos.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {photos.map((photo, idx) => {
+                <MobileSlideDeck
+                  items={photos}
+                  itemLabel="Memory"
+                  tone="dark"
+                  desktopClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"
+                  desktopMinWidthPx={640}
+                  getKey={(photo, idx) => photo.id || idx}
+                  renderItem={(photo, idx) => {
                     const isFlipped = Boolean(flippedPhotoIds[photo.id] && photo.noteOnBack);
                     return (
                       <div
@@ -794,8 +801,8 @@ export function TheBigQuestionExperience({
                         </div>
                       </div>
                     );
-                  })}
-                </div>
+                  }}
+                />
               )}
 
               {savedStrips.length > 0 && (
@@ -803,8 +810,14 @@ export function TheBigQuestionExperience({
                   <h3 className="font-serif-romantic text-xl font-bold text-[#F2D29B]">
                     Saved Photo Booth Keepsake Strips
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    {savedStrips.map((strip) => (
+                  <MobileSlideDeck
+                    items={savedStrips}
+                    itemLabel="Strip"
+                    tone="dark"
+                    desktopClassName="grid grid-cols-1 sm:grid-cols-3 gap-4"
+                    desktopMinWidthPx={640}
+                    getKey={(strip) => strip.id}
+                    renderItem={(strip) => (
                       <div
                         key={strip.id}
                         className="rounded-xl bg-[#121038] border border-[#818CF8]/35 p-3 space-y-2 text-center"
@@ -815,12 +828,12 @@ export function TheBigQuestionExperience({
                           src={strip.url}
                           alt={strip.caption || 'Saved photo booth strip'}
                           referrerPolicy="no-referrer"
-                          className="w-full max-h-60 object-contain rounded-lg bg-[#0A0822]"
+                          className="w-full max-h-52 sm:max-h-60 object-contain rounded-lg bg-[#0A0822]"
                         />
                         <p className="text-xs text-[#C7D2FE]">{strip.caption}</p>
                       </div>
-                    ))}
-                  </div>
+                    )}
+                  />
                 </div>
               )}
             </div>

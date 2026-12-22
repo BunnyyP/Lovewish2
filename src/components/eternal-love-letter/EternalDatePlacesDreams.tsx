@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { FutureDreamItem, MemoryPlaceItem, SurpriseConfig } from '../../types';
 import { sound } from '../../utils/audio';
+import { MobileSlideDeck } from '../cinematic/MobileSlideDeck';
 
 interface EternalDateCounterSectionProps {
   config: SurpriseConfig;
@@ -331,7 +332,7 @@ export function EternalMemoryMapSection({ config }: EternalMemoryMapSectionProps
               </div>
             </div>
 
-            <div className="relative rounded-2xl bg-gradient-to-b from-[#EDE0CA] to-[#E5D3B6] border border-[#DFC9A6] overflow-hidden aspect-[16/9] min-h-[260px]">
+            <div className="relative rounded-2xl bg-gradient-to-b from-[#EDE0CA] to-[#E5D3B6] border border-[#DFC9A6] overflow-hidden aspect-[16/9] min-h-[160px] max-h-[210px] lg:min-h-[260px] lg:max-h-none">
               <svg
                 viewBox="0 0 1000 500"
                 className="w-full h-full transition-transform duration-500 ease-out select-none"
@@ -594,17 +595,21 @@ export function EternalDreamsSection({ config }: EternalDreamsSectionProps) {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {dreams.map((dream, idx) => {
+        <MobileSlideDeck
+          items={dreams}
+          itemLabel="Dream"
+          tone="burgundy"
+          desktopClassName="grid grid-cols-1 md:grid-cols-2 gap-6"
+          getKey={(dream, idx) => dream.id || idx}
+          renderItem={(dream, idx) => {
             const Icon = getCategoryIcon(dream.category);
             const isChecked = celebratedIds.has(dream.id);
             return (
               <motion.div
                 key={dream.id || idx}
-                initial={{ opacity: 0, y: 18 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.15 }}
-                transition={{ duration: 0.45, delay: Math.min(idx * 0.08, 0.28) }}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.35 }}
                 className={`rounded-3xl border overflow-hidden transition-all flex flex-col justify-between ${
                   isChecked
                     ? 'bg-[#FFFDF9] border-[#C9A66B] shadow-[0_18px_42px_rgba(180,83,9,0.12)]'
@@ -612,7 +617,7 @@ export function EternalDreamsSection({ config }: EternalDreamsSectionProps) {
                 }`}
               >
                 {dream.imageUrl && (
-                  <div className="h-44 overflow-hidden bg-[#F5ECE0] border-b border-[#E6D7C3]">
+                  <div className="h-32 sm:h-40 md:h-44 overflow-hidden bg-[#F5ECE0] border-b border-[#E6D7C3]">
                     <img
                       loading="lazy"
                       decoding="async"
@@ -624,19 +629,19 @@ export function EternalDreamsSection({ config }: EternalDreamsSectionProps) {
                   </div>
                 )}
 
-                <div className="p-6 sm:p-7 space-y-4 flex-1 flex flex-col justify-between">
-                  <div className="space-y-2.5">
+                <div className="p-4 sm:p-6 md:p-7 space-y-3 sm:space-y-4 flex-1 flex flex-col justify-between">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.2em] font-semibold text-[#881337]">
                         <Icon className="w-3.5 h-3.5 text-[#B45309]" />
                         <span>{dream.timeframe || dream.category || 'Dream Together'}</span>
                       </span>
                       {dream.destination && (
-                        <span className="text-xs font-medium text-[#7C6356]">{dream.destination}</span>
+                        <span className="text-xs font-medium text-[#7C6356] truncate">{dream.destination}</span>
                       )}
                     </div>
 
-                    <h3 className="font-cormorant text-2xl font-bold text-[#3E0D1D] leading-snug">
+                    <h3 className="font-cormorant text-xl sm:text-2xl font-bold text-[#3E0D1D] leading-snug">
                       {dream.title}
                     </h3>
 
@@ -645,14 +650,14 @@ export function EternalDreamsSection({ config }: EternalDreamsSectionProps) {
                     </p>
                   </div>
 
-                  <div className="pt-3 border-t border-[#E6D7C3] flex items-center justify-between">
-                    <span className="text-xs font-medium text-[#7C6356]">
-                      {isChecked ? 'Stamped for our forever' : 'Tap to claim this dream together'}
+                  <div className="pt-2.5 border-t border-[#E6D7C3] flex items-center justify-between gap-2">
+                    <span className="text-[11px] sm:text-xs font-medium text-[#7C6356]">
+                      {isChecked ? 'Stamped for our forever' : 'Tap to claim together'}
                     </span>
                     <button
                       type="button"
                       onClick={() => toggleDreamStamp(dream.id)}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer border transition-colors min-h-[38px] ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer border transition-colors min-h-[38px] shrink-0 ${
                         isChecked
                           ? 'bg-[#881337] text-white border-[#881337]'
                           : 'bg-[#FAF6F0] text-[#5B0E24] border-[#DFC9A6] hover:border-[#881337]'
@@ -665,8 +670,8 @@ export function EternalDreamsSection({ config }: EternalDreamsSectionProps) {
                 </div>
               </motion.div>
             );
-          })}
-        </div>
+          }}
+        />
       </div>
     </section>
   );

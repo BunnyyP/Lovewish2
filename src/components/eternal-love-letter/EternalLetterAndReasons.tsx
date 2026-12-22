@@ -5,6 +5,7 @@ import { LoveReason, ReasonsDisplayStyle, SurpriseConfig } from '../../types';
 import { getLetterFontClass, getPaperToneClasses } from './loveLetterHelpers';
 import { sound } from '../../utils/audio';
 import { PaginatedMessageView } from '../cinematic/PaginatedMessageView';
+import { MobileSlideDeck } from '../cinematic/MobileSlideDeck';
 
 interface EternalLetterSectionProps {
   config: SurpriseConfig;
@@ -204,8 +205,8 @@ export function EternalReasonsSection({ config }: EternalReasonsSectionProps) {
         {(style === 'rose-bouquet' || style === 'wildflower-blossoms') && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
             {/* Interactive SVG Bouquet Stage */}
-            <div className="lg:col-span-6 rounded-3xl bg-[#FFFDF9] border border-[#DFC9A6] shadow-[0_18px_45px_rgba(74,14,34,0.09)] p-5 sm:p-6 flex flex-col items-center">
-              <svg viewBox="0 0 360 330" className="w-full max-w-[360px] h-auto overflow-visible">
+            <div className="lg:col-span-6 rounded-3xl bg-[#FFFDF9] border border-[#DFC9A6] shadow-[0_18px_45px_rgba(74,14,34,0.09)] p-3 sm:p-5 lg:p-6 flex flex-col items-center">
+              <svg viewBox="0 0 360 330" className="w-full max-w-[195px] sm:max-w-[260px] lg:max-w-[360px] h-auto overflow-visible">
                 {/* Kraft / Cream Paper Cone Wrap */}
                 <path
                   d="M112,212 L248,212 L195,316 C188,324 172,324 165,316 Z"
@@ -324,8 +325,8 @@ export function EternalReasonsSection({ config }: EternalReasonsSectionProps) {
                 })}
               </svg>
 
-              {/* Quick numbered blossom pills for accessibility */}
-              <div className="flex flex-wrap justify-center gap-1.5 pt-2">
+              {/* Quick numbered blossom pills (tablet/desktop; mobile taps bouquet or Prev/Next) */}
+              <div className="hidden sm:flex flex-wrap justify-center gap-1.5 pt-2">
                 {reasons.map((r, idx) => (
                   <button
                     key={r.id || idx}
@@ -354,9 +355,9 @@ export function EternalReasonsSection({ config }: EternalReasonsSectionProps) {
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -14 }}
                   transition={{ duration: 0.3 }}
-                  className="rounded-3xl bg-[#FFFDF9] border border-[#DFC9A6] shadow-[0_20px_50px_rgba(74,14,34,0.1)] p-7 sm:p-9 space-y-5 relative overflow-hidden"
+                  className="rounded-3xl bg-[#FFFDF9] border border-[#DFC9A6] shadow-[0_20px_50px_rgba(74,14,34,0.1)] p-4 sm:p-6 lg:p-9 space-y-3 sm:space-y-4 relative overflow-hidden"
                 >
-                  <div className="flex items-center justify-between border-b border-[#E6D7C3] pb-3">
+                  <div className="flex items-center justify-between border-b border-[#E6D7C3] pb-2 sm:pb-3">
                     <span className="text-[11px] uppercase tracking-[0.22em] font-semibold text-[#881337]">
                       Blossom {safeIndex + 1} of {reasons.length}
                     </span>
@@ -365,11 +366,11 @@ export function EternalReasonsSection({ config }: EternalReasonsSectionProps) {
                     </span>
                   </div>
 
-                  <div className="space-y-3 min-h-[140px]">
-                    <h3 className="font-cormorant text-2xl sm:text-3xl font-bold text-[#3E0D1D] leading-snug">
+                  <div className="space-y-2 sm:space-y-3 min-h-[96px] sm:min-h-[140px]">
+                    <h3 className="font-cormorant text-xl sm:text-2xl lg:text-3xl font-bold text-[#3E0D1D] leading-snug">
                       {activeReason.title}
                     </h3>
-                    <p className="font-lora text-base sm:text-lg text-[#442C22] leading-relaxed">
+                    <p className="font-lora text-sm sm:text-base lg:text-lg text-[#442C22] leading-relaxed">
                       {activeReason.message}
                     </p>
                   </div>
@@ -400,8 +401,13 @@ export function EternalReasonsSection({ config }: EternalReasonsSectionProps) {
 
         {/* Display Style: Glowing Hearts */}
         {style === 'glowing-hearts' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {reasons.map((reason, idx) => {
+          <MobileSlideDeck
+            items={reasons}
+            itemLabel="Reason"
+            tone="burgundy"
+            desktopClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+            getKey={(reason, idx) => reason.id || idx}
+            renderItem={(reason, idx) => {
               const isOpen = revealedSet.has(idx);
               return (
                 <motion.button
@@ -409,7 +415,7 @@ export function EternalReasonsSection({ config }: EternalReasonsSectionProps) {
                   type="button"
                   onClick={() => handleSelectReason(idx)}
                   whileHover={{ y: -3 }}
-                  className={`p-6 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between min-h-[175px] ${
+                  className={`w-full p-5 sm:p-6 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between min-h-[165px] ${
                     isOpen
                       ? 'bg-[#FFFDF9] border-[#C9A66B] shadow-[0_14px_34px_rgba(136,19,55,0.1)]'
                       : 'bg-[#F8EFE2] border-[#DFC9A6] hover:border-[#881337]'
@@ -439,8 +445,8 @@ export function EternalReasonsSection({ config }: EternalReasonsSectionProps) {
                   )}
                 </motion.button>
               );
-            })}
-          </div>
+            }}
+          />
         )}
 
         {/* Display Style: Sequential One-by-One Cards */}

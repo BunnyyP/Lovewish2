@@ -467,8 +467,11 @@ export function RomanticSensualOverlay({ config }: RomanticSensualOverlayProps) 
         </motion.div>
       )}
 
-      {/* 9. Floating Animated Couple Romantic Whisper Banner (Top Center) */}
-      <div className="fixed top-4 inset-x-0 flex justify-center z-20 pointer-events-none px-4">
+      {/* 9. Floating Animated Couple Romantic Whisper Banner (Top Center, clears stage header) */}
+      <div
+        className="fixed inset-x-0 flex justify-center z-20 pointer-events-none px-4"
+        style={{ top: 'max(3.5rem, calc(env(safe-area-inset-top, 0px) + 3.25rem))' }}
+      >
         <AnimatePresence mode="wait">
           <motion.div
             key={whisperIndex}
@@ -476,7 +479,7 @@ export function RomanticSensualOverlay({ config }: RomanticSensualOverlayProps) 
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.95 }}
             transition={{ duration: 0.8 }}
-            className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#1e0312]/85 border border-pink-500/40 backdrop-blur-md shadow-[0_4px_25px_rgba(244,63,94,0.35)] max-w-lg text-center"
+            className="hidden sm:inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#1e0312]/80 border border-pink-500/35 backdrop-blur-md shadow-[0_4px_25px_rgba(244,63,94,0.3)] max-w-lg text-center"
           >
             <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0 star-sparkle-anim" />
             <span className="font-serif-romantic italic text-xs sm:text-sm text-pink-100 tracking-wide font-medium">
@@ -487,25 +490,26 @@ export function RomanticSensualOverlay({ config }: RomanticSensualOverlayProps) 
         </AnimatePresence>
       </div>
 
-      {/* 10. Live Couple Heartbeat & Beat Reactive Audio Monitor (Bottom Right Float) */}
-      <div className="fixed bottom-5 right-5 z-40 pointer-events-auto">
-        <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#18030e]/90 border border-rose-500/40 backdrop-blur-xl shadow-[0_8px_30px_rgba(0,0,0,0.6)] text-rose-200">
+      {/* 10. Live Couple Heartbeat Monitor (desktop-only & elevated clear of bottom story bar) */}
+      <div
+        className="hidden md:block fixed left-5 z-20 pointer-events-none"
+        style={{ bottom: 'max(4.75rem, calc(env(safe-area-inset-bottom, 0px) + 4.5rem))' }}
+      >
+        <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-[#18030e]/85 border border-rose-500/35 backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.45)] text-rose-200">
           <div className="relative flex items-center justify-center">
-            <Heart className="w-4 h-4 text-rose-400 fill-rose-500 animate-couple-heartbeat" />
-            <span className="absolute -inset-1 rounded-full border border-rose-400/50 animate-ping opacity-70 pointer-events-none" />
+            <Heart className="w-3.5 h-3.5 text-rose-400 fill-rose-500 animate-couple-heartbeat" />
           </div>
 
           <div className="flex flex-col text-left">
-            <span className="text-[10px] uppercase font-bold tracking-wider text-rose-300 leading-tight">
+            <span className="text-[9px] uppercase font-bold tracking-wider text-rose-300 leading-tight">
               Synchronized Pulse
             </span>
-            <span className="text-xs font-mono font-bold text-amber-300 leading-tight">
-              {bpmCounter} BPM <span className="text-[10px] text-pink-300 font-normal">♥ Love Beat</span>
+            <span className="text-[11px] font-mono font-bold text-amber-300 leading-tight">
+              {bpmCounter} BPM <span className="text-[9px] text-pink-300 font-normal">♥ Love Beat</span>
             </span>
           </div>
 
-          {/* Equalizer audio bar reactive to music */}
-          <div className="flex items-end gap-0.5 h-4 ml-1 pl-2 border-l border-rose-800/60">
+          <div className="flex items-end gap-0.5 h-3.5 ml-1 pl-2 border-l border-rose-800/60">
             {[0.4, 0.8, 0.6, 1, 0.5].map((h, i) => (
               <motion.div
                 key={i}

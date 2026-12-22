@@ -331,7 +331,7 @@ export function Eternal3DPolaroidAlbum({
   return (
     <div
       data-story-no-swipe="true"
-      className="relative w-full max-w-4xl mx-auto space-y-5 select-none"
+      className="relative w-full max-w-4xl mx-auto space-y-2.5 sm:space-y-4 select-none"
       onMouseEnter={() => setIsHovered(true)}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
@@ -485,7 +485,7 @@ export function Eternal3DPolaroidAlbum({
                     ? { duration: 0.2 }
                     : { duration: 0.56, ease: [0.22, 1, 0.36, 1] }
                 }
-                className={`relative z-10 grid gap-5 sm:gap-8 p-4 sm:p-6 md:p-8 min-h-[340px] sm:min-h-[390px] ${
+                className={`relative z-10 grid gap-4 sm:gap-8 p-3 sm:p-6 md:p-8 min-h-[250px] sm:min-h-[360px] ${
                   isDesktop && photos.length > 1 ? 'grid-cols-2' : 'grid-cols-1 max-w-md mx-auto'
                 }`}
                 style={{
@@ -599,9 +599,9 @@ export function Eternal3DPolaroidAlbum({
         </div>
       )}
 
-      {/* Quick Thumbnail Strip */}
+      {/* Quick Thumbnail Strip (tablet/desktop; mobile uses swipe + dots to stay scroll-free) */}
       {photos.length > 2 && (
-        <div className="flex items-center justify-center gap-2 overflow-x-auto pb-1 px-1">
+        <div className="hidden sm:flex items-center justify-center gap-2 overflow-x-auto pb-1 px-1">
           {photos.map((photo, idx) => {
             const targetSpread = isDesktop && photos.length > 1 ? Math.floor(idx / 2) : idx;
             const isCurrent = targetSpread === safeSpreadIdx;

@@ -500,7 +500,7 @@ export function BirthdayChapterExperience({
   }
 
   return (
-    <div className="relative z-10 flex flex-col min-h-[calc(100vh-140px)]">
+    <div className="relative z-10 flex flex-col min-h-[calc(100dvh-120px)]">
       {/* Minimal Editorial Progress Bar & Step Indicator */}
       <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 pt-4 pb-2">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
@@ -591,7 +591,7 @@ export function BirthdayChapterExperience({
       </div>
 
       {/* Bottom Chapter Navigation Bar (Placed in-flow clear of floating Audio button) */}
-      <div className="max-w-4xl w-full mx-auto px-4 sm:px-6 pt-4 pb-20 sm:pb-10">
+      <div className="max-w-4xl w-full mx-auto px-4 sm:px-6 pt-3 pb-6 sm:pb-10">
         <div
           className={`${themeStyles.cardBg} border ${themeStyles.cardBorder} ${themeStyles.cardRadiusClass} p-3 sm:p-4 shadow-lg backdrop-blur-md flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3`}
         >

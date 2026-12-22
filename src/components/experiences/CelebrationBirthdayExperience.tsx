@@ -43,6 +43,7 @@ import {
   CinematicStoryStageChromeTone,
 } from '../cinematic/CinematicStoryStage';
 import { PaginatedMessageView } from '../cinematic/PaginatedMessageView';
+import { MobileSlideDeck } from '../cinematic/MobileSlideDeck';
 
 interface CelebrationBirthdayExperienceProps {
   config: SurpriseConfig;
@@ -3045,8 +3046,14 @@ export function CelebrationBirthdayExperience({
               readOnlyRecipient={readOnlyRecipient}
             />
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {photos.map((photo, idx) => (
+            <MobileSlideDeck
+              items={photos}
+              itemLabel="Memory"
+              tone="light"
+              desktopClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"
+              desktopMinWidthPx={640}
+              getKey={(photo, idx) => photo.id || idx}
+              renderItem={(photo, idx) => (
                 <div
                   key={photo.id || idx}
                   className="rounded-2xl bg-[#FFFCF9] border border-[#D4235C]/20 shadow-xs p-3 space-y-2.5 group"
@@ -3081,8 +3088,8 @@ export function CelebrationBirthdayExperience({
                     </p>
                   </div>
                 </div>
-              ))}
-            </div>
+              )}
+            />
           )}
         </section>
       ),
@@ -3093,9 +3100,9 @@ export function CelebrationBirthdayExperience({
     {
       id: 'bday-wishes',
       label: 'Wishes',
-      title: 'Voice Note, Wishes & Treats',
+      title: 'Voice Note & Birthday Wishes',
       render: () => (
-        <section className="relative z-10 max-w-5xl mx-auto px-4 py-2 space-y-6">
+        <section className="relative z-10 max-w-5xl mx-auto px-4 py-2 space-y-4">
           <VinylVoiceNotePlayer
             config={config}
             onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
@@ -3103,15 +3110,21 @@ export function CelebrationBirthdayExperience({
           />
 
           {config.reasons && config.reasons.length > 0 && (
-            <div className="space-y-3.5">
+            <div className="space-y-3">
               <h3
-                className="text-2xl sm:text-3xl font-bold text-[#3A1422] text-center"
+                className="text-xl sm:text-3xl font-bold text-[#3A1422] text-center"
                 style={{ fontFamily: '"Fraunces", Georgia, serif' }}
               >
                 Birthday Wishes &amp; Reasons To Celebrate You
               </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {config.reasons.map((r) => (
+              <MobileSlideDeck
+                items={config.reasons}
+                itemLabel="Wish"
+                tone="light"
+                desktopClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+                desktopMinWidthPx={640}
+                getKey={(r) => r.id}
+                renderItem={(r) => (
                   <div
                     key={r.id}
                     className="rounded-2xl bg-[#FFFCF9] border border-[#D4235C]/20 p-4 sm:p-5 space-y-1.5 shadow-xs"
@@ -3120,66 +3133,82 @@ export function CelebrationBirthdayExperience({
                       className="flex items-center gap-2 text-[#A80F43] font-bold text-base"
                       style={{ fontFamily: '"Fraunces", Georgia, serif' }}
                     >
-                      <Heart className="w-4 h-4 fill-[#D4235C]" />
+                      <Heart className="w-4 h-4 fill-[#D4235C] shrink-0" />
                       <span>{r.title}</span>
                     </div>
                     <p className="text-sm text-[#6E3F4A] leading-relaxed">{r.message}</p>
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {config.coupons && config.coupons.length > 0 && (
-            <div className="space-y-3.5">
-              <h3
-                className="text-2xl font-bold text-[#3A1422] text-center"
-                style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-              >
-                {config.occasionVoucherLabel || 'Birthday Treat Vouchers'}
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-story-no-swipe="true">
-                {config.coupons.map((c) => (
-                  <div
-                    key={c.id}
-                    className="rounded-2xl bg-[#FFFCF9] border-2 border-dashed border-[#E8A23D]/60 p-4 sm:p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs font-semibold text-[#9C5C14]">
-                        <span className="inline-flex items-center gap-1">
-                          <Ticket className="w-3.5 h-3.5" />
-                          {c.code}
-                        </span>
-                        {c.redeemed && <span className="text-emerald-700">Claimed</span>}
-                      </div>
-                      <h4
-                        className="text-lg font-bold text-[#3A1422]"
-                        style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                      >
-                        {c.title}
-                      </h4>
-                      <p className="text-xs text-[#6E3F4A] leading-relaxed">{c.description}</p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={c.redeemed}
-                      onClick={() => handleRedeemCoupon(c.id)}
-                      className={`w-full py-2.5 rounded-xl text-xs font-bold cursor-pointer min-h-[44px] ${
-                        c.redeemed
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
-                          : 'bg-gradient-to-r from-[#D4235C] to-[#A80F43] text-white hover:opacity-95'
-                      }`}
-                    >
-                      {c.redeemed ? 'Voucher Claimed' : 'Claim Birthday Treat'}
-                    </button>
-                  </div>
-                ))}
-              </div>
+                )}
+              />
             </div>
           )}
         </section>
       ),
     },
+    ...(config.coupons && config.coupons.length > 0
+      ? [
+          {
+            id: 'bday-vouchers',
+            label: 'Treats',
+            title: config.occasionVoucherLabel || 'Birthday Treat Vouchers',
+            render: () => (
+              <section className="relative z-10 max-w-5xl mx-auto px-4 py-2 space-y-4">
+                <h3
+                  className="text-2xl sm:text-3xl font-bold text-[#3A1422] text-center"
+                  style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+                >
+                  {config.occasionVoucherLabel || 'Birthday Treat Vouchers'}
+                </h3>
+                <div data-story-no-swipe="true">
+                  <MobileSlideDeck
+                    items={config.coupons}
+                    itemLabel="Voucher"
+                    tone="light"
+                    desktopClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+                    desktopMinWidthPx={640}
+                    getKey={(c) => c.id}
+                    renderItem={(c) => (
+                      <div
+                        key={c.id}
+                        className="rounded-2xl bg-[#FFFCF9] border-2 border-dashed border-[#E8A23D]/60 p-4 sm:p-5 flex flex-col justify-between gap-4"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-xs font-semibold text-[#9C5C14]">
+                            <span className="inline-flex items-center gap-1">
+                              <Ticket className="w-3.5 h-3.5" />
+                              {c.code}
+                            </span>
+                            {c.redeemed && <span className="text-emerald-700">Claimed</span>}
+                          </div>
+                          <h4
+                            className="text-lg font-bold text-[#3A1422]"
+                            style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+                          >
+                            {c.title}
+                          </h4>
+                          <p className="text-xs sm:text-sm text-[#6E3F4A] leading-relaxed">{c.description}</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={c.redeemed}
+                          onClick={() => handleRedeemCoupon(c.id)}
+                          className={`w-full py-2.5 rounded-xl text-xs font-bold cursor-pointer min-h-[44px] ${
+                            c.redeemed
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
+                              : 'bg-gradient-to-r from-[#D4235C] to-[#A80F43] text-white hover:opacity-95'
+                          }`}
+                        >
+                          {c.redeemed ? 'Voucher Claimed' : 'Claim Birthday Treat'}
+                        </button>
+                      </div>
+                    )}
+                  />
+                </div>
+              </section>
+            ),
+          },
+        ]
+      : []),
     {
       id: 'bday-finale',
       label: 'Finale',

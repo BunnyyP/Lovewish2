@@ -237,7 +237,7 @@ export function EternalSongMiniPlayer({
     'Our Song';
 
   return (
-    <div className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-40 flex items-center gap-2 max-w-[calc(100vw-8.5rem)] sm:max-w-none">
+    <div className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] sm:bottom-4 sm:right-4 z-40 flex items-center gap-2 max-w-[calc(100vw-8.5rem)] sm:max-w-none">
       <div className="flex items-center gap-2 sm:gap-2.5 pl-2 sm:pl-2.5 pr-2.5 sm:pr-3.5 py-1.5 sm:py-2 rounded-full bg-[#3E0D1D]/95 text-[#FFFDF9] border border-[#D4AF37]/45 shadow-[0_12px_30px_rgba(44,11,22,0.38)] backdrop-blur-md">
         <button
           type="button"

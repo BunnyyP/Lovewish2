@@ -193,7 +193,7 @@ export function AudioController({
     <div
       className={
         placementClassName ||
-        'fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 flex items-center gap-1.5 sm:gap-2'
+        'fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] sm:bottom-5 sm:right-5 z-40 flex items-center gap-1.5 sm:gap-2'
       }
     >
       {/* Background YouTube Audio Player with active dimensions so browsers don't throttle audio */}
