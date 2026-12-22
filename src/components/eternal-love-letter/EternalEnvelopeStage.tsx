@@ -115,7 +115,13 @@ export function EternalEnvelopeStage({
   };
 
   return (
-    <div className="min-h-screen relative flex items-center justify-center px-4 py-12 bg-gradient-to-b from-[#1A020A] via-[#340516] to-[#0E0105] text-[#FFF5F7] overflow-hidden">
+    <div
+      className="min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh] relative flex items-center justify-center px-4 py-12 bg-gradient-to-b from-[#1A020A] via-[#340516] to-[#0E0105] text-[#FFF5F7] overflow-hidden"
+      style={{
+        paddingTop: 'max(2.5rem, env(safe-area-inset-top, 0px))',
+        paddingBottom: 'max(2.5rem, env(safe-area-inset-bottom, 0px))',
+      }}
+    >
       <CinematicVideoBackdrop
         category="valentine"
         customVideoUrl={exp.cinematicVideoUrl}

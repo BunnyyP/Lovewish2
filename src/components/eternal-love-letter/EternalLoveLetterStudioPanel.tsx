@@ -338,7 +338,7 @@ export function EternalLoveLetterStudioPanel({
                 }
                 className="w-full px-3 py-1.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800"
               >
-                <option value="polaroid-grid">Polaroid Grid + Flip Notes</option>
+                <option value="polaroid-grid">Polaroid Grid (3D Live Album)</option>
                 <option value="stacked-cards">Stacked Swipeable Deck</option>
                 <option value="editorial-filmstrip">Editorial Filmstrip Reel</option>
               </select>

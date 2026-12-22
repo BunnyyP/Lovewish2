@@ -503,7 +503,13 @@ export function SurpriseExperienceViewer({
       (hydratedConfig.experience?.overlays || []).some((layer) => layer.enabled);
 
     return (
-      <div className={`min-h-screen overflow-x-clip relative ${exclusiveSurfaceClass}`}>
+      <div
+        className={`${
+          embedded
+            ? 'h-full min-h-[540px] overflow-hidden'
+            : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh] overflow-x-clip'
+        } relative ${exclusiveSurfaceClass}`}
+      >
         {showOverlayEngine && (
           <OverlayEngine
             theme={hydratedConfig.theme}
@@ -579,7 +585,13 @@ export function SurpriseExperienceViewer({
         ) : (
           <Suspense
             fallback={
-              <div className="min-h-screen flex items-center justify-center p-6">
+              <div
+                className={`${
+                  embedded
+                    ? 'h-full min-h-[480px]'
+                    : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'
+                } flex items-center justify-center p-6`}
+              >
                 <div className="flex flex-col items-center gap-3 text-center">
                   <div className="w-8 h-8 rounded-full border-2 border-rose-200 border-t-rose-600 animate-spin" />
                   <p className="text-xs font-medium opacity-75">Preparing your surprise...</p>

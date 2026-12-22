@@ -6,16 +6,19 @@ import {
   RotateCcw,
   Share2,
   Check,
+  SkipForward,
   Wand2,
   X,
 } from 'lucide-react';
 import { ThemeType } from '../../types';
 import { sound } from '../../utils/audio';
 import {
+  CinematicTransitionPreset,
   CinematicTransitionStyle,
   buildSceneMotionSpec,
   getCinematicTransitionPreset,
 } from './cinematicTransitions';
+import { CinematicTransitionVeil } from './CinematicTransitionVeil';
 import { useCinematicBodyLock, useDocumentHidden } from './useCinematicBodyLock';
 
 export interface CinematicStoryScene {
@@ -66,6 +69,9 @@ interface CinematicStoryStageProps {
   /** Replay callback (e.g., seal envelope again or jump to scene 0) */
   onReplay?: () => void;
   replayLabel?: string;
+  /** Optional Skip handler (defaults to jumping directly to the final scene) */
+  onSkip?: () => void;
+  skipLabel?: string;
   /** Share callback rendered on compact top bar & finale */
   onShare?: () => void;
   shareCopied?: boolean;
@@ -160,6 +166,8 @@ export function CinematicStoryStage({
   transitionStyle,
   onReplay,
   replayLabel = 'Replay',
+  onSkip,
+  skipLabel = 'Skip',
   onShare,
   shareCopied = false,
   onOpenCustomizer,
@@ -206,6 +214,7 @@ export function CinematicStoryStage({
   const [isLocked, setIsLocked] = useState(false);
   const [veilKey, setVeilKey] = useState(0);
   const [showVeil, setShowVeil] = useState(false);
+  const [veilPreset, setVeilPreset] = useState<CinematicTransitionPreset | null>(null);
 
   const lockTimerRef = useRef<number | null>(null);
   const veilTimerRef = useRef<number | null>(null);
@@ -282,6 +291,7 @@ export function CinematicStoryStage({
       }
 
       if (!prefersReducedMotion) {
+        setVeilPreset(targetPreset);
         setShowVeil(true);
         setVeilKey((k) => k + 1);
         if (veilTimerRef.current) window.clearTimeout(veilTimerRef.current);
@@ -292,7 +302,7 @@ export function CinematicStoryStage({
       if (lockTimerRef.current) window.clearTimeout(lockTimerRef.current);
       lockTimerRef.current = window.setTimeout(
         () => setIsLocked(false),
-        prefersReducedMotion ? 160 : Math.min(targetPreset.lockMs, 520)
+        prefersReducedMotion ? 200 : targetPreset.lockMs
       );
 
       if (controlledSceneId === undefined) {
@@ -348,6 +358,18 @@ export function CinematicStoryStage({
       navigateScene(first.id, { forcedDir: -1 });
     }
   }, [onReplay, navigateScene]);
+
+  const handleSkip = useCallback(() => {
+    if (onSkip) {
+      onSkip();
+      return;
+    }
+    const list = scenesRef.current;
+    const last = list[list.length - 1];
+    if (last && last.id !== activeIdRef.current) {
+      navigateScene(last.id, { forcedDir: 1 });
+    }
+  }, [onSkip, navigateScene]);
 
   // Browser back/forward button integration (when history sync enabled)
   useEffect(() => {
@@ -443,38 +465,26 @@ export function CinematicStoryStage({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       className={`${
-        embedded ? 'relative h-full min-h-[540px]' : 'fixed inset-0 h-[100dvh]'
+        embedded
+          ? 'relative h-full min-h-[540px]'
+          : 'fixed inset-0 h-[100vh] supports-[height:100svh]:h-[100svh] supports-[height:100dvh]:h-[100dvh]'
       } w-full overflow-hidden flex flex-col z-20 ${chromeTone.surfaceClass}`}
       style={{
-        perspective: '1200px',
+        perspective: '1400px',
       }}
     >
       {/* Optional theme ambient backdrop */}
       {backdrop}
 
-      {/* Brief compositor-only cinematic veil pulse during scene change */}
+      {/* Lightweight GPU-composited per-style cinematic transition overlay */}
       <AnimatePresence>
-        {showVeil && !prefersReducedMotion && (
-          <motion.div
+        {showVeil && !prefersReducedMotion && veilPreset && (
+          <CinematicTransitionVeil
             key={`veil-${veilKey}`}
-            aria-hidden="true"
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: [0, 0.85, 0], scale: [0.96, 1.03, 1.06] }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: preset.durationSec, ease: 'easeOut' }}
-            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
-            style={{ background: preset.veilGradient }}
-          >
-            {preset.veilGlyph && (
-              <span
-                className={`text-4xl sm:text-5xl opacity-45 select-none ${
-                  chromeTone.isDark ? 'text-amber-200' : 'text-rose-500'
-                }`}
-              >
-                {preset.veilGlyph}
-              </span>
-            )}
-          </motion.div>
+            preset={veilPreset}
+            direction={direction}
+            isDark={chromeTone.isDark}
+          />
         )}
       </AnimatePresence>
 
@@ -512,9 +522,22 @@ export function CinematicStoryStage({
             </div>
           </div>
 
-          {/* Right: Compact Actions (<= 3 concise icons/labels) */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Right: Compact Actions (Skip + Share/Edit) */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {headerActions}
+            {!isLast && (scenes.length > 2 || onSkip) && (
+              <button
+                type="button"
+                disabled={isLocked}
+                onClick={handleSkip}
+                aria-label={`${skipLabel} to finale`}
+                title={`${skipLabel} to finale`}
+                className={`inline-flex items-center justify-center gap-1 px-2.5 min-h-[36px] min-w-[36px] rounded-full text-[11px] font-semibold cursor-pointer transition-all disabled:opacity-40 shrink-0 ${chromeTone.secondaryBtnClass}`}
+              >
+                <span className="hidden min-[390px]:inline">{skipLabel}</span>
+                <SkipForward className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            )}
             {onShare && (
               <button
                 type="button"
@@ -558,16 +581,21 @@ export function CinematicStoryStage({
         ref={scrollViewportRef}
         className="relative z-20 flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-contain scroll-smooth"
       >
-        <div className="min-h-full w-full flex flex-col justify-center py-4 sm:py-6 px-0">
+        <div
+          className="min-h-full w-full flex flex-col justify-center py-4 sm:py-6 px-0"
+          style={{ perspective: '1400px' }}
+        >
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={activeScene.id}
               initial={motionSpec.initial}
               animate={motionSpec.animate}
               exit={motionSpec.exit}
-              transition={motionSpec.transition}
               className="w-full will-change-transform"
-              style={{ transformStyle: 'preserve-3d' }}
+              style={{
+                transformStyle: 'preserve-3d',
+                transformOrigin: motionSpec.transformOrigin,
+              }}
             >
               {activeScene.render({
                 isActive: true,

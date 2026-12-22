@@ -1,9 +1,9 @@
-import type { Transition, TargetAndTransition } from 'motion/react';
+import type { TargetAndTransition, Transition } from 'motion/react';
 import { ThemeType } from '../../types';
 import { getThemeStyles } from '../../utils/themeStyles';
 
 /**
- * Ten distinct compositor-friendly cinematic transition styles supported
+ * Ten distinct GPU-composited 3D cinematic transition styles supported
  * across Lovewish's 33 greeting themes.
  */
 export type CinematicTransitionStyle =
@@ -21,13 +21,19 @@ export type CinematicTransitionStyle =
 export interface CinematicTransitionPreset {
   style: CinematicTransitionStyle;
   label: string;
+  /** Outgoing scene duration (seconds). Exit + Enter totals ~760-1120ms. */
+  exitDurationSec: number;
+  /** Incoming scene duration (seconds). Exit + Enter totals ~760-1120ms. */
+  enterDurationSec: number;
+  /** Total combined choreography duration (seconds) */
   durationSec: number;
   ease: [number, number, number, number];
+  exitEase: [number, number, number, number];
   /** Optional accent gradient rendered briefly during scene handoff */
   veilGradient: string;
   /** Optional subtle motif glyph shown briefly on veil handoff */
   veilGlyph?: string;
-  /** Lock duration in ms to avoid double-tap overlap */
+  /** Lock duration in ms synced to full exit+enter choreography to prevent double transitions */
   lockMs: number;
   /** Soft audio cue profile on manual scene navigation */
   sfx: 'chime' | 'page' | 'petal' | 'pop';
@@ -35,104 +41,143 @@ export interface CinematicTransitionPreset {
 
 const DEFAULT_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const CINEMA_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
+const EXIT_EASE: [number, number, number, number] = [0.4, 0, 0.85, 0.25];
+const PAGE_EASE: [number, number, number, number] = [0.25, 0.9, 0.28, 1];
+
+function makePreset(
+  style: CinematicTransitionStyle,
+  label: string,
+  exitDurationSec: number,
+  enterDurationSec: number,
+  ease: [number, number, number, number],
+  exitEase: [number, number, number, number],
+  veilGradient: string,
+  sfx: 'chime' | 'page' | 'petal' | 'pop',
+  veilGlyph?: string
+): CinematicTransitionPreset {
+  const durationSec = Number((exitDurationSec + enterDurationSec).toFixed(2));
+  return {
+    style,
+    label,
+    exitDurationSec,
+    enterDurationSec,
+    durationSec,
+    ease,
+    exitEase,
+    veilGradient,
+    veilGlyph,
+    lockMs: Math.round(durationSec * 1000),
+    sfx,
+  };
+}
 
 export const TRANSITION_STYLE_LIBRARY: Record<
   CinematicTransitionStyle,
   CinematicTransitionPreset
 > = {
-  'fade-depth': {
-    style: 'fade-depth',
-    label: 'Fade & Depth Drift',
-    durationSec: 0.42,
-    ease: DEFAULT_EASE,
-    veilGradient: 'linear-gradient(120deg, rgba(255,255,255,0.06), rgba(244,63,94,0.08))',
-    lockMs: 420,
-    sfx: 'pop',
-  },
-  'zoom-reveal': {
-    style: 'zoom-reveal',
-    label: 'Soft Zoom Reveal',
-    durationSec: 0.48,
-    ease: CINEMA_EASE,
-    veilGradient: 'radial-gradient(circle at 50% 45%, rgba(251,191,36,0.16), transparent 65%)',
-    lockMs: 480,
-    sfx: 'chime',
-  },
-  'magical-portal': {
-    style: 'magical-portal',
-    label: 'Magical Portal Reveal',
-    durationSec: 0.56,
-    ease: CINEMA_EASE,
-    veilGradient: 'radial-gradient(circle at 50% 50%, rgba(167,139,250,0.22), rgba(15,23,42,0.14) 55%, transparent 78%)',
-    veilGlyph: '✦',
-    lockMs: 560,
-    sfx: 'chime',
-  },
-  'heart-petal-drift': {
-    style: 'heart-petal-drift',
-    label: 'Heart & Petal Drift',
-    durationSec: 0.5,
-    ease: DEFAULT_EASE,
-    veilGradient: 'linear-gradient(135deg, rgba(244,114,182,0.18), rgba(251,113,133,0.10), transparent 70%)',
-    veilGlyph: '❀',
-    lockMs: 500,
-    sfx: 'petal',
-  },
-  'envelope-3d': {
-    style: 'envelope-3d',
-    label: '3D Envelope Lift',
-    durationSec: 0.52,
-    ease: CINEMA_EASE,
-    veilGradient: 'linear-gradient(180deg, rgba(212,175,55,0.14), rgba(136,19,55,0.08), transparent 72%)',
-    lockMs: 520,
-    sfx: 'page',
-  },
-  'page-turn': {
-    style: 'page-turn',
-    label: 'Heirloom Page Turn',
-    durationSec: 0.5,
-    ease: [0.25, 0.9, 0.3, 1],
-    veilGradient: 'linear-gradient(90deg, rgba(212,175,55,0.12), transparent 35%, rgba(255,253,245,0.14) 100%)',
-    lockMs: 500,
-    sfx: 'page',
-  },
-  'blur-focus': {
-    style: 'blur-focus',
-    label: 'Optical Blur-to-Focus',
-    durationSec: 0.46,
-    ease: DEFAULT_EASE,
-    veilGradient: 'radial-gradient(circle at 50% 45%, rgba(255,255,255,0.12), transparent 68%)',
-    lockMs: 460,
-    sfx: 'pop',
-  },
-  'particle-dissolve': {
-    style: 'particle-dissolve',
-    label: 'Starlight Shimmer Dissolve',
-    durationSec: 0.52,
-    ease: CINEMA_EASE,
-    veilGradient: 'radial-gradient(circle at 50% 40%, rgba(253,224,71,0.16), rgba(99,102,241,0.12) 48%, transparent 74%)',
-    veilGlyph: '✧',
-    lockMs: 520,
-    sfx: 'chime',
-  },
-  'light-sweep': {
-    style: 'light-sweep',
-    label: 'Golden Light Sweep',
-    durationSec: 0.5,
-    ease: CINEMA_EASE,
-    veilGradient: 'linear-gradient(108deg, transparent 22%, rgba(253,230,138,0.22) 50%, transparent 78%)',
-    lockMs: 500,
-    sfx: 'chime',
-  },
-  'cinema-replace': {
-    style: 'cinema-replace',
-    label: 'Widescreen Cinema Cut',
-    durationSec: 0.44,
-    ease: [0.4, 0, 0.2, 1],
-    veilGradient: 'linear-gradient(180deg, rgba(0,0,0,0.22), transparent 35%, transparent 65%, rgba(0,0,0,0.22))',
-    lockMs: 440,
-    sfx: 'pop',
-  },
+  'fade-depth': makePreset(
+    'fade-depth',
+    '3D Fade & Depth Drift',
+    0.32,
+    0.48,
+    DEFAULT_EASE,
+    EXIT_EASE,
+    'linear-gradient(125deg, rgba(255,255,255,0.08), rgba(244,63,94,0.10))',
+    'pop'
+  ),
+  'zoom-reveal': makePreset(
+    'zoom-reveal',
+    '3D Camera Zoom Reveal',
+    0.34,
+    0.54,
+    CINEMA_EASE,
+    EXIT_EASE,
+    'radial-gradient(circle at 50% 46%, rgba(251,191,36,0.20), rgba(244,63,94,0.08) 45%, transparent 70%)',
+    'chime'
+  ),
+  'magical-portal': makePreset(
+    'magical-portal',
+    'Magical 3D Portal Reveal',
+    0.4,
+    0.68,
+    CINEMA_EASE,
+    EXIT_EASE,
+    'radial-gradient(circle at 50% 50%, rgba(196,181,253,0.28), rgba(56,189,248,0.12) 40%, rgba(15,23,42,0.18) 65%, transparent 82%)',
+    'chime',
+    '✦'
+  ),
+  'heart-petal-drift': makePreset(
+    'heart-petal-drift',
+    'Heart & Petal Drift',
+    0.36,
+    0.58,
+    DEFAULT_EASE,
+    EXIT_EASE,
+    'linear-gradient(135deg, rgba(244,114,182,0.22), rgba(251,113,133,0.12), transparent 72%)',
+    'petal',
+    '❀'
+  ),
+  'envelope-3d': makePreset(
+    'envelope-3d',
+    '3D Envelope Lift',
+    0.38,
+    0.62,
+    CINEMA_EASE,
+    EXIT_EASE,
+    'linear-gradient(180deg, rgba(212,175,55,0.20), rgba(136,19,55,0.12), transparent 74%)',
+    'page'
+  ),
+  'page-turn': makePreset(
+    'page-turn',
+    '3D Heirloom Page Turn',
+    0.38,
+    0.6,
+    PAGE_EASE,
+    EXIT_EASE,
+    'linear-gradient(90deg, rgba(212,175,55,0.16), transparent 36%, rgba(255,253,245,0.18) 100%)',
+    'page'
+  ),
+  'blur-focus': makePreset(
+    'blur-focus',
+    'Optical Depth Focus',
+    0.34,
+    0.52,
+    DEFAULT_EASE,
+    EXIT_EASE,
+    'radial-gradient(circle at 50% 45%, rgba(255,255,255,0.18), transparent 68%)',
+    'pop'
+  ),
+  'particle-dissolve': makePreset(
+    'particle-dissolve',
+    'Starlight Shimmer Dissolve',
+    0.38,
+    0.6,
+    CINEMA_EASE,
+    EXIT_EASE,
+    'radial-gradient(circle at 50% 42%, rgba(253,224,71,0.20), rgba(99,102,241,0.14) 48%, transparent 74%)',
+    'chime',
+    '✧'
+  ),
+  'light-sweep': makePreset(
+    'light-sweep',
+    'Golden Cinema Light Sweep',
+    0.36,
+    0.56,
+    CINEMA_EASE,
+    EXIT_EASE,
+    'linear-gradient(108deg, transparent 20%, rgba(253,230,138,0.28) 50%, transparent 80%)',
+    'chime'
+  ),
+  'cinema-replace': makePreset(
+    'cinema-replace',
+    'Anamorphic Cinema Cut',
+    0.32,
+    0.5,
+    [0.32, 0, 0.2, 1],
+    EXIT_EASE,
+    'linear-gradient(180deg, rgba(0,0,0,0.32), transparent 32%, transparent 68%, rgba(0,0,0,0.32))',
+    'pop'
+  ),
 };
 
 /**
@@ -208,11 +253,12 @@ export interface SceneMotionSpec {
   initial: TargetAndTransition;
   animate: TargetAndTransition;
   exit: TargetAndTransition;
-  transition: Transition;
+  transformOrigin: string;
 }
 
 /**
- * Computes GPU-composited enter/exit motion keyframes for the active scene.
+ * Computes GPU-composited 3D enter/exit motion keyframes for the active scene.
+ * Exit + Enter durations total ~760-1080ms inside AnimatePresence mode="wait".
  * Strictly honors prefers-reduced-motion by collapsing to calm opacity crossfades.
  */
 export function buildSceneMotionSpec(
@@ -221,90 +267,310 @@ export function buildSceneMotionSpec(
   reducedMotion: boolean
 ): SceneMotionSpec {
   if (reducedMotion) {
+    const fadeTransition: Transition = { duration: 0.18, ease: 'easeOut' };
     return {
       initial: { opacity: 0 },
-      animate: { opacity: 1 },
-      exit: { opacity: 0 },
-      transition: { duration: 0.2, ease: 'easeOut' },
+      animate: { opacity: 1, transition: fadeTransition },
+      exit: { opacity: 0, transition: { duration: 0.14, ease: 'easeIn' } },
+      transformOrigin: 'center center',
     };
   }
 
-  const transition: Transition = {
-    duration: preset.durationSec,
+  const enterTx: Transition = {
+    duration: preset.enterDurationSec,
     ease: preset.ease,
+  };
+  const exitTx: Transition = {
+    duration: preset.exitDurationSec,
+    ease: preset.exitEase,
   };
 
   switch (preset.style) {
     case 'zoom-reveal':
       return {
-        initial: { opacity: 0, scale: direction > 0 ? 0.94 : 1.05, y: direction * 14 },
-        animate: { opacity: 1, scale: 1, y: 0 },
-        exit: { opacity: 0, scale: direction > 0 ? 1.04 : 0.95, y: direction * -10 },
-        transition,
+        initial: {
+          opacity: 0,
+          scale: direction > 0 ? 0.88 : 1.1,
+          y: direction * 18,
+          z: direction > 0 ? -90 : 70,
+          rotateX: direction * 4,
+        },
+        animate: {
+          opacity: 1,
+          scale: 1,
+          y: 0,
+          z: 0,
+          rotateX: 0,
+          transition: enterTx,
+        },
+        exit: {
+          opacity: 0,
+          scale: direction > 0 ? 1.07 : 0.91,
+          y: direction * -14,
+          z: direction > 0 ? 60 : -75,
+          rotateX: direction * -3,
+          transition: exitTx,
+        },
+        transformOrigin: 'center 48%',
       };
+
     case 'magical-portal':
       return {
-        initial: { opacity: 0, scale: direction > 0 ? 0.88 : 1.1, filter: 'blur(8px)' },
-        animate: { opacity: 1, scale: 1, filter: 'blur(0px)' },
-        exit: { opacity: 0, scale: direction > 0 ? 1.08 : 0.9, filter: 'blur(6px)' },
-        transition,
+        initial: {
+          opacity: 0,
+          scale: direction > 0 ? 0.82 : 1.16,
+          z: direction > 0 ? -160 : 120,
+          rotateX: direction * 6,
+          filter: 'blur(9px)',
+        },
+        animate: {
+          opacity: 1,
+          scale: 1,
+          z: 0,
+          rotateX: 0,
+          filter: 'blur(0px)',
+          transition: enterTx,
+        },
+        exit: {
+          opacity: 0,
+          scale: direction > 0 ? 1.14 : 0.84,
+          z: direction > 0 ? 110 : -140,
+          rotateX: direction * -5,
+          filter: 'blur(8px)',
+          transition: exitTx,
+        },
+        transformOrigin: 'center center',
       };
+
     case 'heart-petal-drift':
       return {
-        initial: { opacity: 0, x: direction * 34, y: 18, rotate: direction * 0.6 },
-        animate: { opacity: 1, x: 0, y: 0, rotate: 0 },
-        exit: { opacity: 0, x: direction * -30, y: -14, rotate: direction * -0.5 },
-        transition,
+        initial: {
+          opacity: 0,
+          x: direction * 48,
+          y: 22,
+          z: -60,
+          rotateY: direction * -9,
+          rotateZ: direction * 1.1,
+          scale: 0.96,
+        },
+        animate: {
+          opacity: 1,
+          x: 0,
+          y: 0,
+          z: 0,
+          rotateY: 0,
+          rotateZ: 0,
+          scale: 1,
+          transition: enterTx,
+        },
+        exit: {
+          opacity: 0,
+          x: direction * -42,
+          y: -18,
+          z: -45,
+          rotateY: direction * 8,
+          rotateZ: direction * -0.9,
+          scale: 0.97,
+          transition: exitTx,
+        },
+        transformOrigin: 'center center',
       };
+
     case 'envelope-3d':
       return {
-        initial: { opacity: 0, y: direction * 28, rotateX: direction * 9, scale: 0.97 },
-        animate: { opacity: 1, y: 0, rotateX: 0, scale: 1 },
-        exit: { opacity: 0, y: direction * -22, rotateX: direction * -6, scale: 0.98 },
-        transition,
+        initial: {
+          opacity: 0,
+          y: direction * 34,
+          z: -100,
+          rotateX: direction * 16,
+          scale: 0.94,
+        },
+        animate: {
+          opacity: 1,
+          y: 0,
+          z: 0,
+          rotateX: 0,
+          scale: 1,
+          transition: enterTx,
+        },
+        exit: {
+          opacity: 0,
+          y: direction * -28,
+          z: -80,
+          rotateX: direction * -13,
+          scale: 0.95,
+          transition: exitTx,
+        },
+        transformOrigin: direction > 0 ? 'center 18%' : 'center 82%',
       };
+
     case 'page-turn':
       return {
-        initial: { opacity: 0, x: direction * 44, rotateY: direction * -11, scale: 0.98 },
-        animate: { opacity: 1, x: 0, rotateY: 0, scale: 1 },
-        exit: { opacity: 0, x: direction * -44, rotateY: direction * 11, scale: 0.98 },
-        transition,
+        initial: {
+          opacity: 0,
+          x: direction * 46,
+          z: -70,
+          rotateY: direction * -20,
+          scale: 0.95,
+        },
+        animate: {
+          opacity: 1,
+          x: 0,
+          z: 0,
+          rotateY: 0,
+          scale: 1,
+          transition: enterTx,
+        },
+        exit: {
+          opacity: 0,
+          x: direction * -46,
+          z: -70,
+          rotateY: direction * 18,
+          scale: 0.95,
+          transition: exitTx,
+        },
+        transformOrigin: direction > 0 ? '18% center' : '82% center',
       };
+
     case 'blur-focus':
       return {
-        initial: { opacity: 0, scale: 1.02, filter: 'blur(10px)' },
-        animate: { opacity: 1, scale: 1, filter: 'blur(0px)' },
-        exit: { opacity: 0, scale: 0.98, filter: 'blur(8px)' },
-        transition,
+        initial: {
+          opacity: 0,
+          scale: 1.05,
+          z: 55,
+          filter: 'blur(11px)',
+        },
+        animate: {
+          opacity: 1,
+          scale: 1,
+          z: 0,
+          filter: 'blur(0px)',
+          transition: enterTx,
+        },
+        exit: {
+          opacity: 0,
+          scale: 0.95,
+          z: -60,
+          filter: 'blur(9px)',
+          transition: exitTx,
+        },
+        transformOrigin: 'center center',
       };
+
     case 'particle-dissolve':
       return {
-        initial: { opacity: 0, scale: 0.95, y: direction * 12, filter: 'blur(6px)' },
-        animate: { opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' },
-        exit: { opacity: 0, scale: 1.03, y: direction * -12, filter: 'blur(6px)' },
-        transition,
+        initial: {
+          opacity: 0,
+          scale: 0.92,
+          y: direction * 16,
+          z: -90,
+          rotateX: direction * 5,
+          filter: 'blur(7px)',
+        },
+        animate: {
+          opacity: 1,
+          scale: 1,
+          y: 0,
+          z: 0,
+          rotateX: 0,
+          filter: 'blur(0px)',
+          transition: enterTx,
+        },
+        exit: {
+          opacity: 0,
+          scale: 1.06,
+          y: direction * -16,
+          z: 65,
+          rotateX: direction * -4,
+          filter: 'blur(7px)',
+          transition: exitTx,
+        },
+        transformOrigin: 'center center',
       };
+
     case 'light-sweep':
       return {
-        initial: { opacity: 0, x: direction * 26, scale: 0.98 },
-        animate: { opacity: 1, x: 0, scale: 1 },
-        exit: { opacity: 0, x: direction * -22, scale: 0.99 },
-        transition,
+        initial: {
+          opacity: 0,
+          x: direction * 38,
+          z: -75,
+          rotateY: direction * -10,
+          scale: 0.96,
+        },
+        animate: {
+          opacity: 1,
+          x: 0,
+          z: 0,
+          rotateY: 0,
+          scale: 1,
+          transition: enterTx,
+        },
+        exit: {
+          opacity: 0,
+          x: direction * -32,
+          z: -55,
+          rotateY: direction * 8,
+          scale: 0.97,
+          transition: exitTx,
+        },
+        transformOrigin: 'center center',
       };
+
     case 'cinema-replace':
       return {
-        initial: { opacity: 0, x: direction * 20, scale: 1.025 },
-        animate: { opacity: 1, x: 0, scale: 1 },
-        exit: { opacity: 0, x: direction * -20, scale: 0.985 },
-        transition,
+        initial: {
+          opacity: 0,
+          x: direction * 34,
+          z: -55,
+          scale: 1.045,
+          rotateY: direction * -5,
+        },
+        animate: {
+          opacity: 1,
+          x: 0,
+          z: 0,
+          scale: 1,
+          rotateY: 0,
+          transition: enterTx,
+        },
+        exit: {
+          opacity: 0,
+          x: direction * -30,
+          z: -55,
+          scale: 0.965,
+          rotateY: direction * 4,
+          transition: exitTx,
+        },
+        transformOrigin: 'center center',
       };
+
     case 'fade-depth':
     default:
       return {
-        initial: { opacity: 0, y: direction * 22, scale: 0.985 },
-        animate: { opacity: 1, y: 0, scale: 1 },
-        exit: { opacity: 0, y: direction * -18, scale: 0.985 },
-        transition,
+        initial: {
+          opacity: 0,
+          y: direction * 26,
+          z: -85,
+          rotateX: direction * 6,
+          scale: 0.96,
+        },
+        animate: {
+          opacity: 1,
+          y: 0,
+          z: 0,
+          rotateX: 0,
+          scale: 1,
+          transition: enterTx,
+        },
+        exit: {
+          opacity: 0,
+          y: direction * -22,
+          z: -65,
+          rotateX: direction * -4,
+          scale: 0.97,
+          transition: exitTx,
+        },
+        transformOrigin: 'center center',
       };
   }
 }
