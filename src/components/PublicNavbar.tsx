@@ -32,17 +32,17 @@ export function PublicNavbar() {
 
   return (
     <header className="sticky top-0 z-40 bg-[#FFF9F6]/94 backdrop-blur-xl border-b border-rose-200/60">
-      <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-6">
+      <div className="max-w-6xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
         {/* Zone 1: Brand wordmark */}
         <button
           type="button"
           onClick={scrollToTop}
-          className="flex items-center gap-2 text-left cursor-pointer group shrink-0 min-h-[40px]"
+          className="flex items-center gap-1.5 sm:gap-2 text-left cursor-pointer group shrink-0 min-h-[40px]"
         >
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-rose-700 to-rose-900 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200">
-            <Heart className="w-4 h-4 fill-amber-200 text-amber-200" />
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-gradient-to-br from-rose-700 to-rose-900 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200">
+            <Heart className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-amber-200 text-amber-200" />
           </div>
-          <span className="font-fraunces text-lg sm:text-xl font-bold tracking-tight text-[#2B0D18] whitespace-nowrap">
+          <span className="font-fraunces text-base sm:text-xl font-bold tracking-tight text-[#2B0D18] whitespace-nowrap">
             {brandName}
           </span>
         </button>
@@ -86,9 +86,16 @@ export function PublicNavbar() {
           </button>
         </nav>
 
-        {/* Zone 3: Single Install App button + account/menu controls */}
-        <div className="flex items-center gap-2 shrink-0">
-          <PWAInstallButton variant="compact" className="min-h-[36px]" />
+        {/* Zone 3: Account & menu controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+
+          <button
+            type="button"
+            onClick={() => navigateTo(customerUser ? '/dashboard' : '/login')}
+            className="lg:hidden px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-[#2B0D18] text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            {customerUser ? 'Dashboard' : 'Login'}
+          </button>
 
           <div className="hidden lg:flex items-center gap-2 shrink-0">
             {customerUser ? (
@@ -124,7 +131,7 @@ export function PublicNavbar() {
             onClick={() => setMobileOpen((prev) => !prev)}
             aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileOpen}
-            className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-stone-800 hover:bg-rose-50 cursor-pointer"
+            className="lg:hidden min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center rounded-xl text-stone-800 hover:bg-rose-50 cursor-pointer"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -173,6 +180,7 @@ export function PublicNavbar() {
             >
               Contact
             </button>
+            <PWAInstallButton variant="menu" />
           </div>
 
           <div className="pt-2.5 border-t border-rose-200/70 flex flex-col sm:flex-row gap-2">

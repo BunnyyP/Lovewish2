@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Share, MoreVertical, Smartphone, X, CheckCircle2 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
-  variant?: 'navbar' | 'hero' | 'compact';
+  variant?: 'navbar' | 'hero' | 'compact' | 'menu';
   className?: string;
 }
 
@@ -34,7 +35,9 @@ export function PWAInstallButton({
       ? 'inline-flex items-center gap-2 px-5 py-3.5 rounded-xl border border-amber-200/35 bg-white/10 hover:bg-white/20 backdrop-blur-md text-amber-50 text-sm font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0'
       : variant === 'compact'
         ? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-900 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0'
-        : 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200/80 bg-rose-50/90 hover:bg-rose-100 text-rose-900 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0';
+        : variant === 'menu'
+          ? 'w-full text-left min-h-[44px] flex items-center gap-2 px-2 hover:bg-rose-50/70 rounded-lg text-sm font-medium text-[#2B0D18] transition-colors cursor-pointer'
+          : 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200/80 bg-rose-50/90 hover:bg-rose-100 text-rose-900 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0';
 
   return (
     <>
@@ -45,10 +48,14 @@ export function PWAInstallButton({
         title="Install LoveWish as an app on your phone"
       >
         <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-        <span>Install App</span>
+        <span>
+          Install<span className={variant === 'compact' ? 'hidden sm:inline' : ''}> App</span>
+        </span>
       </button>
 
-      {showGuideModal && (
+      {showGuideModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
           onClick={() => setShowGuideModal(false)}
@@ -144,7 +151,8 @@ export function PWAInstallButton({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

@@ -1472,7 +1472,7 @@ function createInitialSeedStore(): StoreData {
         "1. Open Google Pay, PhonePe, Paytm, BHIM, or any UPI app and scan the QR code or tap Pay via UPI App.\n2. Verify the account holder name and exact payable amount before confirming.\n3. Enter your 12-digit UTR / UPI Reference Number and upload your payment screenshot.\n4. Your dashboard login credentials are activated only after Super Admin manually verifies your payment.",
       supportEmail: "support@lovewish.in",
       supportPhone: "+91 98765 43210",
-      whatsappNumber: "919876543210",
+      whatsappNumber: "917753908364",
       heroBannerTitle: "Turn Your Favorite Memories Into A Living Love Story",
       heroBannerSubtitle:
         "Design an interactive, music-filled digital surprise for Birthdays, Valentine's Day, Anniversaries, and Proposals — delivered in one private sharing link.",

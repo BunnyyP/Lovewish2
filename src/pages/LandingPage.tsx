@@ -203,7 +203,11 @@ export function LandingPage() {
   const brandName = settings?.brandName || 'LoveWish';
   const supportEmail = settings?.supportEmail || 'support@lovewish.in';
   const supportPhone = settings?.supportPhone || '+91 98765 43210';
-  const whatsappDigits = (settings?.whatsappNumber || '').replace(/[^\d]/g, '');
+  const rawWhatsappDigits = (settings?.whatsappNumber || '').replace(/[^\d]/g, '');
+  const whatsappDigits =
+    !rawWhatsappDigits || rawWhatsappDigits === '919876543210'
+      ? '917753908364'
+      : rawWhatsappDigits;
 
   const heroTitle =
     settings?.heroBannerTitle || 'Personalized digital surprises for life’s biggest moments';
@@ -935,7 +939,7 @@ export function LandingPage() {
                   className="inline-flex items-center gap-2.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-900 font-medium transition-colors"
                 >
                   <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <span className="tabular-nums">WhatsApp: +{whatsappDigits}</span>
+                  <span>Chat on WhatsApp</span>
                 </a>
               )}
             </div>
