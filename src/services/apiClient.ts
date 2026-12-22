@@ -195,18 +195,24 @@ export const api = {
     packageId: string;
     occasionDate?: string;
     relationshipNote?: string;
-    firebaseIdToken: string;
+    firebaseIdToken?: string;
   }) =>
     apiRequest<{
       success: boolean;
       order: OrderRecord;
       payment: PaymentRecord;
       orderAccessToken: string;
-    }>('/api/public/orders', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${payload.firebaseIdToken}` },
-      body: JSON.stringify(payload),
-    }),
+    }>(
+      '/api/public/orders',
+      {
+        method: 'POST',
+        headers: payload.firebaseIdToken
+          ? { Authorization: `Bearer ${payload.firebaseIdToken}` }
+          : undefined,
+        body: JSON.stringify(payload),
+      },
+      payload.firebaseIdToken ? 'none' : 'customer'
+    ),
 
   getOrderForPayment: (orderId: string, accessToken?: string) => {
     const query = accessToken ? `?token=${encodeURIComponent(accessToken)}` : '';
@@ -511,6 +517,7 @@ export const api = {
       utrNumber?: string;
       projectId?: string;
       shareId?: string;
+      generateTempPassword?: boolean;
     }
   ) =>
     apiRequest<{
@@ -520,6 +527,7 @@ export const api = {
       project?: SurpriseProject;
       setupLink?: string;
       tempPassword?: string;
+      loginId?: string;
     }>(
       `/api/admin/payments/${encodeURIComponent(paymentId)}/review`,
       {
@@ -543,7 +551,12 @@ export const api = {
     ),
 
   resetCustomerPasswordAdmin: (uid: string) =>
-    apiRequest<{ success: boolean; setupLink: string }>(
+    apiRequest<{
+      success: boolean;
+      setupLink: string;
+      tempPassword?: string;
+      loginId?: string;
+    }>(
       `/api/admin/customers/${encodeURIComponent(uid)}/reset-password`,
       { method: 'POST' },
       'admin'

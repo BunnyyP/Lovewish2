@@ -132,6 +132,8 @@ export function SuperAdminDashboard() {
     link: string;
     mobile?: string;
     name?: string;
+    loginId?: string;
+    tempPassword?: string;
   } | null>(null);
 
   const [orderSearch, setOrderSearch] = useState('');
@@ -576,6 +578,7 @@ export function SuperAdminDashboard() {
           utrNumber: utr,
           projectId: candidateProject?.id,
           shareId: candidateProject?.shareId,
+          generateTempPassword: true,
         });
       } catch {
         serverSyncWarning = true;
@@ -584,13 +587,17 @@ export function SuperAdminDashboard() {
       await fetchOverview().catch(() => {});
       await refreshBootstrap().catch(() => {});
 
-      if (action === 'verify' && apiRes?.setupLink) {
-        const fullLink = `${window.location.origin}${apiRes.setupLink}`;
+      if (action === 'verify' && (apiRes?.setupLink || apiRes?.tempPassword)) {
+        const fullLink = apiRes?.setupLink
+          ? `${window.location.origin}${apiRes.setupLink}`
+          : `${window.location.origin}/login`;
         setIssuedLinkModal({
-          title: 'Payment Verified & Account Activated',
+          title: 'Payment Verified & Login Credentials Ready',
           link: fullLink,
           mobile: payment.customerMobile,
           name: payment.customerName,
+          loginId: apiRes?.loginId || linkedOrder.customerEmail || payment.customerMobile,
+          tempPassword: apiRes?.tempPassword,
         });
       } else if (serverSyncWarning) {
         showNotice(
@@ -640,10 +647,12 @@ export function SuperAdminDashboard() {
       const res = await api.resetCustomerPasswordAdmin(customer.uid);
       const fullLink = `${window.location.origin}${res.setupLink}`;
       setIssuedLinkModal({
-        title: 'One-Time Password Reset Link Issued',
+        title: 'New Temporary Password & Reset Link Issued',
         link: fullLink,
         mobile: customer.mobile,
         name: customer.fullName,
+        loginId: res.loginId || customer.email || customer.mobile,
+        tempPassword: res.tempPassword,
       });
       await fetchOverview();
     } catch (err: any) {
@@ -2951,27 +2960,59 @@ export function SuperAdminDashboard() {
               {issuedLinkModal.title}
             </h2>
             <p className="text-xs text-stone-600 leading-relaxed">
-              Share this secure one-time password setup link with{' '}
-              <strong>{issuedLinkModal.name || 'the customer'}</strong>. Opening it activates their personal dashboard immediately.
+              Share these one-time login details with{' '}
+              <strong>{issuedLinkModal.name || 'the customer'}</strong>. Save or send them now — the temporary password is not shown again after closing.
             </p>
-            <div className="p-3 rounded-xl bg-stone-100 border border-stone-200 font-mono text-xs break-all select-all">
-              {issuedLinkModal.link}
+            {(issuedLinkModal.loginId || issuedLinkModal.tempPassword) && (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5 text-xs text-emerald-950">
+                {issuedLinkModal.loginId && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-emerald-800 font-medium">Login ID:</span>
+                    <span className="font-mono font-bold break-all select-all">
+                      {issuedLinkModal.loginId}
+                    </span>
+                  </div>
+                )}
+                {issuedLinkModal.tempPassword && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-emerald-800 font-medium">Temporary Password:</span>
+                    <span className="font-mono font-bold break-all select-all">
+                      {issuedLinkModal.tempPassword}
+                    </span>
+                  </div>
+                )}
+                <div className="text-[11px] text-emerald-800/90 pt-0.5">
+                  Login Page: <span className="font-mono">{window.location.origin}/login</span>
+                </div>
+              </div>
+            )}
+            <div className="space-y-1">
+              <div className="text-[11px] font-semibold text-stone-500">
+                Optional Custom Password Setup Link
+              </div>
+              <div className="p-3 rounded-xl bg-stone-100 border border-stone-200 font-mono text-xs break-all select-all">
+                {issuedLinkModal.link}
+              </div>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={async () => {
-                  const ok = await copyTextToClipboard(issuedLinkModal.link);
+                  const loginUrl = `${window.location.origin}/login`;
+                  const textToCopy = issuedLinkModal.tempPassword
+                    ? `Hi ${issuedLinkModal.name || ''},\nYour LoveWish payment is verified!\nLogin: ${loginUrl}\nID: ${issuedLinkModal.loginId || issuedLinkModal.mobile || ''}\nPassword: ${issuedLinkModal.tempPassword}\nOr set your own password: ${issuedLinkModal.link}`
+                    : issuedLinkModal.link;
+                  const ok = await copyTextToClipboard(textToCopy);
                   if (ok) {
-                    showNotice('Setup link copied to clipboard.');
+                    showNotice('Login details copied to clipboard.');
                   } else {
-                    setError('Clipboard copy unavailable here. Please select and copy the link above.');
+                    setError('Clipboard copy unavailable here. Please select and copy the details above.');
                   }
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-stone-900 text-white text-xs font-semibold cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
-                <span>Copy Setup Link</span>
+                <span>{issuedLinkModal.tempPassword ? 'Copy Login Details' : 'Copy Setup Link'}</span>
               </button>
               {issuedLinkModal.mobile && (
                 <button
@@ -2979,7 +3020,10 @@ export function SuperAdminDashboard() {
                   onClick={() => {
                     const cleanPhone = issuedLinkModal.mobile!.replace(/[^0-9]/g, '');
                     const targetPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-                    const msg = `Hi ${issuedLinkModal.name || ''}, your LoveWish payment is verified! Open this link to set your password and customize your surprise: ${issuedLinkModal.link}`;
+                    const loginUrl = `${window.location.origin}/login`;
+                    const msg = issuedLinkModal.tempPassword
+                      ? `Hi ${issuedLinkModal.name || ''}, your LoveWish payment is verified!\n\nLogin here: ${loginUrl}\nLogin ID: ${issuedLinkModal.loginId || issuedLinkModal.mobile}\nPassword: ${issuedLinkModal.tempPassword}\n\nOr set your own password: ${issuedLinkModal.link}`
+                      : `Hi ${issuedLinkModal.name || ''}, your LoveWish payment is verified! Open this link to set your password and customize your surprise: ${issuedLinkModal.link}`;
                     window.open(
                       `https://wa.me/${targetPhone}?text=${encodeURIComponent(msg)}`,
                       '_blank',

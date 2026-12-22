@@ -239,7 +239,7 @@ export function CustomerLoginPage() {
               </button>
             </p>
             <p>
-              Just paid via UPI? Wait for Super Admin verification to receive your setup link.
+              Just paid via UPI? Wait for verification — we&apos;ll send your Login ID &amp; Password on WhatsApp.
             </p>
           </div>
         </div>

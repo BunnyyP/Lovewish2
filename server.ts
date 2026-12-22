@@ -172,6 +172,16 @@ function verifyPassword(password: string, storedHash: string): boolean {
   }
 }
 
+function generateTempPassword(length = 10): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const bytes = crypto.randomBytes(length);
+  let out = "LW-";
+  for (let i = 0; i < length; i++) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
+
 function timingSafeStringEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf-8");
   const bufB = Buffer.from(b, "utf-8");
@@ -2490,7 +2500,7 @@ async function startServer() {
   });
 
   app.post("/api/public/orders", orderRateLimiter, async (req, res) => {
-    // Require verified Google Sign-In (Firebase ID token) so orders are owned and persisted in Firestore.
+    // Allow verified Google Sign-In, logged-in Express customer, or direct guest checkout (no Gmail signup required).
     const authHeader = String(req.headers.authorization || "");
     const bearerIdToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
     const bodyIdToken = typeof req.body.firebaseIdToken === "string" ? req.body.firebaseIdToken.trim() : "";
@@ -2498,19 +2508,14 @@ async function startServer() {
     const verifiedGoogleUser = idTokenToVerify
       ? await verifyFirebaseIdTokenWithGoogle(idTokenToVerify)
       : null;
-
-    if (!verifiedGoogleUser || !verifiedGoogleUser.emailVerified) {
-      return res.status(401).json({
-        success: false,
-        error: "Please sign in with a verified Google account before placing an order.",
-      });
-    }
+    const expressCustomer =
+      !verifiedGoogleUser ? authenticateRequest(req, "customer") : null;
 
     await syncPublicCatalogFromFirestoreIfStale();
     const customerName = sanitizeText(req.body.customerName, 120);
     const customerMobile = sanitizeText(req.body.customerMobile, 30);
-    const customerEmail = sanitizeText(
-      verifiedGoogleUser.email || req.body.customerEmail,
+    const rawEmailInput = sanitizeText(
+      verifiedGoogleUser?.email || req.body.customerEmail,
       200
     ).toLowerCase();
     const partnerName = sanitizeText(req.body.partnerName, 120);
@@ -2538,7 +2543,7 @@ async function startServer() {
         error: "Please enter your partner's name.",
       });
     }
-    if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(customerEmail)) {
+    if (rawEmailInput && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rawEmailInput)) {
       return res.status(400).json({
         success: false,
         error: "Please enter a valid email address.",
@@ -2562,16 +2567,26 @@ async function startServer() {
       return res.status(400).json({ success: false, error: "Selected category or package is unavailable." });
     }
 
+    const customerEmail =
+      rawEmailInput || `${normalizedMobileDigits}@customer.lovewish.local`;
+
     // Authoritative server-calculated amount
     const authoritativeAmount = Number(pkg.price);
     const now = new Date().toISOString();
 
-    // Bind order strictly to the verified Firebase Google UID (NEVER auto-activate!)
-    let customer = store.users.find((u) => u.uid === verifiedGoogleUser.uid);
+    // Bind to verified Google UID or active Express session when present; otherwise create a fresh pending customer record (NEVER auto-activate or hijack existing accounts).
+    let customer = verifiedGoogleUser?.emailVerified
+      ? store.users.find((u) => u.uid === verifiedGoogleUser.uid)
+      : expressCustomer
+        ? store.users.find((u) => u.uid === expressCustomer.uid)
+        : undefined;
 
     if (!customer) {
+      const assignedUid = verifiedGoogleUser?.emailVerified
+        ? verifiedGoogleUser.uid
+        : `cust_${crypto.randomBytes(6).toString("hex")}`;
       customer = {
-        uid: verifiedGoogleUser.uid,
+        uid: assignedUid,
         email: customerEmail,
         fullName: customerName,
         mobile: customerMobile,
@@ -2584,6 +2599,9 @@ async function startServer() {
     } else {
       customer.fullName = customerName || customer.fullName;
       customer.mobile = customerMobile || customer.mobile;
+      if (rawEmailInput && customer.email.endsWith("@customer.lovewish.local")) {
+        customer.email = rawEmailInput;
+      }
       customer.updatedAt = now;
     }
 
@@ -3120,11 +3138,33 @@ async function startServer() {
       return res.status(400).json({ success: false, error: "Email/mobile and password are required." });
     }
 
-    const user = store.users.find(
-      (u) =>
-        u.email.toLowerCase() === identifier ||
-        (u.mobile && u.mobile.replace(/\s+/g, "") === identifier.replace(/\s+/g, ""))
+    const identifierDigits = identifier.replace(/\D+/g, "");
+    const identifierIsPhone = !identifier.includes("@") && identifierDigits.length >= 8;
+    const candidates = store.users.filter((u) => {
+      if (u.email.toLowerCase() === identifier) return true;
+      if (!u.mobile) return false;
+      const userDigits = u.mobile.replace(/\D+/g, "");
+      if (u.mobile.replace(/\s+/g, "") === identifier.replace(/\s+/g, "")) return true;
+      if (identifierIsPhone && userDigits) {
+        return (
+          userDigits === identifierDigits ||
+          (userDigits.length >= 10 &&
+            identifierDigits.length >= 10 &&
+            userDigits.slice(-10) === identifierDigits.slice(-10))
+        );
+      }
+      return false;
+    });
+
+    // Prefer matching active account with valid password when multiple records share a mobile/email
+    const matchingPasswordUsers = candidates.filter(
+      (u) => u.passwordHash && verifyPassword(password, u.passwordHash)
     );
+    const user =
+      matchingPasswordUsers.find((u) => u.status === "active") ||
+      matchingPasswordUsers[0] ||
+      candidates.find((u) => u.status === "active") ||
+      candidates[0];
 
     if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
       return res.status(401).json({ success: false, error: "Invalid login credentials." });
@@ -4169,6 +4209,21 @@ async function startServer() {
       }
       const setupLink = `/setup-password?token=${setupToken}`;
 
+      const shouldGenerateTempPassword =
+        req.body.generateTempPassword === true ||
+        (req.body.generateTempPassword !== false && (!customer?.passwordHash || !wasAlreadyVerified));
+      let issuedTempPassword: string | undefined;
+      if (customer && shouldGenerateTempPassword) {
+        issuedTempPassword = generateTempPassword(8);
+        customer.passwordHash = hashPassword(issuedTempPassword);
+      }
+
+      const loginId = customer
+        ? customer.email && !customer.email.endsWith("@customer.lovewish.local")
+          ? customer.email
+          : customer.mobile || customer.email
+        : order.customerMobile || order.customerEmail || "";
+
       if (!wasAlreadyVerified) {
         logActivity({
           actorUid: authUser.uid,
@@ -4188,6 +4243,8 @@ async function startServer() {
         order,
         project,
         setupLink,
+        loginId,
+        ...(issuedTempPassword ? { tempPassword: issuedTempPassword } : {}),
       });
     } else if (action === "reject" || action === "refund") {
       payment.status = action === "refund" ? "refunded" : "rejected";
@@ -4270,6 +4327,15 @@ async function startServer() {
       expiresAt: Date.now() + 72 * 3600 * 1000,
     };
 
+    const tempPassword = generateTempPassword(8);
+    customer.passwordHash = hashPassword(tempPassword);
+    customer.updatedAt = new Date().toISOString();
+
+    const loginId =
+      customer.email && !customer.email.endsWith("@customer.lovewish.local")
+        ? customer.email
+        : customer.mobile || customer.email;
+
     logActivity({
       actorUid: authUser.uid,
       actorEmail: authUser.email,
@@ -4277,11 +4343,16 @@ async function startServer() {
       action: "ADMIN_RESET_LINK_ISSUED",
       targetType: "user",
       targetId: customer.uid,
-      details: `Generated password setup/reset link for ${customer.fullName}`,
+      details: `Generated password setup/reset link and temporary password for ${customer.fullName}`,
     });
     persistStore();
 
-    return res.json({ success: true, setupLink: `/setup-password?token=${token}` });
+    return res.json({
+      success: true,
+      setupLink: `/setup-password?token=${token}`,
+      tempPassword,
+      loginId,
+    });
   });
 
   app.put("/api/admin/orders/:orderId", requireAdmin, (req, res) => {

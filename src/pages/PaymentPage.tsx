@@ -113,11 +113,20 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       return;
     }
     const token = getCustomerToken() || getAdminToken();
-    if (!token) return;
     try {
-      const resp = await fetch(rawUrl, {
+      let fetchUrl = rawUrl;
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      } else if (orderId && accessToken) {
+        const sep = rawUrl.includes('?') ? '&' : '?';
+        fetchUrl = `${rawUrl}${sep}orderId=${encodeURIComponent(orderId)}&token=${encodeURIComponent(accessToken)}`;
+      } else {
+        return;
+      }
+      const resp = await fetch(fetchUrl, {
         credentials: 'include',
-        headers: { Authorization: `Bearer ${token}` },
+        headers,
       });
       if (!resp.ok) return;
       const blob = await resp.blob();
@@ -130,7 +139,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     } catch {
       // Leave default URL / onError handler
     }
-  }, []);
+  }, [orderId, accessToken]);
 
   const loadOrderData = useCallback(async (isManualRefresh = false) => {
     if (isManualRefresh) {

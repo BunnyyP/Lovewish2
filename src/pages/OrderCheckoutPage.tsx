@@ -160,18 +160,18 @@ export function OrderCheckoutPage() {
       return;
     }
 
-    if (!isVerifiedGoogleCustomer || !firebaseUser) {
-      setError('Please sign in with your verified Google account before placing an order.');
-      return;
-    }
-
     setSubmitting(true);
     try {
-      const firebaseIdToken = await firebaseUser.getIdToken();
+      const firebaseIdToken =
+        isVerifiedGoogleCustomer && firebaseUser
+          ? await firebaseUser.getIdToken()
+          : undefined;
       const res = await api.createOrder({
         customerName: customerName.trim(),
         customerMobile: customerMobile.trim(),
-        customerEmail: (firebaseUser.email || customerEmail.trim()).toLowerCase() || undefined,
+        customerEmail:
+          ((isVerifiedGoogleCustomer && firebaseUser?.email) || customerEmail.trim()).toLowerCase() ||
+          undefined,
         partnerName: partnerName.trim(),
         categoryId: selectedCategory.id,
         packageId: selectedPackage.id,
@@ -180,25 +180,27 @@ export function OrderCheckoutPage() {
         firebaseIdToken,
       });
 
-      const nowIso = new Date().toISOString();
-      try {
-        await createOrderAndPaymentInFirestore(
-          {
-            uid: firebaseUser.uid,
-            email: (firebaseUser.email || customerEmail.trim()).toLowerCase(),
-            fullName: customerName.trim(),
-            mobile: customerMobile.trim(),
-            role: 'customer',
-            status: 'pending',
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          },
-          res.order,
-          res.payment
-        );
-      } catch (syncErr) {
-        // Server order already succeeded; proceed to payment page so user doesn't create duplicate orders
-        console.warn('Firestore initial order sync warning:', syncErr);
+      if (isVerifiedGoogleCustomer && firebaseUser) {
+        const nowIso = new Date().toISOString();
+        try {
+          await createOrderAndPaymentInFirestore(
+            {
+              uid: firebaseUser.uid,
+              email: (firebaseUser.email || customerEmail.trim()).toLowerCase(),
+              fullName: customerName.trim(),
+              mobile: customerMobile.trim(),
+              role: 'customer',
+              status: 'pending',
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
+            res.order,
+            res.payment
+          );
+        } catch (syncErr) {
+          // Server order already succeeded; proceed to payment page so user doesn't create duplicate orders
+          console.warn('Firestore initial order sync warning:', syncErr);
+        }
       }
 
       if (typeof window !== 'undefined') {
@@ -569,40 +571,38 @@ export function OrderCheckoutPage() {
               </div>
             )}
 
-            {!firebaseAuthReady ? (
-              <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-500 text-center">
-                Checking Google sign-in status...
-              </div>
-            ) : !isVerifiedGoogleCustomer ? (
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3">
-                <div className="flex items-start gap-2 text-xs text-amber-950">
-                  <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                  <span>
-                    Sign in with your verified Google account to permanently save your order, UPI payment proof, and surprise link.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  disabled={signingInGoogle}
-                  onClick={handleGoogleSignIn}
-                  className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                >
-                  <LogIn className="w-4 h-4" />
-                  <span>{signingInGoogle ? 'Signing in...' : 'Sign in with Google to Order'}</span>
-                </button>
-              </div>
-            ) : (
+            {firebaseAuthReady && isVerifiedGoogleCustomer ? (
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-900">
                 <Check className="w-4 h-4 text-emerald-700 shrink-0" />
                 <span className="truncate">
-                  Verified as <strong>{firebaseUser?.email}</strong>
+                  Signed in as <strong>{firebaseUser?.email}</strong>
                 </span>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-2.5">
+                <div className="flex items-start gap-2 text-xs text-emerald-950">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <span>
+                    No sign-up required! Place your order and pay via UPI — we will send your Login ID &amp; Password on WhatsApp once payment is verified.
+                  </span>
+                </div>
+                {firebaseAuthReady && (
+                  <button
+                    type="button"
+                    disabled={signingInGoogle}
+                    onClick={handleGoogleSignIn}
+                    className="w-full min-h-[38px] py-2 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-50 text-stone-700 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>{signingInGoogle ? 'Signing in...' : 'Or sign in with Google (optional)'}</span>
+                  </button>
+                )}
               </div>
             )}
 
             <button
               type="submit"
-              disabled={submitting || !selectedCategory || !selectedPackage || !isVerifiedGoogleCustomer}
+              disabled={submitting || !selectedCategory || !selectedPackage}
               className="w-full min-h-[44px] py-3.5 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
             >
               <span>{submitting ? 'Generating Order...' : 'Proceed to UPI Payment'}</span>
@@ -612,7 +612,7 @@ export function OrderCheckoutPage() {
             <div className="flex items-start gap-2 text-xs text-stone-500 pt-1">
               <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
               <span>
-                Your personal dashboard credentials are activated only after Super Admin verifies your UPI payment.
+                Your Login ID &amp; Password are activated right after Super Admin verifies your UPI payment.
               </span>
             </div>
 
