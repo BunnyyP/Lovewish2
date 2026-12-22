@@ -6,6 +6,7 @@ import { getThemeStyles } from '../utils/themeStyles';
 import { uploadMediaToCloudStorage } from '../services/mediaCloudService';
 import { dataUrlToBlobUrl } from '../utils/media';
 import { validateFileUpload } from '../utils/validation';
+import { registerAudioCleanup } from '../utils/audio';
 
 interface VinylVoiceNotePlayerProps {
   config: BirthdayConfig;
@@ -56,7 +57,15 @@ export function VinylVoiceNotePlayer({
     el.addEventListener('error', onAudioError);
     audioRef.current = el;
 
+    const unregister = registerAudioCleanup(() => {
+      el.pause();
+      el.currentTime = 0;
+      setIsPlaying(false);
+      setProgress(0);
+    });
+
     return () => {
+      unregister();
       el.pause();
       el.removeEventListener('timeupdate', onTime);
       el.removeEventListener('ended', onEnd);

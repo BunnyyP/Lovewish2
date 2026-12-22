@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { LoveCoupon, SurpriseConfig } from '../../types';
-import { sound } from '../../utils/audio';
+import { sound, registerAudioCleanup } from '../../utils/audio';
 import { fireFireworks, fireHeartConfetti } from '../../utils/confetti';
 import { DEFAULT_MEDIA_ASSETS, resolveAssetUrl } from '../../utils/defaultAssets';
 import { dataUrlToBlobUrl, getGoogleDriveEmbedUrl, isGoogleDriveUrl } from '../../utils/media';
@@ -56,6 +56,7 @@ interface CelebrationBirthdayExperienceProps {
   previewSkipIntro?: boolean;
   embedded?: boolean;
   disableHistorySync?: boolean;
+  topBanner?: React.ReactNode;
 }
 
 interface BranchSeg {
@@ -296,6 +297,7 @@ export function CelebrationBirthdayExperience({
   previewSkipIntro = false,
   embedded = false,
   disableHistorySync = false,
+  topBanner,
 }: CelebrationBirthdayExperienceProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -486,11 +488,19 @@ export function CelebrationBirthdayExperience({
   };
 
   useEffect(() => {
-    return () => {
+    const unregister = registerAudioCleanup(() => {
       stopMic();
       if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
       if (replayTimerRef.current) clearTimeout(replayTimerRef.current);
       if (enterMusicTimerRef.current) clearTimeout(enterMusicTimerRef.current);
+    });
+    return () => {
+      unregister();
+      stopMic();
+      if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+      if (replayTimerRef.current) clearTimeout(replayTimerRef.current);
+      if (enterMusicTimerRef.current) clearTimeout(enterMusicTimerRef.current);
+      sound.stopAllThemeAudio();
     };
   }, []);
 
@@ -2088,30 +2098,42 @@ export function CelebrationBirthdayExperience({
 
   if (!envelopeOpened) {
     return (
-      <RomanticEnvelopeOpening
-        config={config}
-        mood="surprise"
-        category="birthday"
-        eyebrowText="A Birthday Surprise Sealed Just For You"
-        headlineText="Happy Birthday,"
-        subtitleText={
-          config.occasionSubheadline ||
-          'Open this sealed surprise envelope to awaken the roses, candles, and birthday celebration.'
-        }
-        sealLabel="OPEN"
-        ctaLabel="Tap Envelope To Open Surprise"
-        cardHeadline={`Happy Birthday, ${config.recipientName}!`}
-        cardSubline={config.loveLetterTitle || 'Your personalized blossom tree & birthday celebration awaits.'}
-        onEnterExperience={(withMusic) => {
-          setEnvelopeOpened(true);
-          if (withMusic) {
-            if (enterMusicTimerRef.current) clearTimeout(enterMusicTimerRef.current);
-            enterMusicTimerRef.current = window.setTimeout(() => startMusicOnInteraction(), 80);
-          }
-        }}
-        onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
-        readOnlyRecipient={readOnlyRecipient}
-      />
+      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} flex flex-col bg-[#FFF2F5]`}>
+        {topBanner && (
+          <div
+            className="relative z-40 shrink-0"
+            style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+          >
+            {topBanner}
+          </div>
+        )}
+        <div className="flex-1 min-h-0 flex flex-col">
+          <RomanticEnvelopeOpening
+            config={config}
+            mood="surprise"
+            category="birthday"
+            eyebrowText="A Birthday Surprise Sealed Just For You"
+            headlineText="Happy Birthday,"
+            subtitleText={
+              config.occasionSubheadline ||
+              'Open this sealed surprise envelope to awaken the roses, candles, and birthday celebration.'
+            }
+            sealLabel="OPEN"
+            ctaLabel="Tap Envelope To Open Surprise"
+            cardHeadline={`Happy Birthday, ${config.recipientName}!`}
+            cardSubline={config.loveLetterTitle || 'Your personalized blossom tree & birthday celebration awaits.'}
+            onEnterExperience={(withMusic) => {
+              setEnvelopeOpened(true);
+              if (withMusic) {
+                if (enterMusicTimerRef.current) clearTimeout(enterMusicTimerRef.current);
+                enterMusicTimerRef.current = window.setTimeout(() => startMusicOnInteraction(), 80);
+              }
+            }}
+            onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+            readOnlyRecipient={readOnlyRecipient}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -2120,8 +2142,9 @@ export function CelebrationBirthdayExperience({
   // =====================================================================
   if (!showPartyStage) {
     return (
-      <div className={`${embedded ? 'h-full' : 'min-h-[100dvh]'} overflow-hidden bg-gradient-to-b from-[#FFF2F5] via-[#FFF6F8] to-[#FFEAF0] text-[#3A1422]`}>
-        <div id="bday-film" ref={rootRef} className="bday-film-root">
+      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} flex flex-col overflow-hidden bg-gradient-to-b from-[#FFF2F5] via-[#FFF6F8] to-[#FFEAF0] text-[#3A1422]`}>
+        {topBanner && <div className="relative z-40 shrink-0">{topBanner}</div>}
+        <div id="bday-film" ref={rootRef} className="bday-film-root flex-1 min-h-0">
         <main className="scene">
           <canvas
             ref={canvasRef}
@@ -3293,6 +3316,7 @@ export function CelebrationBirthdayExperience({
         onShare={shareId ? handleCopyShare : undefined}
         shareCopied={copiedShare}
         onOpenCustomizer={!readOnlyRecipient ? onOpenCustomizer : undefined}
+        topBanner={topBanner}
         embedded={embedded}
         disableHistorySync={disableHistorySync}
         historyParam="scene"

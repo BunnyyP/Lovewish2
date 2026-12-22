@@ -14,7 +14,7 @@ import {
   PartyPopper,
 } from 'lucide-react';
 import { BirthdayConfig } from '../types';
-import { sound } from '../utils/audio';
+import { sound, registerAudioCleanup } from '../utils/audio';
 import { fireHeartConfetti, fireFireworks } from '../utils/confetti';
 import { CelebrationVideoModal } from './CelebrationVideoModal';
 import { getThemeStyles } from '../utils/themeStyles';
@@ -187,7 +187,13 @@ export function InteractiveCake({ config, onSaveWish }: InteractiveCakeProps) {
   };
 
   useEffect(() => {
+    const unregister = registerAudioCleanup(() => {
+      stopMic();
+      if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+      if (videoTimerRef.current) clearTimeout(videoTimerRef.current);
+    });
     return () => {
+      unregister();
       stopMic();
       if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
       if (videoTimerRef.current) clearTimeout(videoTimerRef.current);

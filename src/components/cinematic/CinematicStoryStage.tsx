@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ThemeType } from '../../types';
 import { sound } from '../../utils/audio';
+import { getHistoryState, mergeHistoryState, pushHistoryState } from '../../utils/router';
 import {
   CinematicTransitionPreset,
   CinematicTransitionStyle,
@@ -229,6 +230,9 @@ export function CinematicStoryStage({
   const touchStartRef = useRef<{ x: number; y: number; ignored: boolean } | null>(null);
   const scenesRef = useRef(scenes);
   scenesRef.current = scenes;
+  const mountPathRef = useRef<string>(
+    typeof window !== 'undefined' ? window.location.pathname : ''
+  );
 
   const activeId = useMemo(() => {
     const candidate = controlledSceneId ?? internalSceneId;
@@ -366,9 +370,16 @@ export function CinematicStoryStage({
       if (!disableHistorySync && !opts?.fromHistory && typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search);
         if (params.get(historyParam) !== targetId) {
+          const prevSt = getHistoryState();
+          const returnTo =
+            typeof prevSt.lovewishReturnTo === 'string'
+              ? prevSt.lovewishReturnTo
+              : typeof prevSt.lovewishFrom === 'string' && prevSt.lovewishFrom.startsWith('/')
+                ? prevSt.lovewishFrom
+                : '/';
           params.set(historyParam, targetId);
           const nextUrl = `${window.location.pathname}?${params.toString()}${window.location.hash || ''}`;
-          window.history.pushState({ lovewishSceneId: targetId, historyParam }, '', nextUrl);
+          pushHistoryState({ lovewishSceneId: targetId, historyParam, lovewishReturnTo: returnTo }, nextUrl);
         }
       }
     },
@@ -424,10 +435,31 @@ export function CinematicStoryStage({
     }
   }, [onSkip, navigateScene]);
 
-  // Browser back/forward button integration (when history sync enabled)
+  // Stamp initial scene on current history entry without pushing duplicates
+  useEffect(() => {
+    if (disableHistorySync || typeof window === 'undefined') return;
+    if (window.location.pathname !== mountPathRef.current) return;
+    const prevSt = getHistoryState();
+    const returnTo =
+      typeof prevSt.lovewishReturnTo === 'string'
+        ? prevSt.lovewishReturnTo
+        : typeof prevSt.lovewishFrom === 'string' &&
+            prevSt.lovewishFrom.startsWith('/') &&
+            !prevSt.lovewishFrom.startsWith(window.location.pathname)
+          ? prevSt.lovewishFrom
+          : undefined;
+    mergeHistoryState({
+      lovewishSceneId: activeIdRef.current,
+      historyParam,
+      ...(returnTo ? { lovewishReturnTo: returnTo } : {}),
+    });
+  }, [disableHistorySync, historyParam]);
+
+  // Browser back/forward button integration (strictly scoped to this stage's mount route)
   useEffect(() => {
     if (disableHistorySync || typeof window === 'undefined') return;
     const onPopState = (e: PopStateEvent) => {
+      if (window.location.pathname !== mountPathRef.current) return;
       const list = scenesRef.current;
       const stateScene = e.state?.lovewishSceneId as string | undefined;
       const queryScene = new URLSearchParams(window.location.search).get(historyParam);
@@ -546,14 +578,23 @@ export function CinematicStoryStage({
       </AnimatePresence>
 
       {/* Optional compact owner preview / studio banner */}
-      {topBanner && <div className="relative z-40 shrink-0">{topBanner}</div>}
+      {topBanner && (
+        <div
+          className="relative z-40 shrink-0"
+          style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+        >
+          {topBanner}
+        </div>
+      )}
 
-      {/* Minimal Universal Story Header (<= 10% mobile height, safe-area aware) */}
+      {/* Minimal Universal Story Header (compact 44-48px mobile height, safe-area aware) */}
       <header
         className={`relative z-30 shrink-0 backdrop-blur-md border-b ${chromeTone.borderClass}`}
-        style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+        style={{
+          paddingTop: embedded || topBanner ? undefined : 'env(safe-area-inset-top, 0px)',
+        }}
       >
-        <div className="h-11 sm:h-14 max-w-6xl mx-auto px-2.5 sm:px-5 flex items-center justify-between gap-2">
+        <div className="h-11 sm:h-12 max-w-6xl mx-auto px-2.5 sm:px-5 flex items-center justify-between gap-2">
           {/* Left: Story Title / Exit */}
           <div className="flex items-center gap-2 min-w-0 flex-1">
             {onClose && (
@@ -566,13 +607,13 @@ export function CinematicStoryStage({
                 <X className="w-4 h-4" />
               </button>
             )}
-            <div className="min-w-0">
+            <div className="min-w-0 leading-tight">
               {storyTitle && (
                 <div className={`text-xs sm:text-sm font-semibold truncate ${chromeTone.titleClass}`}>
                   {storyTitle}
                 </div>
               )}
-              <div className={`text-[11px] font-medium truncate tabular-nums ${chromeTone.mutedClass}`}>
+              <div className={`text-[10.5px] sm:text-[11px] font-medium truncate tabular-nums ${chromeTone.mutedClass}`}>
                 {currentIdx + 1} / {scenes.length}
                 {activeScene.title ? ` · ${activeScene.title}` : ` · ${activeScene.label}`}
               </div>
@@ -589,7 +630,7 @@ export function CinematicStoryStage({
                 onClick={handleSkip}
                 aria-label={`${skipLabel} to finale`}
                 title={`${skipLabel} to finale`}
-                className={`inline-flex items-center justify-center gap-1 px-2.5 min-h-[36px] min-w-[36px] rounded-full text-[11px] font-semibold cursor-pointer transition-all disabled:opacity-40 shrink-0 ${chromeTone.secondaryBtnClass}`}
+                className={`inline-flex items-center justify-center gap-1 px-2.5 h-9 min-w-[36px] rounded-full text-[11px] font-semibold cursor-pointer transition-all disabled:opacity-40 shrink-0 ${chromeTone.secondaryBtnClass}`}
               >
                 <span className="hidden min-[390px]:inline">{skipLabel}</span>
                 <SkipForward className="w-3.5 h-3.5 shrink-0" />
@@ -600,7 +641,7 @@ export function CinematicStoryStage({
                 type="button"
                 onClick={onShare}
                 aria-label={shareCopied ? 'Link copied' : 'Share surprise'}
-                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] min-w-[38px] rounded-full text-xs font-semibold cursor-pointer transition-all shrink-0 ${chromeTone.secondaryBtnClass}`}
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 min-w-[36px] rounded-full text-xs font-semibold cursor-pointer transition-all shrink-0 ${chromeTone.secondaryBtnClass}`}
               >
                 {shareCopied ? (
                   <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -615,7 +656,7 @@ export function CinematicStoryStage({
                 type="button"
                 onClick={onOpenCustomizer}
                 aria-label="Customize surprise"
-                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] min-w-[38px] rounded-full text-xs font-semibold cursor-pointer transition-all shrink-0 ${chromeTone.primaryBtnClass}`}
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 min-w-[36px] rounded-full text-xs font-semibold cursor-pointer transition-all shrink-0 ${chromeTone.primaryBtnClass}`}
               >
                 <Wand2 className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Edit</span>
@@ -625,7 +666,7 @@ export function CinematicStoryStage({
         </div>
 
         {/* Hairline Cinematic Progress Rail */}
-        <div className="h-[2.5px] w-full bg-current/10 overflow-hidden" aria-hidden="true">
+        <div className="h-[2px] w-full bg-current/10 overflow-hidden" aria-hidden="true">
           <div
             className={`h-full transition-all duration-500 ease-out ${chromeTone.progressFillClass}`}
             style={{ width: `${progressPct}%` }}
@@ -681,33 +722,35 @@ export function CinematicStoryStage({
         <div className="relative z-30 shrink-0 px-3 pt-1">{bottomAccessory}</div>
       )}
 
-      {/* Minimal Bottom Story Navigation Bar (safe-area aware, compact mobile height) */}
+      {/* Slim Bottom Story Navigation Dock (~58px excluding safe-area inset, centered indicators) */}
       <footer
-        className={`relative z-30 shrink-0 backdrop-blur-md border-t ${chromeTone.borderClass}`}
+        className={`relative z-30 shrink-0 backdrop-blur-md border-t shadow-[0_-4px_20px_rgba(0,0,0,0.08)] ${chromeTone.borderClass}`}
         style={{
           paddingBottom: embedded ? '0px' : 'env(safe-area-inset-bottom, 0px)',
         }}
       >
         <div
-          className={`max-w-5xl mx-auto px-2.5 sm:px-5 py-1.5 sm:py-2 flex items-center justify-between gap-2 ${
+          className={`max-w-5xl mx-auto px-3 sm:px-5 h-[58px] sm:h-[60px] grid grid-cols-[1fr_auto_1fr] items-center gap-2 ${
             reserveAudioCorner ? 'pr-16 sm:pr-20' : ''
           }`}
         >
           {/* Previous Button */}
-          <button
-            type="button"
-            disabled={isFirst || isLocked}
-            onClick={goPrev}
-            aria-label="Previous scene"
-            className={`inline-flex items-center justify-center gap-1 px-3 sm:px-4 min-h-[44px] min-w-[44px] rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer disabled:opacity-30 disabled:cursor-default shrink-0 ${chromeTone.secondaryBtnClass}`}
-          >
-            <ChevronLeft className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">Previous</span>
-          </button>
+          <div className="flex items-center justify-start">
+            <button
+              type="button"
+              disabled={isFirst || isLocked}
+              onClick={goPrev}
+              aria-label="Previous scene"
+              className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-4 h-[38px] sm:h-[40px] min-w-[40px] rounded-full text-xs sm:text-sm font-semibold transition-all cursor-pointer disabled:opacity-30 disabled:cursor-default shrink-0 ${chromeTone.secondaryBtnClass}`}
+            >
+              <ChevronLeft className="w-4 h-4 shrink-0" />
+              <span className="hidden min-[400px]:inline">Prev</span>
+            </button>
+          </div>
 
-          {/* Subtle Scene Dots / Step Indicator */}
+          {/* Centered Scene Dots / Step Indicator */}
           <div
-            className="flex items-center justify-center gap-1 overflow-x-auto no-scrollbar max-w-[190px] sm:max-w-[380px] py-1"
+            className="flex items-center justify-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar max-w-[175px] sm:max-w-[380px] px-1"
             role="tablist"
             aria-label="Story scenes"
           >
@@ -741,29 +784,31 @@ export function CinematicStoryStage({
           </div>
 
           {/* Primary Next / Replay Action */}
-          {!isLast ? (
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={goNext}
-              aria-label={`Next: ${scenes[currentIdx + 1]?.label || 'Continue'}`}
-              className={`inline-flex items-center justify-center gap-1 px-3.5 sm:px-5 min-h-[44px] rounded-full text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-60 shrink-0 ${chromeTone.primaryBtnClass}`}
-            >
-              <span>Next</span>
-              <ChevronRight className="w-4 h-4 shrink-0" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={handleReplay}
-              aria-label={replayLabel}
-              className={`inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-5 min-h-[44px] rounded-full text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] shrink-0 ${chromeTone.primaryBtnClass}`}
-            >
-              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span>{replayLabel}</span>
-            </button>
-          )}
+          <div className="flex items-center justify-end">
+            {!isLast ? (
+              <button
+                type="button"
+                disabled={isLocked}
+                onClick={goNext}
+                aria-label={`Next: ${scenes[currentIdx + 1]?.label || 'Continue'}`}
+                className={`inline-flex items-center justify-center gap-1 px-3 sm:px-5 h-[38px] sm:h-[40px] rounded-full text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-60 shrink-0 ${chromeTone.primaryBtnClass}`}
+              >
+                <span>Next</span>
+                <ChevronRight className="w-4 h-4 shrink-0" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isLocked}
+                onClick={handleReplay}
+                aria-label={replayLabel}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 h-[38px] sm:h-[40px] rounded-full text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] shrink-0 ${chromeTone.primaryBtnClass}`}
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate max-w-[92px] sm:max-w-none">{replayLabel}</span>
+              </button>
+            )}
+          </div>
         </div>
       </footer>
     </section>

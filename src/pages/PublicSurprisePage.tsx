@@ -17,7 +17,8 @@ import { getDemoConfigForOccasion } from '../utils/storage';
 import { buildEternalLoveLetterDemoConfig } from '../components/eternal-love-letter/loveLetterHelpers';
 import { hydrateSurpriseConfig } from '../utils/defaultAssets';
 import { isCanonicalOccasionSlug } from '../utils/catalogLock';
-import { navigateTo } from '../utils/router';
+import { getHistoryState, navigateTo } from '../utils/router';
+import { stopAllThemeAudio } from '../utils/audio';
 
 interface PublicSurprisePageProps {
   shareId?: string;
@@ -340,10 +341,22 @@ export function PublicSurprisePage({ shareId, demoSlug }: PublicSurprisePageProp
         onUpdateCoupons={handleRecipientCoupons}
         onSaveWish={handleRecipientWish}
         onAnswerProposal={handleProposalAnswer}
-        onBackToStudio={() => navigateTo('/')}
+        onBackToStudio={() => {
+          stopAllThemeAudio();
+          const st = getHistoryState();
+          const origin =
+            typeof st.lovewishReturnTo === 'string' && st.lovewishReturnTo.startsWith('/')
+              ? st.lovewishReturnTo
+              : typeof st.lovewishFrom === 'string' &&
+                  st.lovewishFrom.startsWith('/') &&
+                  !st.lovewishFrom.startsWith('/demo/')
+                ? st.lovewishFrom
+                : '/';
+          navigateTo(origin);
+        }}
         backButtonLabel="Back to Home"
         onOrderDemo={() => navigateTo(`/order?category=${encodeURIComponent(canonicalDemoSlug)}`)}
-        topBannerLabel={`Preview Only (${demoConfig.occasionTitle}) — Order to customize & get your private share link`}
+        topBannerLabel={`Preview Only · ${demoConfig.occasionTitle}`}
       />
     );
   }

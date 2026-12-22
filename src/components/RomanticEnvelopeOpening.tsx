@@ -291,7 +291,7 @@ export function RomanticEnvelopeOpening({
 
   return (
     <div
-      className={`min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh] relative flex items-center justify-center px-4 py-6 sm:py-12 overflow-x-hidden overflow-y-auto ${palette.bg}`}
+      className={`flex-1 min-h-0 relative flex items-center justify-center px-4 py-5 sm:py-10 overflow-x-hidden overflow-y-auto ${palette.bg}`}
     >
       <CinematicVideoBackdrop
         category={category}

@@ -553,34 +553,38 @@ export function Eternal3DPolaroidAlbum({
         </motion.div>
       </div>
 
-      {/* Album Controls & Page Dots */}
+      {/* Internal Album Page Controls & Dots */}
       {totalSpreads > 1 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 pt-0.5"
+          role="group"
+          aria-label="Photo album pages"
+        >
           <button
             type="button"
             onClick={goPrev}
-            className="inline-flex items-center gap-1.5 px-4 min-h-[44px] rounded-full border border-[#DFC9A6] bg-[#FFFDF9] hover:bg-[#FAF2E6] text-xs font-semibold text-[#5B0E24] cursor-pointer shadow-xs transition-colors"
+            className="inline-flex items-center gap-1 px-3 h-9 rounded-lg border border-[#DFC9A6] bg-[#FFFDF9] hover:bg-[#FAF2E6] text-[11px] font-semibold text-[#5B0E24] cursor-pointer shadow-xs transition-colors"
             aria-label="Previous album page"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
             <span>Prev Page</span>
           </button>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto max-w-[200px] sm:max-w-[360px] py-1">
+          <div className="flex items-center gap-1 overflow-x-auto max-w-[180px] sm:max-w-[360px] py-1">
             {spreads.map((_, i) => (
               <button
                 key={i}
                 type="button"
                 onClick={() => goToSpread(i)}
-                aria-label={`Jump to page ${i + 1}`}
+                aria-label={`Jump to album page ${i + 1}`}
                 aria-current={i === safeSpreadIdx ? 'true' : undefined}
-                className="py-2 px-0.5 cursor-pointer flex items-center"
+                className="py-1.5 px-0.5 cursor-pointer flex items-center"
               >
                 <span
                   className={`block h-1.5 rounded-full transition-all duration-300 ${
                     i === safeSpreadIdx
-                      ? 'w-6 bg-[#881337]'
-                      : 'w-2 bg-[#C9A66B]/55 hover:bg-[#881337]/60'
+                      ? 'w-5 bg-[#881337]'
+                      : 'w-1.5 bg-[#C9A66B]/55 hover:bg-[#881337]/60'
                   }`}
                 />
               </button>
@@ -590,11 +594,11 @@ export function Eternal3DPolaroidAlbum({
           <button
             type="button"
             onClick={goNext}
-            className="inline-flex items-center gap-1.5 px-4 min-h-[44px] rounded-full bg-[#881337] hover:bg-[#9F1239] text-white text-xs font-semibold cursor-pointer shadow-sm transition-colors"
+            className="inline-flex items-center gap-1 px-3 h-9 rounded-lg bg-[#881337] hover:bg-[#9F1239] text-white text-[11px] font-semibold cursor-pointer shadow-sm transition-colors"
             aria-label="Next album page"
           >
             <span>Next Page</span>
-            <ChevronRight className="w-4 h-4" />
+            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
           </button>
         </div>
       )}

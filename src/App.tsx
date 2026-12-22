@@ -3,6 +3,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { PlatformProvider } from './context/PlatformContext';
 import { useAppRoute } from './utils/router';
 import { applyDocumentSeo, getRouteSeoMeta } from './utils/seo';
+import { stopAllThemeAudio } from './utils/audio';
 import { LandingPage } from './pages/LandingPage';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
@@ -65,6 +66,11 @@ function AppRouter() {
 
   useEffect(() => {
     applyDocumentSeo(getRouteSeoMeta(normalizedPath));
+  }, [normalizedPath]);
+
+  // Guaranteed silence on homepage and clean stop whenever switching between or exiting theme routes
+  useEffect(() => {
+    stopAllThemeAudio();
   }, [normalizedPath]);
 
   const renderRoute = () => {

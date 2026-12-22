@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { LoveLetterEffectMode, SurpriseConfig } from '../../types';
 import { extractYouTubeId } from '../../utils/media';
-import { sound } from '../../utils/audio';
+import { sound, registerAudioCleanup } from '../../utils/audio';
 import { VinylVoiceNotePlayer } from '../VoiceNoteStudio';
 import { PhotoBoothMode } from '../PhotoBoothMode';
 import { EternalEnvelopeStage } from './EternalEnvelopeStage';
@@ -44,6 +44,7 @@ interface EternalLoveLetterExperienceProps {
   previewSkipEnvelope?: boolean;
   embedded?: boolean;
   disableHistorySync?: boolean;
+  topBanner?: React.ReactNode;
 }
 
 interface PetalSeed {
@@ -131,6 +132,7 @@ export function EternalLoveLetterExperience({
   previewSkipEnvelope = false,
   embedded = false,
   disableHistorySync = false,
+  topBanner,
 }: EternalLoveLetterExperienceProps) {
   const [hasEntered, setHasEntered] = useState(previewSkipEnvelope);
   const [effectsEnabled, setEffectsEnabled] = useState(
@@ -181,14 +183,23 @@ export function EternalLoveLetterExperience({
 
   // Cleanup any playing audio when unmounting or switching away
   useEffect(() => {
-    return () => {
+    const stopOwnAudio = () => {
       if (directAudioRef.current) {
-        directAudioRef.current.pause();
+        try {
+          directAudioRef.current.pause();
+          directAudioRef.current.currentTime = 0;
+        } catch {}
       }
-      sound.stopBackgroundMusic();
-      sound.stopIntroMusic();
+      sendYouTubeCmd('pauseVideo');
+      setIsPlaying(false);
     };
-  }, []);
+    const unregister = registerAudioCleanup(stopOwnAudio);
+    return () => {
+      unregister();
+      stopOwnAudio();
+      sound.stopAllThemeAudio();
+    };
+  }, [sendYouTubeCmd]);
 
   // Sync direct audio element volume & loop
   useEffect(() => {
@@ -526,17 +537,29 @@ export function EternalLoveLetterExperience({
 
   if (!hasEntered) {
     return (
-      <EternalEnvelopeStage
-        config={config}
-        onEnterExperience={(withMusic) => {
-          setHasEntered(true);
-          if (withMusic && visible.song) {
-            setTimeout(() => startConfiguredMusic(), 150);
-          }
-        }}
-        onOpenCustomizer={onOpenCustomizer}
-        readOnlyRecipient={readOnlyRecipient}
-      />
+      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} flex flex-col bg-[#1A020A]`}>
+        {topBanner && (
+          <div
+            className="relative z-40 shrink-0"
+            style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+          >
+            {topBanner}
+          </div>
+        )}
+        <div className="flex-1 min-h-0 flex flex-col">
+          <EternalEnvelopeStage
+            config={config}
+            onEnterExperience={(withMusic) => {
+              setHasEntered(true);
+              if (withMusic && visible.song) {
+                setTimeout(() => startConfiguredMusic(), 150);
+              }
+            }}
+            onOpenCustomizer={onOpenCustomizer}
+            readOnlyRecipient={readOnlyRecipient}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -613,6 +636,7 @@ export function EternalLoveLetterExperience({
         }}
         replayLabel="Replay Seal"
         onOpenCustomizer={!readOnlyRecipient ? onOpenCustomizer : undefined}
+        topBanner={topBanner}
         embedded={embedded}
         disableHistorySync={disableHistorySync}
         historyParam="scene"

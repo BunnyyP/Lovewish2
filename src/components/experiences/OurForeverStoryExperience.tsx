@@ -47,6 +47,7 @@ interface OurForeverStoryExperienceProps {
   previewSkipIntro?: boolean;
   embedded?: boolean;
   disableHistorySync?: boolean;
+  topBanner?: React.ReactNode;
 }
 
 function getMarriageDuration(weddingDateStr?: string) {
@@ -82,6 +83,7 @@ export function OurForeverStoryExperience({
   previewSkipIntro = false,
   embedded = false,
   disableHistorySync = false,
+  topBanner,
 }: OurForeverStoryExperienceProps) {
   const exp = config.experience || {};
   const [hasEntered, setHasEntered] = useState(previewSkipIntro);
@@ -206,21 +208,33 @@ export function OurForeverStoryExperience({
   // =========================================================================
   if (!hasEntered) {
     return (
-      <RomanticEnvelopeOpening
-        config={config}
-        mood="love"
-        category="marriage-anniversary"
-        eyebrowText={exp.anniversaryNumber || 'Marriage Anniversary Keepsake'}
-        headlineText="Our Forever Story,"
-        subtitleText={`${config.senderName} & ${config.recipientName} · Married ${weddingDateValue}`}
-        sealLabel="OPEN"
-        ctaLabel="Tap Envelope To Unseal Our Story"
-        cardHeadline={monogram}
-        cardSubline={config.loveLetterTitle || 'A keepsake of our vows, memories, and eternal love.'}
-        onEnterExperience={(withMusic) => enterStory(withMusic)}
-        onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
-        readOnlyRecipient={readOnlyRecipient}
-      />
+      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} flex flex-col bg-[#062E22]`}>
+        {topBanner && (
+          <div
+            className="relative z-40 shrink-0"
+            style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+          >
+            {topBanner}
+          </div>
+        )}
+        <div className="flex-1 min-h-0 flex flex-col">
+          <RomanticEnvelopeOpening
+            config={config}
+            mood="love"
+            category="marriage-anniversary"
+            eyebrowText={exp.anniversaryNumber || 'Marriage Anniversary Keepsake'}
+            headlineText="Our Forever Story,"
+            subtitleText={`${config.senderName} & ${config.recipientName} · Married ${weddingDateValue}`}
+            sealLabel="OPEN"
+            ctaLabel="Tap Envelope To Unseal Our Story"
+            cardHeadline={monogram}
+            cardSubline={config.loveLetterTitle || 'A keepsake of our vows, memories, and eternal love.'}
+            onEnterExperience={(withMusic) => enterStory(withMusic)}
+            onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+            readOnlyRecipient={readOnlyRecipient}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -715,6 +729,7 @@ export function OurForeverStoryExperience({
         onShare={shareId ? handleCopyShare : undefined}
         shareCopied={copiedShare}
         onOpenCustomizer={!readOnlyRecipient ? onOpenCustomizer : undefined}
+        topBanner={topBanner}
         embedded={embedded}
         disableHistorySync={disableHistorySync}
         historyParam="scene"

@@ -194,9 +194,9 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center ${themeStyles.canvasBg} ${
+      className={`relative min-h-[calc(100dvh-3rem)] flex items-center justify-center ${themeStyles.canvasBg} ${
         themeStyles.isDark ? 'text-stone-100' : 'text-stone-900'
-      } backdrop-blur-md px-4 py-8 overflow-y-auto`}
+      } backdrop-blur-md px-4 py-5 sm:py-8 overflow-y-auto`}
     >
       {themeStyles.worldAtmosphereStyle && (
         <div
@@ -219,7 +219,7 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
           transition={{ duration: 0.8, ease: 'easeOut' }}
           className="relative w-full text-center"
         >
-          <div className="mb-6 space-y-2">
+          <div className="mb-4 sm:mb-6 space-y-1.5 sm:space-y-2">
             <motion.div
               initial={{ scale: 0 }}
               animate={{ scale: 1 }}
@@ -261,7 +261,7 @@ export function EnvelopeIntro({ config, onOpen, onOpenCustomizer, readOnlyRecipi
                   }
                 : undefined
             }
-            className={`relative w-full max-w-[360px] mx-auto h-[255px] sm:h-[275px] perspective-1000 select-none ${
+            className={`relative w-full max-w-[340px] sm:max-w-[360px] mx-auto h-[225px] sm:h-[275px] perspective-1000 select-none ${
               !isOpening ? 'cursor-pointer' : ''
             }`}
           >

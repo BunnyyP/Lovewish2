@@ -66,6 +66,31 @@ class SoundEngine {
   private ambientGain: GainNode | null = null;
   private ambientStopHandlers: Array<() => void> = [];
 
+  // Centralized lifecycle registry for component-owned audio (HTMLAudioElement, YouTube iframes, mic AudioContexts)
+  private externalCleanupHandlers: Set<() => void> = new Set();
+  private sfxTimeouts: Set<number> = new Set();
+
+  public registerAudioCleanup(handler: () => void): () => void {
+    this.externalCleanupHandlers.add(handler);
+    return () => {
+      this.externalCleanupHandlers.delete(handler);
+    };
+  }
+
+  private scheduleSfxTimeout(fn: () => void, delayMs: number): number {
+    const tid = window.setTimeout(() => {
+      this.sfxTimeouts.delete(tid);
+      fn();
+    }, delayMs);
+    this.sfxTimeouts.add(tid);
+    return tid;
+  }
+
+  private clearAllSfxTimeouts() {
+    this.sfxTimeouts.forEach((tid) => window.clearTimeout(tid));
+    this.sfxTimeouts.clear();
+  }
+
   public addListener(cb: (playing: boolean) => void): () => void {
     this.listeners.add(cb);
     return () => {
@@ -436,6 +461,59 @@ class SoundEngine {
     this.stopInternalSynth();
   }
 
+  /**
+   * Immediately stops every theme audio source: BGM synth, custom HTMLAudioElement,
+   * ambient soundscape, intro chimes/audio, birthday song loop, queued SFX timers,
+   * and any registered external audio owners (YouTube iframes, theme <audio>, mic contexts).
+   * Safe to call on homepage navigation, theme switches, and preview unmount.
+   */
+  public stopAllThemeAudio() {
+    this.isMusicPlaying = false;
+    this.notifyListeners();
+
+    if (this.fadeFrameId) {
+      cancelAnimationFrame(this.fadeFrameId);
+      this.fadeFrameId = null;
+    }
+    if (this.bgMusicEndTimer) {
+      clearTimeout(this.bgMusicEndTimer);
+      this.bgMusicEndTimer = null;
+    }
+
+    this.stopInternalSynth();
+    this.stopAmbientLayer();
+    this.stopIntroMusic();
+    this.stopHappyBirthdaySong();
+    this.clearAllSfxTimeouts();
+
+    if (this.customAudio) {
+      try {
+        this.customAudio.pause();
+        this.customAudio.currentTime = 0;
+        this.customAudio.volume = 0.9;
+      } catch {}
+    }
+
+    if (this.introCustomAudio) {
+      try {
+        this.introCustomAudio.pause();
+        this.introCustomAudio.currentTime = 0;
+      } catch {}
+    }
+
+    this.externalCleanupHandlers.forEach((cleanup) => {
+      try {
+        cleanup();
+      } catch {}
+    });
+
+    if (this.ctx && this.ctx.state === 'running') {
+      try {
+        this.ctx.suspend().catch(() => {});
+      } catch {}
+    }
+  }
+
   public toggleBackgroundMusic(): boolean {
     if (this.isMusicPlaying) {
       this.stopBackgroundMusic();
@@ -745,7 +823,7 @@ class SoundEngine {
       osc.stop(now + 0.2);
 
       // Chime sparkle
-      setTimeout(() => this.playSparkleChime(), 120);
+      this.scheduleSfxTimeout(() => this.playSparkleChime(), 120);
     } catch {}
   }
 
@@ -789,7 +867,7 @@ class SoundEngine {
   public playSparkleChime() {
     const freqs = [523.25, 659.25, 783.99, 1046.50, 1318.51];
     freqs.forEach((f, i) => {
-      setTimeout(() => {
+      this.scheduleSfxTimeout(() => {
         this.playNote(f, 0.8, 0.12);
       }, i * 70);
     });
@@ -905,7 +983,7 @@ class SoundEngine {
       osc.start(now);
       osc.stop(now + 0.15);
 
-      setTimeout(() => this.playSparkleChime(), 100);
+      this.scheduleSfxTimeout(() => this.playSparkleChime(), 100);
     } catch {}
   }
 
@@ -1020,7 +1098,7 @@ class SoundEngine {
     try {
       const notes = [587.33, 659.25, 783.99, 987.77, 1174.66];
       notes.forEach((f, idx) => {
-        setTimeout(() => {
+        this.scheduleSfxTimeout(() => {
           this.playNote(f, 0.34, 0.055);
         }, idx * 55);
       });
@@ -1032,7 +1110,7 @@ class SoundEngine {
     try {
       const notes = [880, 1108.73, 1318.51, 1760];
       notes.forEach((f, idx) => {
-        setTimeout(() => {
+        this.scheduleSfxTimeout(() => {
           this.playNote(f, 0.65, 0.08);
         }, idx * 65);
       });
@@ -1076,4 +1154,14 @@ class SoundEngine {
 }
 
 export const sound = new SoundEngine();
+
+/** Convenience global cleanup for stopping all theme audio on route/homepage transitions. */
+export function stopAllThemeAudio(): void {
+  sound.stopAllThemeAudio();
+}
+
+/** Registers a component-owned audio cleanup callback fired by stopAllThemeAudio(). */
+export function registerAudioCleanup(handler: () => void): () => void {
+  return sound.registerAudioCleanup(handler);
+}
 

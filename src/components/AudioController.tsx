@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Volume2, VolumeX, Music, Sparkles, Youtube, Disc } from 'lucide-react';
-import { sound } from '../utils/audio';
+import { sound, registerAudioCleanup } from '../utils/audio';
 import { BirthdayConfig } from '../types';
 import { extractYouTubeId } from '../utils/media';
 
@@ -79,6 +79,17 @@ export function AudioController({
       }
     }
   }, []);
+
+  // Register YouTube stop cleanup with global stopAllThemeAudio() and on unmount
+  useEffect(() => {
+    const unregister = registerAudioCleanup(() => {
+      sendYouTubeCommand('stopVideo');
+    });
+    return () => {
+      unregister();
+      sendYouTubeCommand('stopVideo');
+    };
+  }, [sendYouTubeCommand]);
 
   // Subscribe to sound engine state & sync with YouTube player
   useEffect(() => {

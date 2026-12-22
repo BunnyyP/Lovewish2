@@ -48,6 +48,7 @@ interface TheBigQuestionExperienceProps {
   previewSkipIntro?: boolean;
   embedded?: boolean;
   disableHistorySync?: boolean;
+  topBanner?: React.ReactNode;
 }
 
 function extractYouTubeEmbed(url?: string): string | null {
@@ -118,6 +119,7 @@ export function TheBigQuestionExperience({
   previewSkipIntro = false,
   embedded = false,
   disableHistorySync = false,
+  topBanner,
 }: TheBigQuestionExperienceProps) {
   const exp = config.experience || {};
   const [hasEntered, setHasEntered] = useState(previewSkipIntro);
@@ -303,21 +305,33 @@ export function TheBigQuestionExperience({
   // =========================================================================
   if (!hasEntered) {
     return (
-      <RomanticEnvelopeOpening
-        config={config}
-        mood="romantic"
-        category="proposal"
-        eyebrowText="Under Tonight's Stars · Sealed Only For You"
-        headlineText="For My Dearest"
-        subtitleText={`${config.senderName} gathered tonight’s sky, our quietest whispers, and one life-changing promise inside this envelope.`}
-        sealLabel="UNSEAL"
-        ctaLabel="Tap Envelope To Reveal Tonight's Story"
-        cardHeadline={`My Dearest ${config.recipientName},`}
-        cardSubline="Every heartbeat and quiet moment has led me right here to you."
-        onEnterExperience={(withMusic) => enterStory(withMusic)}
-        onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
-        readOnlyRecipient={readOnlyRecipient}
-      />
+      <div className={`${embedded ? 'h-full' : 'min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh]'} flex flex-col bg-[#0B1021]`}>
+        {topBanner && (
+          <div
+            className="relative z-40 shrink-0"
+            style={{ paddingTop: embedded ? undefined : 'env(safe-area-inset-top, 0px)' }}
+          >
+            {topBanner}
+          </div>
+        )}
+        <div className="flex-1 min-h-0 flex flex-col">
+          <RomanticEnvelopeOpening
+            config={config}
+            mood="romantic"
+            category="proposal"
+            eyebrowText="Under Tonight's Stars · Sealed Only For You"
+            headlineText="For My Dearest"
+            subtitleText={`${config.senderName} gathered tonight’s sky, our quietest whispers, and one life-changing promise inside this envelope.`}
+            sealLabel="UNSEAL"
+            ctaLabel="Tap Envelope To Reveal Tonight's Story"
+            cardHeadline={`My Dearest ${config.recipientName},`}
+            cardSubline="Every heartbeat and quiet moment has led me right here to you."
+            onEnterExperience={(withMusic) => enterStory(withMusic)}
+            onOpenCustomizer={readOnlyRecipient ? undefined : onOpenCustomizer}
+            readOnlyRecipient={readOnlyRecipient}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -1028,6 +1042,7 @@ export function TheBigQuestionExperience({
         onShare={shareId ? handleCopyShare : undefined}
         shareCopied={copiedShare}
         onOpenCustomizer={!readOnlyRecipient ? onOpenCustomizer : undefined}
+        topBanner={topBanner}
         embedded={embedded}
         disableHistorySync={disableHistorySync}
         historyParam="scene"

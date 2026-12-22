@@ -116,10 +116,10 @@ export function EternalEnvelopeStage({
 
   return (
     <div
-      className="min-h-[100vh] supports-[height:100svh]:min-h-[100svh] supports-[height:100dvh]:min-h-[100dvh] relative flex items-center justify-center px-4 py-12 bg-gradient-to-b from-[#1A020A] via-[#340516] to-[#0E0105] text-[#FFF5F7] overflow-hidden"
+      className="flex-1 min-h-0 relative flex items-center justify-center px-4 py-6 sm:py-12 bg-gradient-to-b from-[#1A020A] via-[#340516] to-[#0E0105] text-[#FFF5F7] overflow-hidden"
       style={{
-        paddingTop: 'max(2.5rem, env(safe-area-inset-top, 0px))',
-        paddingBottom: 'max(2.5rem, env(safe-area-inset-bottom, 0px))',
+        paddingTop: 'max(1.5rem, env(safe-area-inset-top, 0px))',
+        paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom, 0px))',
       }}
     >
       <CinematicVideoBackdrop
@@ -165,7 +165,7 @@ export function EternalEnvelopeStage({
         <path d="M46,54 C62,48 74,38 78,24 C64,26 52,36 46,54 Z" fill="currentColor" />
       </svg>
 
-      <div className="relative z-10 max-w-lg w-full text-center space-y-7">
+      <div className="relative z-10 max-w-lg w-full text-center space-y-5 sm:space-y-7">
         {/* Editorial Heading */}
         <motion.div
           initial={{ opacity: 0, y: 18 }}

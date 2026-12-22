@@ -137,33 +137,33 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
   return (
     <section
       aria-label="Interactive Romantic Symbols"
-      className={`relative z-30 mx-auto max-w-3xl rounded-2xl border backdrop-blur-md px-4 py-5 sm:px-6 sm:py-6 transition-colors ${shellClass} ${className}`}
+      className={`relative z-30 mx-auto max-w-3xl rounded-2xl border backdrop-blur-md px-3 py-3.5 sm:px-6 sm:py-6 mb-2 transition-colors ${shellClass} ${className}`}
     >
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 mb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 mb-3 sm:mb-4">
         <div>
           <p
-            className={`text-[11px] uppercase tracking-[0.22em] font-semibold ${
+            className={`text-[10.5px] sm:text-[11px] uppercase tracking-[0.2em] font-semibold ${
               isDark ? 'text-amber-300' : category === 'marriage-anniversary' ? 'text-amber-800' : 'text-rose-700'
             }`}
           >
             Touch to awaken
           </p>
-          <h3 className="font-serif text-lg sm:text-xl font-medium">
+          <h3 className="font-serif text-base sm:text-xl font-medium">
             Interactive Keepsake Symbols
           </h3>
         </div>
-        <p className={`text-xs ${mutedTextClass}`}>
+        <p className={`text-[11px] sm:text-xs ${mutedTextClass}`}>
           Tap any symbol to release its motion & whisper
         </p>
       </div>
 
-      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 sm:gap-3">
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3">
         {/* 1. Beating Heart */}
         <button
           type="button"
           onClick={handleHeart}
           aria-label="Activate beating heart symbol"
-          className={`group relative flex flex-col items-center justify-center min-h-[78px] rounded-xl border p-2.5 transition-all cursor-pointer active:scale-95 ${tileClass}`}
+          className={`group relative flex flex-col items-center justify-center min-h-[68px] sm:min-h-[78px] rounded-xl border p-2 sm:p-2.5 transition-all cursor-pointer active:scale-95 ${tileClass}`}
         >
           <motion.div
             key={heartBeatCount}
@@ -175,7 +175,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
               <path d="M16 28.4l-2-1.8C6.9 20.1 2.2 15.8 2.2 10.6 2.2 6.3 5.5 3 9.8 3c2.4 0 4.7 1.1 6.2 2.9C17.5 4.1 19.8 3 22.2 3c4.3 0 7.6 3.3 7.6 7.6 0 5.2-4.7 9.5-11.8 16l-2 1.8z" />
             </svg>
           </motion.div>
-          <span className="mt-1.5 text-[11px] font-medium whitespace-nowrap">Heartbeat</span>
+          <span className="mt-1 text-[10.5px] sm:text-[11px] font-medium leading-tight text-center">Heartbeat</span>
         </button>
 
         {/* 2. Blooming Rose */}
@@ -183,7 +183,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
           type="button"
           onClick={handleRose}
           aria-label="Bloom romantic rose and scatter petals"
-          className={`group relative flex flex-col items-center justify-center min-h-[78px] rounded-xl border p-2.5 transition-all cursor-pointer active:scale-95 overflow-hidden ${tileClass}`}
+          className={`group relative flex flex-col items-center justify-center min-h-[68px] sm:min-h-[78px] rounded-xl border p-2 sm:p-2.5 transition-all cursor-pointer active:scale-95 overflow-hidden ${tileClass}`}
         >
           <motion.div
             animate={{ scale: roseBloomed ? 1.16 : 1, rotate: roseBloomed ? 8 : 0 }}
@@ -204,7 +204,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
               <path d="M18 26c3-1.8 5.2-1.2 5.8.6-1.8 1.5-4.1 1.3-5.8-.6z" fill="#16a34a" />
             </svg>
           </motion.div>
-          <span className="mt-1.5 text-[11px] font-medium whitespace-nowrap">
+          <span className="mt-1 text-[10.5px] sm:text-[11px] font-medium leading-tight text-center">
             {roseBloomed ? 'Bloomed' : 'Rose Bloom'}
           </span>
         </button>
@@ -214,7 +214,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
           type="button"
           onClick={handleButterfly}
           aria-label="Send butterfly into gentle flight"
-          className={`group relative flex flex-col items-center justify-center min-h-[78px] rounded-xl border p-2.5 transition-all cursor-pointer active:scale-95 ${tileClass}`}
+          className={`group relative flex flex-col items-center justify-center min-h-[68px] sm:min-h-[78px] rounded-xl border p-2 sm:p-2.5 transition-all cursor-pointer active:scale-95 ${tileClass}`}
         >
           <motion.div
             animate={
@@ -245,7 +245,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
               <line x1="18" y1="11" x2="18" y2="27" stroke={isDark ? '#fef3c7' : '#701a75'} strokeWidth="1.8" strokeLinecap="round" />
             </svg>
           </motion.div>
-          <span className="mt-1.5 text-[11px] font-medium whitespace-nowrap">Butterfly</span>
+          <span className="mt-1 text-[10.5px] sm:text-[11px] font-medium leading-tight text-center">Butterfly</span>
         </button>
 
         {/* 4. Wishing / Shooting Star */}
@@ -253,7 +253,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
           type="button"
           onClick={handleStar}
           aria-label="Send wishing star burst"
-          className={`group relative flex flex-col items-center justify-center min-h-[78px] rounded-xl border p-2.5 transition-all cursor-pointer active:scale-95 ${tileClass}`}
+          className={`group relative flex flex-col items-center justify-center min-h-[68px] sm:min-h-[78px] rounded-xl border p-2 sm:p-2.5 transition-all cursor-pointer active:scale-95 ${tileClass}`}
         >
           <motion.div
             key={starBurstCount}
@@ -264,7 +264,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
               <path d="M18 3l3.6 10.4L32 17l-10.4 3.6L18 31l-3.6-10.4L4 17l10.4-3.6L18 3z" />
             </svg>
           </motion.div>
-          <span className="mt-1.5 text-[11px] font-medium whitespace-nowrap">Wishing Star</span>
+          <span className="mt-1 text-[10.5px] sm:text-[11px] font-medium leading-tight text-center">Wishing Star</span>
         </button>
 
         {/* 5. Glowing Infinity Loop */}
@@ -272,7 +272,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
           type="button"
           onClick={handleInfinity}
           aria-label="Pulse glowing infinity eternity symbol"
-          className={`group relative flex flex-col items-center justify-center min-h-[78px] rounded-xl border p-2.5 transition-all cursor-pointer active:scale-95 ${tileClass}`}
+          className={`group relative flex flex-col items-center justify-center min-h-[68px] sm:min-h-[78px] rounded-xl border p-2 sm:p-2.5 transition-all cursor-pointer active:scale-95 ${tileClass}`}
         >
           <motion.div
             animate={infinityGlow ? { scale: [1, 1.2, 1] } : undefined}
@@ -287,7 +287,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
               />
             </svg>
           </motion.div>
-          <span className="mt-1.5 text-[11px] font-medium whitespace-nowrap">Forever</span>
+          <span className="mt-1 text-[10.5px] sm:text-[11px] font-medium leading-tight text-center">Forever</span>
         </button>
 
         {/* 6. Category Heirloom Emblem */}
@@ -295,7 +295,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
           type="button"
           onClick={handleEmblem}
           aria-label={`Activate ${emblemLabel} symbol`}
-          className={`group relative flex flex-col items-center justify-center min-h-[78px] rounded-xl border p-2.5 transition-all cursor-pointer active:scale-95 ${tileClass}`}
+          className={`group relative flex flex-col items-center justify-center min-h-[68px] sm:min-h-[78px] rounded-xl border p-2 sm:p-2.5 transition-all cursor-pointer active:scale-95 ${tileClass}`}
         >
           <motion.div
             key={emblemSpinCount}
@@ -331,7 +331,7 @@ export const InteractiveRomanticSymbols: React.FC<InteractiveRomanticSymbolsProp
               </svg>
             )}
           </motion.div>
-          <span className="mt-1.5 text-[11px] font-medium whitespace-nowrap">{emblemLabel}</span>
+          <span className="mt-1 text-[10.5px] sm:text-[11px] font-medium leading-tight text-center">{emblemLabel}</span>
         </button>
       </div>
 

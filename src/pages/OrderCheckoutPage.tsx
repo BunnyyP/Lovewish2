@@ -8,7 +8,7 @@ import { signInWithGooglePopup } from '../services/firebaseClient';
 import { createOrderAndPaymentInFirestore } from '../services/firestoreService';
 import { getCanonicalSpec } from '../utils/catalogLock';
 import { isValidEmail, isValidPhone } from '../utils/validation';
-import { navigateTo, useAppRoute } from '../utils/router';
+import { navigateBack, navigateTo, useAppRoute } from '../utils/router';
 
 export function OrderCheckoutPage() {
   const {
@@ -205,11 +205,11 @@ export function OrderCheckoutPage() {
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
         <button
           type="button"
-          onClick={() => navigateTo('/')}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-950 mb-6 cursor-pointer"
+          onClick={() => navigateBack('/')}
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-950 mb-6 cursor-pointer min-h-[38px]"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to LoveWish</span>
+          <span>Back</span>
         </button>
 
         <div className="mb-8">

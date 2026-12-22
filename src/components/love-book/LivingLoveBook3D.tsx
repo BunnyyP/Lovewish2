@@ -967,17 +967,17 @@ export function LivingLoveBook3D({
         />
 
         {/* Section Header */}
-        <div className="relative z-10 text-center space-y-2 mb-8">
-          <p className={`text-xs uppercase tracking-[0.24em] font-semibold ${theme.accentTextClass}`}>
+        <div className="relative z-10 text-center space-y-1.5 sm:space-y-2 mb-3 sm:mb-8">
+          <p className={`text-[10.5px] sm:text-xs uppercase tracking-[0.22em] font-semibold ${theme.accentTextClass}`}>
             Interactive 3D Keepsake Edition
           </p>
-          <h2 className={`${theme.headingFontClass} text-3xl sm:text-4xl font-bold ${theme.stageHeadingClass}`}>
+          <h2 className={`${theme.headingFontClass} text-2xl sm:text-4xl font-bold ${theme.stageHeadingClass}`}>
             {compiled.coverTitle}
           </h2>
           <p className={`text-xs sm:text-sm max-w-xl mx-auto ${theme.occasion === 'proposal' ? 'text-[#C7B9A7]' : theme.inkMutedClass}`}>
             {bookPhase === 'closed'
               ? 'Tap the embossed cover to open the book and read every page written live for you.'
-              : 'Tap page edges, drag across a corner, or swipe left/right to turn each physical page.'}
+              : 'Tap page edges, drag across a corner, or swipe inside the book to turn each physical page.'}
           </p>
         </div>
 
@@ -1016,7 +1016,7 @@ export function LivingLoveBook3D({
                     handleOpenBook();
                   }
                 }}
-                className="relative w-[275px] sm:w-[345px] h-[395px] sm:h-[475px] lovebook-preserve-3d cursor-pointer group select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-r-2xl transition-transform duration-500 ease-out hover:-translate-y-1.5"
+                className="relative w-[min(255px,68vw)] sm:w-[345px] h-[min(335px,46dvh)] sm:h-[475px] lovebook-preserve-3d cursor-pointer group select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-r-2xl transition-transform duration-500 ease-out hover:-translate-y-1.5"
                 style={{
                   transform:
                     bookPhase === 'opening'
@@ -1478,27 +1478,28 @@ export function LivingLoveBook3D({
                 )}
               </div>
 
-              {/* ACCESSIBILITY & READING CONTROLS BAR */}
-              <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 pt-1">
+              {/* INTERNAL BOOK PAGE CONTROLS BAR */}
+              <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 pt-1" role="group" aria-label="Book page controls">
                 <button
                   type="button"
                   disabled={!hasPrev || Boolean(turnAnim)}
                   onClick={() => triggerStepTurn(-1)}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold min-h-[44px] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  className={`inline-flex items-center gap-1 px-3 sm:px-4 h-9 sm:h-10 rounded-lg border text-xs font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                     theme.occasion === 'proposal'
                       ? 'bg-[#121933] border-[#F2D29B]/35 text-[#FAF6F0] hover:bg-[#1C254B]'
                       : 'bg-white border-black/15 text-stone-800 hover:bg-stone-50'
                   }`}
                 >
-                  <ChevronLeft className="w-4 h-4 shrink-0" />
-                  <span className="whitespace-nowrap">Previous Page</span>
+                  <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span className="whitespace-nowrap sm:hidden">Prev Page</span>
+                  <span className="whitespace-nowrap hidden sm:inline">Previous Page</span>
                 </button>
 
                 {isPrintPending && (
                   <button
                     type="button"
                     onClick={handleSkipAnimation}
-                    className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold min-h-[44px] transition cursor-pointer shadow-sm ${theme.ctaBgClass} ${theme.ctaTextClass}`}
+                    className={`inline-flex items-center gap-1 px-3 sm:px-4 h-9 sm:h-10 rounded-lg text-xs font-semibold transition cursor-pointer shadow-sm ${theme.ctaBgClass} ${theme.ctaTextClass}`}
                   >
                     <FastForward className="w-3.5 h-3.5 shrink-0" />
                     <span className="whitespace-nowrap">Skip Animation</span>
@@ -1509,20 +1510,20 @@ export function LivingLoveBook3D({
                   type="button"
                   disabled={!hasNext || Boolean(turnAnim)}
                   onClick={() => triggerStepTurn(1)}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-semibold min-h-[44px] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  className={`inline-flex items-center gap-1 px-3 sm:px-4 h-9 sm:h-10 rounded-lg border text-xs font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                     theme.occasion === 'proposal'
                       ? 'bg-[#121933] border-[#F2D29B]/35 text-[#FAF6F0] hover:bg-[#1C254B]'
                       : 'bg-white border-black/15 text-stone-800 hover:bg-stone-50'
                   }`}
                 >
                   <span className="whitespace-nowrap">Next Page</span>
-                  <ChevronRight className="w-4 h-4 shrink-0" />
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                 </button>
 
                 <button
                   type="button"
                   onClick={handleCloseBook}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold min-h-[44px] transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-3 h-9 sm:h-10 rounded-lg border text-xs font-semibold transition cursor-pointer ${
                     theme.occasion === 'proposal'
                       ? 'bg-transparent border-white/20 text-[#DDD1EC] hover:bg-white/10'
                       : 'bg-white/75 border-black/15 text-stone-700 hover:bg-white'

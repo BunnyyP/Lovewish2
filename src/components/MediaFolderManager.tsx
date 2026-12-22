@@ -6,7 +6,7 @@ import {
   deleteMediaFromServer,
   detectMediaType,
 } from '../services/mediaCloudService';
-import { sound } from '../utils/audio';
+import { sound, registerAudioCleanup } from '../utils/audio';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { validateFileUpload } from '../utils/validation';
 import {
@@ -66,7 +66,16 @@ export function MediaFolderManager({
   // Refresh media list from server on mount & clean up preview audio on unmount
   useEffect(() => {
     refreshMediaFiles();
+    const unregister = registerAudioCleanup(() => {
+      if (audioPreviewRef.current) {
+        audioPreviewRef.current.pause();
+        audioPreviewRef.current.src = '';
+        audioPreviewRef.current = null;
+      }
+      setPlayingAudioId(null);
+    });
     return () => {
+      unregister();
       if (audioPreviewRef.current) {
         audioPreviewRef.current.pause();
         audioPreviewRef.current.src = '';
