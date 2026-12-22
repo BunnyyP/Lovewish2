@@ -2182,23 +2182,34 @@ async function startServer() {
 
   app.post("/api/upload-media", (req, res) => {
     try {
-      const { name, data, type, orderId, orderAccessToken } = req.body;
+      const { name, data, type, orderId, orderAccessToken, purpose } = req.body;
       const authPayload = authenticateRequest(req);
+      const rawOrderKey = sanitizeText(orderId, 128);
+      const linkedOrder = rawOrderKey
+        ? store.orders.find((o) => o.id === rawOrderKey || o.orderCode === rawOrderKey)
+        : undefined;
 
       // Authorize either authenticated user/admin OR valid order checkout proof upload (image only)
       let ownerUid = authPayload?.uid || "";
       let isCheckoutScreenshot = false;
+      let privateOrderId = "";
       if (!authPayload) {
-        if (orderId && orderAccessToken) {
-          const order = store.orders.find((o) => o.id === orderId && o.orderAccessToken === orderAccessToken);
-          if (!order) {
-            return res.status(401).json({ success: false, error: "Invalid order upload authorization" });
-          }
-          ownerUid = order.customerUid;
+        if (linkedOrder && orderAccessToken && linkedOrder.orderAccessToken && timingSafeStringEqual(String(orderAccessToken), linkedOrder.orderAccessToken)) {
+          ownerUid = linkedOrder.customerUid;
           isCheckoutScreenshot = true;
+          privateOrderId = linkedOrder.id;
         } else {
           return res.status(401).json({ success: false, error: "Please log in to upload media files" });
         }
+      } else if (purpose === "payment_proof" && linkedOrder) {
+        const isOrderOwnerOrAdmin =
+          authPayload.role === "super_admin" || authPayload.uid === linkedOrder.customerUid;
+        if (!isOrderOwnerOrAdmin) {
+          return res.status(403).json({ success: false, error: "Not authorized to upload proof for this order" });
+        }
+        ownerUid = linkedOrder.customerUid;
+        isCheckoutScreenshot = true;
+        privateOrderId = linkedOrder.id;
       }
 
       if (!data || !name || typeof data !== "string" || typeof name !== "string") {
@@ -2251,13 +2262,13 @@ async function startServer() {
       fs.writeFileSync(filePath, buffer);
       store.mediaOwners[safeFilename] = ownerUid;
       if (isCheckoutScreenshot) {
-        store.privateMedia[safeFilename] = { ownerUid, orderId: sanitizeText(orderId, 128) };
+        store.privateMedia[safeFilename] = { ownerUid, orderId: privateOrderId || sanitizeText(orderId, 128) };
       }
       persistStore();
 
       const accessSuffix =
-        isCheckoutScreenshot && orderId && orderAccessToken
-          ? `?orderId=${encodeURIComponent(orderId)}&token=${encodeURIComponent(orderAccessToken)}`
+        isCheckoutScreenshot && privateOrderId && orderAccessToken
+          ? `?orderId=${encodeURIComponent(privateOrderId)}&token=${encodeURIComponent(orderAccessToken)}`
           : "";
 
       return res.json({
@@ -2686,7 +2697,7 @@ async function startServer() {
       : sanitizeSafeUrl(rawScreenshotUrl);
     const authUser = authenticateRequest(req);
 
-    const order = store.orders.find((o) => o.id === orderId);
+    const order = store.orders.find((o) => o.id === orderId || o.orderCode === orderId);
     if (!order) {
       return res.status(404).json({ success: false, error: "Order not found" });
     }
@@ -3256,14 +3267,25 @@ async function startServer() {
         store.users.push(hydratedUser);
         existingCustomer = hydratedUser;
 
-        const [fsOrders, fsProjects] = await Promise.all([
+        const [fsOrders, fsPayments, fsProjects] = await Promise.all([
           fetchCustomerScopedDocsFromFirestore("orders", "customerUid", verified.uid, idToken),
+          fetchCustomerScopedDocsFromFirestore("payments", "customerUid", verified.uid, idToken),
           fetchCustomerScopedDocsFromFirestore("surpriseProjects", "ownerUid", verified.uid, idToken),
         ]);
         if (Array.isArray(fsOrders)) {
           for (const ord of fsOrders) {
             if (ord?.id && ord.customerUid === verified.uid && !store.orders.some((o) => o.id === ord.id)) {
-              store.orders.push(ord);
+              store.orders.push({
+                ...ord,
+                orderAccessToken: ord.orderAccessToken || crypto.randomBytes(24).toString("hex"),
+              });
+            }
+          }
+        }
+        if (Array.isArray(fsPayments)) {
+          for (const pay of fsPayments) {
+            if (pay?.id && pay.customerUid === verified.uid && !store.payments.some((p) => p.id === pay.id)) {
+              store.payments.push(pay);
             }
           }
         }
@@ -3279,6 +3301,37 @@ async function startServer() {
           }
         }
         persistStore();
+      }
+    } else {
+      // Backfill any orders/payments missing in memory after a partial hydration or restart
+      const userOrders = store.orders.filter((o) => o.customerUid === verified.uid);
+      const missingPayment = userOrders.some((o) => !store.payments.some((p) => p.orderId === o.id));
+      if (missingPayment || userOrders.length === 0) {
+        const [fsOrders, fsPayments] = await Promise.all([
+          fetchCustomerScopedDocsFromFirestore("orders", "customerUid", verified.uid, idToken),
+          fetchCustomerScopedDocsFromFirestore("payments", "customerUid", verified.uid, idToken),
+        ]);
+        let changed = false;
+        if (Array.isArray(fsOrders)) {
+          for (const ord of fsOrders) {
+            if (ord?.id && ord.customerUid === verified.uid && !store.orders.some((o) => o.id === ord.id)) {
+              store.orders.push({
+                ...ord,
+                orderAccessToken: ord.orderAccessToken || crypto.randomBytes(24).toString("hex"),
+              });
+              changed = true;
+            }
+          }
+        }
+        if (Array.isArray(fsPayments)) {
+          for (const pay of fsPayments) {
+            if (pay?.id && pay.customerUid === verified.uid && !store.payments.some((p) => p.id === pay.id)) {
+              store.payments.push(pay);
+              changed = true;
+            }
+          }
+        }
+        if (changed) persistStore();
       }
     }
 

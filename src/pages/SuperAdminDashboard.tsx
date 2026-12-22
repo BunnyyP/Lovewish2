@@ -22,7 +22,7 @@ import {
   Eye,
   Heart,
 } from 'lucide-react';
-import { api } from '../services/apiClient';
+import { api, getAdminToken } from '../services/apiClient';
 import { signInWithGooglePopup } from '../services/firebaseClient';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
@@ -1278,7 +1278,30 @@ export function SuperAdminDashboard() {
                                       setPreviewProofUrl(dataUrl);
                                       return;
                                     }
-                                    setPreviewProofUrl(pay.screenshotUrl!);
+                                      if (pay.screenshotUrl!.startsWith('/api/media/')) {
+                                        const token = getAdminToken();
+                                        try {
+                                          const resp = await fetch(pay.screenshotUrl!, {
+                                            credentials: 'include',
+                                            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+                                          });
+                                          if (!resp.ok) {
+                                            setError('Could not load private payment screenshot. Please refresh your admin session and try again.');
+                                            return;
+                                          }
+                                          const blob = await resp.blob();
+                                          const objUrl = URL.createObjectURL(blob);
+                                          if (previewProofUrl && previewProofUrl.startsWith('blob:')) {
+                                            URL.revokeObjectURL(previewProofUrl);
+                                          }
+                                          setPreviewProofUrl(objUrl);
+                                          return;
+                                        } catch {
+                                          setError('Could not load payment screenshot right now. Please try again.');
+                                          return;
+                                        }
+                                      }
+                                      setPreviewProofUrl(pay.screenshotUrl!);
                                   }}
                                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
                                 >
@@ -2880,7 +2903,10 @@ export function SuperAdminDashboard() {
       {previewProofUrl && (
         <div
           className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
-          onClick={() => setPreviewProofUrl(null)}
+          onClick={() => {
+            if (previewProofUrl.startsWith('blob:')) URL.revokeObjectURL(previewProofUrl);
+            setPreviewProofUrl(null);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -2891,7 +2917,10 @@ export function SuperAdminDashboard() {
               <button
                 type="button"
                 aria-label="Close payment screenshot"
-                onClick={() => setPreviewProofUrl(null)}
+                onClick={() => {
+                  if (previewProofUrl.startsWith('blob:')) URL.revokeObjectURL(previewProofUrl);
+                  setPreviewProofUrl(null);
+                }}
                 className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />

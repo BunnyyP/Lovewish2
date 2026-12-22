@@ -9,7 +9,6 @@ import {
   Music,
   RotateCcw,
   Share2,
-  Sparkles,
   Ticket,
   X,
 } from 'lucide-react';
@@ -269,19 +268,26 @@ export function OurForeverStoryExperience({
       sfx: 'ring',
       render: () => (
         <SceneTransitionStage mode="fade-blur">
-          <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 text-center space-y-4 sm:space-y-5">
-            <div className="space-y-1.5">
-              <p className="text-[11px] uppercase tracking-[0.26em] text-[#8F6720] font-semibold">
+          <section className="relative z-10 max-w-4xl mx-auto px-3 sm:px-4 py-1 sm:py-2 text-center space-y-2.5 sm:space-y-4">
+            <div className="space-y-1">
+              <div className="flex items-center justify-center gap-3 text-[10px] sm:text-[11px] uppercase tracking-[0.28em] text-[#8F6720] font-semibold">
+                <span className="h-px w-8 sm:w-16 bg-[#C9A24B]/55" aria-hidden="true" />
+                <span className="font-cormorant italic text-sm sm:text-base tracking-[0.18em] text-[#6E542B] normal-case">
+                  {monogram}
+                </span>
+                <span className="h-px w-8 sm:w-16 bg-[#C9A24B]/55" aria-hidden="true" />
+              </div>
+              <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.24em] text-[#8F6720] font-semibold">
                 {exp.anniversaryNumber || 'Marriage Anniversary'} · Since {weddingDateValue}
               </p>
-              <h1 className="font-cormorant text-3xl sm:text-6xl font-bold text-[#2B2114] leading-tight text-balance">
+              <h1 className="font-cormorant text-[28px] sm:text-6xl font-bold text-[#2B2114] leading-[1.08] text-balance">
                 <AnimatedRecipientName
                   name={`${config.senderName} & ${config.recipientName}`}
                   styleMode={exp.cinematicTypographyStyle || 'gradient-sweep'}
                   tone="champagne-gold"
                 />
               </h1>
-              <p className="text-sm sm:text-base italic text-[#6E542B] max-w-xl mx-auto">
+              <p className="hidden sm:block text-sm sm:text-base italic text-[#6E542B] max-w-xl mx-auto">
                 {config.occasionSubheadline}
               </p>
             </div>
@@ -294,23 +300,23 @@ export function OurForeverStoryExperience({
               recipientName={config.recipientName}
             />
 
-            <div className="max-w-2xl mx-auto rounded-2xl bg-[#FFFDF8]/92 backdrop-blur-sm border border-[#D4AF37]/45 p-3.5 sm:p-5 shadow-[0_14px_38px_rgba(124,92,32,0.10)] space-y-2.5">
-              <div className="flex items-center justify-center gap-2 text-[11px] uppercase tracking-[0.22em] text-[#8F6720] font-semibold">
-                <Calendar className="w-3.5 h-3.5" />
+            <div className="max-w-2xl mx-auto rounded-none sm:rounded-xs bg-[#FFFDF8]/94 backdrop-blur-sm border border-[#C9A24B]/60 ring-1 ring-inset ring-[#C9A24B]/22 p-2.5 sm:p-4 shadow-[0_14px_38px_rgba(124,92,32,0.09)] space-y-2">
+              <div className="flex items-center justify-center gap-2 text-[10px] sm:text-[11px] uppercase tracking-[0.24em] text-[#8F6720] font-semibold">
+                <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 <span>Time Spent Hand In Hand</span>
               </div>
-              <div className="grid grid-cols-4 gap-2 sm:gap-3">
+              <div className="grid grid-cols-4 divide-x divide-[#E5CFA0] border-t border-[#E5CFA0]/75 pt-2">
                 {[
                   { label: 'Years', value: duration.years },
                   { label: 'Months', value: duration.months },
                   { label: 'Days', value: duration.days },
-                  { label: 'Total Days', value: duration.totalDays },
+                  { label: 'Total', value: duration.totalDays },
                 ].map((item) => (
-                  <div key={item.label} className="rounded-xl bg-[#FAF2E1] border border-[#E5CFA0] p-2 sm:p-3">
-                    <div className="font-cormorant text-xl sm:text-3xl font-bold text-[#3B2E1E] tabular-nums">
+                  <div key={item.label} className="px-1 sm:px-3 py-0.5 sm:py-1">
+                    <div className="font-cormorant text-xl sm:text-3xl font-bold text-[#3B2E1E] tabular-nums leading-none">
                       {item.value.toLocaleString()}
                     </div>
-                    <div className="text-[10px] sm:text-[11px] uppercase tracking-wider text-[#8F6720] font-semibold mt-0.5">
+                    <div className="text-[9px] sm:text-[11px] uppercase tracking-[0.16em] text-[#8F6720] font-semibold mt-1">
                       {item.label}
                     </div>
                   </div>
@@ -327,29 +333,29 @@ export function OurForeverStoryExperience({
       title: 'Milestones Together',
       render: () => (
         <section className="relative z-10 px-4 py-1 sm:py-2">
-          <div className="max-w-5xl mx-auto space-y-4 sm:space-y-6">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-2.5 sm:gap-3">
+          <div className="max-w-5xl mx-auto space-y-3 sm:space-y-5">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-2 sm:gap-3 border-b border-[#C9A24B]/35 pb-2.5">
               <div>
-                <p className="text-[11px] sm:text-xs uppercase tracking-[0.24em] text-[#8F6720] font-semibold">
-                  Milestones From Day One To Forever
+                <p className="text-[10px] sm:text-xs uppercase tracking-[0.26em] text-[#8F6720] font-semibold">
+                  Archival Plates · Day One To Forever
                 </p>
                 <h2 className="font-cormorant text-2xl sm:text-4xl font-bold text-[#2B2114]">
                   Our Journey
                 </h2>
               </div>
-              <div className="flex flex-wrap gap-2" data-story-no-swipe="true">
+              <div className="flex flex-wrap gap-1.5" data-story-no-swipe="true">
                 {timeline.map((step, idx) => (
                   <button
                     key={step.id || idx}
                     type="button"
                     onClick={() => setActiveStageIdx(idx)}
-                    className={`px-3 py-1.5 sm:py-2 text-xs font-semibold rounded-full cursor-pointer transition-colors min-h-[38px] ${
+                    className={`px-3 py-1.5 text-[11px] uppercase tracking-[0.14em] font-semibold rounded-none cursor-pointer transition-colors min-h-[34px] sm:min-h-[38px] ${
                       activeStageIdx === idx
-                        ? 'bg-gradient-to-r from-[#2D2318] to-[#4A3822] text-[#F5DEA0] shadow-xs'
-                        : 'bg-[#FFFDF8] text-[#4A3822] border border-[#D4AF37]/45 hover:bg-[#FAF2E1]'
+                        ? 'bg-[#2D2318] text-[#F5DEA0] border border-[#2D2318]'
+                        : 'bg-[#FFFDF8] text-[#4A3822] border border-[#C9A24B]/50 hover:bg-[#FAF2E1]'
                     }`}
                   >
-                    {step.milestoneStage || `Chapter ${idx + 1}`}
+                    {step.milestoneStage || `Plate ${idx + 1}`}
                   </button>
                 ))}
               </div>
@@ -360,56 +366,56 @@ export function OurForeverStoryExperience({
                 key={timeline[activeStageIdx].id || activeStageIdx}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="grid grid-cols-1 lg:grid-cols-12 rounded-2xl bg-[#FFFDF8] border border-[#D4AF37]/45 overflow-hidden shadow-[0_14px_38px_rgba(124,92,32,0.10)] items-stretch"
+                className="relative grid grid-cols-1 lg:grid-cols-12 rounded-none sm:rounded-xs bg-[#FFFDF8] border border-[#C9A24B]/60 ring-1 ring-inset ring-[#C9A24B]/22 overflow-hidden shadow-[0_14px_38px_rgba(124,92,32,0.10)] items-stretch"
               >
-                <div className="lg:col-span-6 bg-[#EFE4CC] min-h-[190px] sm:min-h-[220px]">
+                <div className="lg:col-span-6 bg-[#EFE4CC] min-h-[155px] sm:min-h-[220px] p-2 sm:p-3 border-b lg:border-b-0 lg:border-r border-[#C9A24B]/35">
                   <img
                     loading="lazy"
                     decoding="async"
                     src={resolveAssetUrl(timeline[activeStageIdx].imageUrl, DEFAULT_MEDIA_ASSETS.memoryCafeImg)}
                     alt={timeline[activeStageIdx].title}
                     referrerPolicy="no-referrer"
-                    className="w-full h-full max-h-[240px] sm:max-h-[340px] object-cover"
+                    className="w-full h-full max-h-[185px] sm:max-h-[330px] object-cover border border-[#C9A24B]/35"
                   />
                 </div>
-                <div className="lg:col-span-6 p-4 sm:p-8 flex flex-col justify-between space-y-3 sm:space-y-4">
-                  <div className="space-y-2">
-                    <div className="text-[11px] sm:text-xs uppercase tracking-[0.2em] text-[#8F6720] font-semibold">
+                <div className="lg:col-span-6 p-3.5 sm:p-7 flex flex-col justify-between space-y-2.5 sm:space-y-4">
+                  <div className="space-y-1.5 sm:space-y-2">
+                    <div className="text-[10px] sm:text-xs uppercase tracking-[0.22em] text-[#8F6720] font-semibold">
                       {timeline[activeStageIdx].milestoneStage} · {timeline[activeStageIdx].date}
                     </div>
-                    <h3 className="font-cormorant text-2xl sm:text-3xl font-bold text-[#2B2114]">
+                    <h3 className="font-cormorant text-xl sm:text-3xl font-bold text-[#2B2114] leading-tight">
                       {timeline[activeStageIdx].title}
                     </h3>
                     {timeline[activeStageIdx].location && (
-                      <div className="inline-flex items-center gap-1.5 text-xs text-[#6E542B]">
+                      <div className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs text-[#6E542B]">
                         <MapPin className="w-3.5 h-3.5 text-[#8F6720]" />
                         <span>{timeline[activeStageIdx].location}</span>
                       </div>
                     )}
-                    <p className="text-sm sm:text-base leading-[1.7] text-[#4A3822] pt-0.5">
+                    <p className="text-xs sm:text-base leading-[1.65] text-[#4A3822] pt-0.5 line-clamp-4 sm:line-clamp-none">
                       {timeline[activeStageIdx].description}
                     </p>
                   </div>
 
-                  <div className="pt-2.5 border-t border-[#E5CFA0] flex flex-wrap items-center justify-between gap-2 text-xs" data-story-no-swipe="true">
+                  <div className="pt-2 border-t border-[#E5CFA0] flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.14em]" data-story-no-swipe="true">
                     <button
                       type="button"
                       disabled={activeStageIdx === 0}
                       onClick={() => setActiveStageIdx((p) => Math.max(0, p - 1))}
-                      className="min-h-[40px] flex items-center font-semibold text-[#6E542B] hover:text-[#2B2114] disabled:opacity-40 cursor-pointer"
+                      className="min-h-[36px] flex items-center font-semibold text-[#6E542B] hover:text-[#2B2114] disabled:opacity-35 cursor-pointer"
                     >
-                      Previous Milestone
+                      Prev Plate
                     </button>
                     <span className="tabular-nums text-[#8F6720]">
-                      {activeStageIdx + 1} / {timeline.length}
+                      0{activeStageIdx + 1} / 0{timeline.length}
                     </span>
                     <button
                       type="button"
                       disabled={activeStageIdx === timeline.length - 1}
                       onClick={() => setActiveStageIdx((p) => Math.min(timeline.length - 1, p + 1))}
-                      className="min-h-[40px] flex items-center font-semibold text-[#8F6720] hover:text-[#2B2114] disabled:opacity-40 cursor-pointer"
+                      className="min-h-[36px] flex items-center font-semibold text-[#8F6720] hover:text-[#2B2114] disabled:opacity-35 cursor-pointer"
                     >
-                      Next Milestone
+                      Next Plate
                     </button>
                   </div>
                 </div>
@@ -471,9 +477,13 @@ export function OurForeverStoryExperience({
     title: 'Anniversary Letter & Vows',
     render: () => (
       <section className="relative z-10 max-w-3xl mx-auto px-4 py-1 sm:py-2">
-        <article className="rounded-2xl bg-[#FFFDF8] border border-[#D4AF37]/50 p-5 sm:p-10 shadow-[0_18px_45px_rgba(124,92,32,0.10)] space-y-4 sm:space-y-5">
-          <div className="text-center space-y-1 border-b border-[#E5CFA0] pb-3.5">
-            <p className="text-[11px] sm:text-xs uppercase tracking-[0.26em] text-[#8F6720] font-semibold">
+        <article className="relative rounded-none sm:rounded-xs bg-[#FFFDF8] border border-[#C9A24B]/60 p-5 sm:p-10 shadow-[0_18px_45px_rgba(124,92,32,0.10)] space-y-3.5 sm:space-y-5">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-1.5 sm:inset-3 border border-[#C9A24B]/28"
+          />
+          <div className="relative text-center space-y-1 border-b border-[#E5CFA0] pb-3">
+            <p className="text-[10px] sm:text-xs uppercase tracking-[0.26em] text-[#8F6720] font-semibold">
               Anniversary Letter &amp; Vows
             </p>
             <h2 className="font-cormorant text-2xl sm:text-4xl font-bold text-[#2B2114]">
@@ -481,16 +491,18 @@ export function OurForeverStoryExperience({
             </h2>
           </div>
 
-          <PaginatedMessageView
-            text={config.loveLetterBody}
-            isDarkSurface={false}
-            bodyClassName="text-[15px] sm:text-lg leading-[1.8] text-[#4A3822]"
-            accentDotClassName="bg-[#9A7228]"
-            controlClassName="inline-flex items-center gap-1 px-3.5 py-2 rounded-full border border-[#D4AF37]/50 bg-[#FAF2E1] hover:bg-[#F2E4C8] text-xs font-semibold text-[#4A3822] min-h-[40px] cursor-pointer disabled:opacity-35 disabled:cursor-default transition-colors"
-          />
+          <div className="relative">
+            <PaginatedMessageView
+              text={config.loveLetterBody}
+              isDarkSurface={false}
+              bodyClassName="text-[14px] sm:text-lg leading-[1.72] sm:leading-[1.82] text-[#4A3822]"
+              accentDotClassName="bg-[#9A7228]"
+              controlClassName="inline-flex items-center gap-1 px-3 py-1.5 rounded-none border border-[#C9A24B]/55 bg-[#FAF2E1] hover:bg-[#F2E4C8] text-xs font-semibold text-[#4A3822] min-h-[38px] cursor-pointer disabled:opacity-35 disabled:cursor-default transition-colors"
+            />
+          </div>
 
-          <div className="pt-3.5 border-t border-[#E5CFA0] flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs uppercase tracking-widest text-[#6E542B]">Forever Yours</span>
+          <div className="relative pt-3 border-t border-[#E5CFA0] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] uppercase tracking-[0.22em] text-[#6E542B]">Forever Yours</span>
             <span className="font-cormorant italic text-2xl sm:text-3xl font-bold text-[#8F6720]">
               {config.senderName}
             </span>
@@ -525,14 +537,14 @@ export function OurForeverStoryExperience({
             <h3 className="font-cormorant text-2xl sm:text-3xl font-bold text-[#2B2114] text-center">
               Favourite Memories &amp; Gratitude
             </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 sm:gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 sm:gap-4">
               {config.reasons.map((r) => (
-                <div key={r.id} className="rounded-xl bg-[#FFFDF8] border border-[#E5CFA0] p-4 sm:p-5 space-y-1.5 shadow-xs">
-                  <div className="flex items-center gap-2 text-[#2B2114] font-cormorant text-xl font-bold">
-                    <Heart className="w-4 h-4 fill-[#C9A24B] text-[#8F6720]" />
+                <div key={r.id} className="rounded-none bg-[#FFFDF8] border border-[#C9A24B]/45 ring-1 ring-inset ring-[#C9A24B]/18 p-3.5 sm:p-5 space-y-1.5 shadow-xs">
+                  <div className="flex items-center gap-2 text-[#2B2114] font-cormorant text-lg sm:text-xl font-bold">
+                    <Heart className="w-3.5 h-3.5 fill-[#C9A24B] text-[#8F6720]" />
                     <span>{r.title}</span>
                   </div>
-                  <p className="text-sm text-[#4A3822] leading-relaxed">{r.message}</p>
+                  <p className="text-xs sm:text-sm text-[#4A3822] leading-relaxed">{r.message}</p>
                 </div>
               ))}
             </div>
@@ -562,10 +574,10 @@ export function OurForeverStoryExperience({
             renderItem={(c) => (
               <div
                 key={c.id}
-                className="rounded-2xl bg-[#FFFDF8] border border-[#D4AF37]/50 p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-4 shadow-xs"
+                className="rounded-none bg-[#FFFDF8] border border-[#C9A24B]/55 ring-1 ring-inset ring-[#C9A24B]/20 p-4 sm:p-5 flex flex-col justify-between gap-3 sm:gap-4 shadow-xs"
               >
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-[#8F6720] font-semibold">
+                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] uppercase tracking-[0.18em] text-[#8F6720] font-semibold border-b border-[#E5CFA0] pb-1.5">
                     <span className="inline-flex items-center gap-1">
                       <Ticket className="w-3.5 h-3.5" />
                       {c.code}
@@ -579,10 +591,10 @@ export function OurForeverStoryExperience({
                   type="button"
                   disabled={c.redeemed}
                   onClick={() => handleRedeemPromise(c.id)}
-                  className={`w-full py-2.5 rounded-full text-xs uppercase tracking-wider font-semibold cursor-pointer min-h-[42px] ${
+                  className={`w-full py-2.5 rounded-none text-[11px] uppercase tracking-[0.18em] font-semibold cursor-pointer min-h-[42px] ${
                     c.redeemed
-                      ? 'bg-[#FAF2E1] text-[#6E542B] cursor-default border border-[#E5CFA0]'
-                      : 'bg-gradient-to-r from-[#2D2318] to-[#4A3822] hover:brightness-110 text-[#F5DEA0]'
+                      ? 'bg-[#FAF2E1] text-[#6E542B] cursor-default border border-[#C9A24B]/40'
+                      : 'bg-[#2D2318] hover:bg-[#3F3122] text-[#F5DEA0] border border-[#2D2318]'
                   }`}
                 >
                   {c.redeemed ? 'Promise Redeemed' : 'Redeem Promise'}
@@ -601,32 +613,32 @@ export function OurForeverStoryExperience({
       label: 'Future',
       title: 'Looking Ahead Together',
       render: () => (
-        <section className="relative z-10 max-w-5xl mx-auto px-4">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
-            <div className="md:col-span-7 rounded-2xl bg-gradient-to-br from-[#231B12] via-[#352818] to-[#1A130C] text-[#FAF3E4] p-6 sm:p-10 space-y-4 flex flex-col justify-between border border-[#D4AF37]/45 shadow-xl">
-              <div className="space-y-3">
-                <p className="text-xs uppercase tracking-[0.24em] text-[#F2D58C] font-semibold">
+        <section className="relative z-10 max-w-5xl mx-auto px-3 sm:px-4">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-5 items-stretch">
+            <div className="md:col-span-7 rounded-none bg-gradient-to-br from-[#231B12] via-[#352818] to-[#1A130C] text-[#FAF3E4] p-4 sm:p-9 space-y-2.5 sm:space-y-4 flex flex-col justify-between border border-[#C9A24B]/55 ring-1 ring-inset ring-[#C9A24B]/22 shadow-xl">
+              <div className="space-y-2 sm:space-y-3">
+                <p className="text-[10px] sm:text-xs uppercase tracking-[0.26em] text-[#F2D58C] font-semibold">
                   Looking Ahead Together
                 </p>
-                <h2 className="font-cormorant text-2xl sm:text-4xl font-bold text-white">
+                <h2 className="font-cormorant text-2xl sm:text-4xl font-bold text-white leading-tight">
                   {exp.futureTogetherTitle || 'Our Next Chapters Ahead'}
                 </h2>
-                <p className="text-sm sm:text-base text-[#EFE2C4] leading-relaxed">
+                <p className="text-xs sm:text-base text-[#EFE2C4] leading-relaxed">
                   {exp.futureTogetherVision ||
                     'More quiet Sunday mornings, silver anniversaries, golden road trips, and growing gentler and prouder together.'}
                 </p>
               </div>
-              <div className="text-xs text-[#DFC486] pt-4 border-t border-[#D4AF37]/25">
+              <div className="text-[11px] uppercase tracking-[0.18em] text-[#DFC486] pt-3 border-t border-[#C9A24B]/30">
                 Written for every anniversary yet to come
               </div>
             </div>
-            <div className="md:col-span-5 rounded-2xl bg-[#FFFDF8] border border-[#D4AF37]/50 p-5 sm:p-8 flex flex-col justify-between space-y-4 shadow-[0_14px_38px_rgba(124,92,32,0.08)]">
-              <div className="space-y-2">
-                <div className="inline-flex items-center gap-2 text-xs uppercase tracking-widest text-[#8F6720] font-semibold">
-                  <Music className="w-4 h-4" />
+            <div className="md:col-span-5 rounded-none bg-[#FFFDF8] border border-[#C9A24B]/60 ring-1 ring-inset ring-[#C9A24B]/22 p-4 sm:p-8 flex flex-col justify-between space-y-3 sm:space-y-4 shadow-[0_14px_38px_rgba(124,92,32,0.08)]">
+              <div className="space-y-1.5 sm:space-y-2">
+                <div className="inline-flex items-center gap-2 text-[10px] sm:text-xs uppercase tracking-[0.22em] text-[#8F6720] font-semibold">
+                  <Music className="w-3.5 h-3.5" />
                   <span>Our Wedding Waltz</span>
                 </div>
-                <h3 className="font-cormorant text-2xl font-bold text-[#2B2114]">
+                <h3 className="font-cormorant text-xl sm:text-2xl font-bold text-[#2B2114]">
                   {exp.anniversarySongTitle || 'Our Forever Melody'}
                 </h3>
                 <p className="text-xs text-[#6E542B]">
@@ -639,7 +651,7 @@ export function OurForeverStoryExperience({
                   sound.setThemeAtmosphere('waltz');
                   sound.toggleBackgroundMusic();
                 }}
-                className="w-full py-3 rounded-full bg-gradient-to-r from-[#8F6720] via-[#C9A24B] to-[#8F6720] hover:brightness-105 text-[#1F1810] text-xs uppercase tracking-[0.16em] font-semibold cursor-pointer min-h-[44px]"
+                className="w-full py-2.5 sm:py-3 rounded-none bg-gradient-to-r from-[#8F6720] via-[#C9A24B] to-[#8F6720] hover:brightness-105 text-[#1F1810] text-[11px] uppercase tracking-[0.18em] font-semibold cursor-pointer min-h-[42px]"
               >
                 Toggle Anniversary Music
               </button>
@@ -653,42 +665,52 @@ export function OurForeverStoryExperience({
       label: 'Finale',
       title: 'Forever Begins',
       render: () => (
-        <section className="relative z-10 max-w-3xl mx-auto px-4 text-center">
-          <div className="rounded-2xl bg-[#FFFDF8] border border-[#D4AF37]/55 p-5 sm:p-12 shadow-[0_22px_55px_rgba(124,92,32,0.12)] space-y-4 sm:space-y-5">
-            <Sparkles className="w-6 h-6 text-[#C9A24B] mx-auto" />
-            <h2 className="font-cormorant text-3xl sm:text-5xl font-bold text-[#2B2114] text-balance">
+        <section className="relative z-10 max-w-3xl mx-auto px-3 sm:px-4 text-center">
+          <div className="relative rounded-none bg-[#FFFDF8] border border-[#C9A24B]/65 p-6 sm:p-12 shadow-[0_22px_55px_rgba(124,92,32,0.12)] space-y-3.5 sm:space-y-5">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-2 sm:inset-4 border border-[#C9A24B]/32"
+            />
+            <div className="relative flex items-center justify-center gap-3 text-[#8F6720]">
+              <span className="h-px w-8 sm:w-14 bg-[#C9A24B]/55" aria-hidden="true" />
+              <span className="font-cormorant italic text-base sm:text-lg tracking-[0.18em]">{monogram}</span>
+              <span className="h-px w-8 sm:w-14 bg-[#C9A24B]/55" aria-hidden="true" />
+            </div>
+            <h2 className="relative font-cormorant text-[28px] sm:text-5xl font-bold text-[#2B2114] text-balance leading-tight">
               {config.finaleMessageTitle}
             </h2>
-            <p className="text-sm sm:text-base text-[#4A3822] max-w-xl mx-auto leading-relaxed">
+            <p className="relative text-xs sm:text-base text-[#4A3822] max-w-xl mx-auto leading-relaxed">
               {config.finaleMessageBody}
             </p>
-            <blockquote className="rounded-xl p-4 sm:p-5 bg-[#FAF2E1] border border-[#E5CFA0] font-cormorant italic text-lg sm:text-xl text-[#3B2E1E]">
+            <blockquote className="relative py-3 sm:py-4 border-y border-[#C9A24B]/40 font-cormorant italic text-lg sm:text-2xl text-[#3B2E1E]">
               "{config.finalePromise}"
             </blockquote>
             {exp.eternityClosingQuote && (
-              <p className="text-xs italic text-[#8F6720]">{exp.eternityClosingQuote}</p>
+              <p className="relative text-[11px] uppercase tracking-[0.18em] text-[#8F6720]">
+                {exp.eternityClosingQuote}
+              </p>
             )}
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+            <div className="relative pt-1.5 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
               {shareId && (
                 <button
                   type="button"
                   onClick={handleCopyShare}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#2D2318] to-[#4A3822] hover:brightness-110 text-[#F5DEA0] text-xs uppercase tracking-[0.16em] font-semibold cursor-pointer min-h-[44px]"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 sm:py-3 rounded-none bg-[#2D2318] hover:bg-[#3F3122] text-[#F5DEA0] text-[11px] uppercase tracking-[0.18em] font-semibold cursor-pointer min-h-[42px]"
                 >
                   {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
-                  <span>{copiedShare ? 'Link Copied' : 'Share Anniversary Book'}</span>
+                  <span>{copiedShare ? 'Link Copied' : 'Share Keepsake'}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setHasEntered(false)}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-full border border-[#D4AF37]/60 text-[#4A3822] hover:bg-[#FAF2E1] text-xs uppercase tracking-[0.16em] font-semibold cursor-pointer min-h-[44px]"
+                className="inline-flex items-center gap-2 px-5 py-2.5 sm:py-3 rounded-none border border-[#C9A24B]/65 text-[#4A3822] hover:bg-[#FAF2E1] text-[11px] uppercase tracking-[0.18em] font-semibold cursor-pointer min-h-[42px]"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Seal &amp; Replay Envelope</span>
+                <span>Seal &amp; Replay</span>
               </button>
             </div>
-            {copyError && <p className="text-xs text-rose-700 font-medium">{copyError}</p>}
+            {copyError && <p className="relative text-xs text-rose-700 font-medium">{copyError}</p>}
           </div>
         </section>
       ),

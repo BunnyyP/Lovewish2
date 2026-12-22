@@ -131,7 +131,9 @@ export function CustomerDashboard() {
           const merged = new Map<string, OrderRecord>();
           prev.forEach((o) => merged.set(o.id, o));
           fsOrders.forEach((o) => merged.set(o.id, { ...merged.get(o.id), ...o }));
-          return Array.from(merged.values());
+          return Array.from(merged.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
         });
       }
     });
@@ -790,6 +792,7 @@ export function CustomerDashboard() {
                             <th className="py-3.5 px-4">Amount</th>
                             <th className="py-3.5 px-4">Verification Status</th>
                             <th className="py-3.5 px-4">Date</th>
+                            <th className="py-3.5 px-4">Action</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-stone-100">
@@ -810,6 +813,16 @@ export function CustomerDashboard() {
                               </td>
                               <td className="py-3.5 px-4 text-xs text-stone-500 tabular-nums">
                                 {new Date(pay.createdAt).toLocaleDateString()}
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <button
+                                  type="button"
+                                  onClick={() => navigateTo(`/pay/${encodeURIComponent(pay.orderId)}`)}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-stone-700 hover:text-rose-700 hover:underline cursor-pointer"
+                                >
+                                  <span>{pay.status === 'verified' ? 'Receipt' : 'Payment Page'}</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </button>
                               </td>
                             </tr>
                           ))}

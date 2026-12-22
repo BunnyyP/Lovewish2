@@ -360,6 +360,23 @@ export function TheBigQuestionExperience({
           ))}
         </svg>
       )}
+      {/* Widescreen cinema letterbox vignette & vertical stage spotlight cone */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0"
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(2,3,12,0.72) 0%, rgba(2,3,12,0) 14%, rgba(2,3,12,0) 86%, rgba(2,3,12,0.78) 100%)',
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 opacity-55"
+        style={{
+          background:
+            'conic-gradient(from 180deg at 50% -8%, transparent 152deg, rgba(242,210,155,0.14) 174deg, rgba(255,250,235,0.18) 180deg, rgba(196,181,253,0.12) 186deg, transparent 208deg)',
+        }}
+      />
     </>
   );
 
@@ -371,12 +388,12 @@ export function TheBigQuestionExperience({
       musicAtmosphere: 'celestial',
       render: () => (
         <SceneTransitionStage mode="light-burst">
-          <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 text-center space-y-5">
-            <div className="space-y-2.5">
-              <p className="text-[11px] uppercase tracking-[0.26em] text-[#C4B5FD] font-semibold">
-                Written In Tonight’s Sky · {config.birthdayDate}
+          <section className="relative z-10 max-w-4xl mx-auto px-3 sm:px-4 py-1 sm:py-2 text-center space-y-4 sm:space-y-6">
+            <div className="space-y-1.5 sm:space-y-2.5">
+              <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.34em] text-[#F2D29B] font-semibold">
+                Act I · Tonight’s Sky · {config.birthdayDate}
               </p>
-              <h1 className="font-serif-romantic text-3xl sm:text-6xl font-bold text-[#F8FAFF] leading-tight text-balance">
+              <h1 className="font-serif-romantic text-3xl sm:text-6xl font-bold text-[#F8FAFF] leading-[1.08] text-balance drop-shadow-[0_6px_28px_rgba(242,210,155,0.18)]">
                 {(config.occasionHeadlinePrefix || 'My Dearest').replace(/,+$/, '')},{' '}
                 <AnimatedRecipientName
                   name={config.recipientName}
@@ -385,49 +402,51 @@ export function TheBigQuestionExperience({
                   className="italic"
                 />
               </h1>
-              <p className="text-sm sm:text-lg text-[#C7D2FE] max-w-xl mx-auto leading-relaxed">
+              <p className="text-xs sm:text-base text-[#C7D2FE]/90 max-w-xl mx-auto leading-relaxed">
                 {config.occasionSubheadline}
               </p>
             </div>
 
-            <div className="max-w-2xl mx-auto rounded-3xl bg-[#121038]/82 backdrop-blur-sm border border-[#818CF8]/40 p-5 sm:p-8 shadow-[0_24px_65px_rgba(0,0,0,0.45)] space-y-3">
-              <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
-                <Stars className="w-4 h-4" />
+            {/* Borderless full-bleed constellation floating directly over the midnight horizon */}
+            <div className="max-w-3xl mx-auto border-y border-white/12 py-3 sm:py-5 space-y-2">
+              <div className="flex items-center justify-center gap-2 text-[10px] sm:text-[11px] uppercase tracking-[0.28em] text-[#F2D29B]/90 font-semibold">
+                <Stars className="w-3.5 h-3.5" />
                 <span>Constellation Of Us</span>
               </div>
               <svg
                 viewBox="0 0 600 130"
-                className="w-full max-w-xl mx-auto h-28 sm:h-32"
+                className="w-full max-w-2xl mx-auto h-28 sm:h-36 overflow-visible"
                 aria-label={`Constellation connecting ${config.senderName} and ${config.recipientName}`}
               >
                 <motion.path
                   d="M70 85 L165 42 L255 72 L345 36 L440 74 L530 45"
                   fill="none"
-                  stroke="rgba(196, 181, 253, 0.55)"
-                  strokeWidth="1.4"
-                  strokeDasharray="4 4"
+                  stroke="rgba(242, 210, 155, 0.52)"
+                  strokeWidth="1.2"
+                  strokeDasharray="3 5"
                   initial={prefersReducedMotion ? false : { pathLength: 0 }}
                   animate={{ pathLength: 1 }}
                   transition={{ duration: 1.4, ease: 'easeOut' }}
                 />
                 {[
                   { x: 70, y: 85, r: 4.5, label: config.senderName },
-                  { x: 165, y: 42, r: 3 },
-                  { x: 255, y: 72, r: 3.5 },
+                  { x: 165, y: 42, r: 2.8 },
+                  { x: 255, y: 72, r: 3.4 },
                   { x: 345, y: 36, r: 4 },
-                  { x: 440, y: 74, r: 3 },
+                  { x: 440, y: 74, r: 2.8 },
                   { x: 530, y: 45, r: 4.5, label: config.recipientName },
                 ].map((node, i) => (
                   <g key={i}>
-                    <circle cx={node.x} cy={node.y} r={node.r + 4} fill="rgba(196,181,253,0.22)" />
+                    <circle cx={node.x} cy={node.y} r={node.r + 6} fill="rgba(242,210,155,0.16)" />
                     <circle cx={node.x} cy={node.y} r={node.r} fill="#F2D29B" />
                     {node.label && (
                       <text
                         x={node.x}
-                        y={node.y + 22}
+                        y={node.y + 24}
                         textAnchor="middle"
-                        fill="#E0E7FF"
-                        fontSize="12"
+                        fill="#F8FAFF"
+                        fontSize="13"
+                        letterSpacing="0.8"
                         fontFamily="Cormorant Garamond, Georgia, serif"
                       >
                         {node.label}
@@ -460,33 +479,31 @@ export function TheBigQuestionExperience({
             </p>
           </div>
 
-          <div className="space-y-2.5 sm:space-y-3" data-story-no-swipe="true">
+          <div className="divide-y divide-white/12 border-y border-white/12" data-story-no-swipe="true">
             {hints.map((hint, idx) => {
               const isRevealed = idx < revealedCount;
               const isNext = idx === revealedCount - 1 && revealedCount < hints.length;
               return (
                 <motion.div
                   key={idx}
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className={`rounded-2xl border p-3.5 sm:p-5 transition-all ${
-                    isRevealed
-                      ? 'bg-[#1B154A]/92 border-[#C4B5FD]/45'
-                      : 'bg-[#0B0924]/75 border-indigo-400/20'
+                  className={`rounded-none px-3 py-3 sm:px-5 sm:py-4 transition-colors backdrop-blur-sm ${
+                    isRevealed ? 'bg-black/32' : 'bg-black/14'
                   }`}
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="text-[11px] uppercase tracking-[0.2em] text-[#FDA4AF] font-semibold tabular-nums">
-                        Whisper 0{idx + 1}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
+                    <div className="space-y-0.5 sm:space-y-1">
+                      <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.26em] text-[#F2D29B]/85 font-semibold tabular-nums">
+                        Scene 0{idx + 1}
                       </div>
                       {isRevealed ? (
-                        <p className="font-cormorant italic text-lg sm:text-2xl text-[#F8FAFF] leading-relaxed">
+                        <p className="font-cormorant italic text-lg sm:text-2xl text-[#F8FAFF] leading-snug">
                           "{hint}"
                         </p>
                       ) : (
-                        <p className="text-sm text-[#818CF8] italic">
-                          Reveal the previous whisper to unlock this secret.
+                        <p className="text-xs sm:text-sm text-[#A5B4FC]/70 italic">
+                          Unveil the previous whisper to reveal this line.
                         </p>
                       )}
                     </div>
@@ -498,10 +515,10 @@ export function TheBigQuestionExperience({
                           sound.playSparkleChime();
                           setRevealedCount((prev) => Math.min(hints.length, prev + 1));
                         }}
-                        className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[44px] whitespace-nowrap"
+                        className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[40px] whitespace-nowrap"
                       >
                         <LockOpen className="w-3.5 h-3.5" />
-                        <span>Reveal Next Whisper</span>
+                        <span>Reveal Next</span>
                       </button>
                     )}
                   </div>
@@ -588,11 +605,11 @@ export function TheBigQuestionExperience({
       label: 'Letter',
       title: 'Heartfelt Proposal Letter',
       render: () => (
-        <section className="relative z-10 max-w-3xl mx-auto px-4 py-2">
-          <article className="rounded-2xl bg-[#120F36]/95 border border-[#C4B5FD]/45 p-6 sm:p-10 shadow-[0_18px_50px_rgba(79,70,229,0.28)] space-y-5">
-            <div className="space-y-1.5 border-b border-indigo-300/15 pb-4 text-center">
-              <p className="text-xs uppercase tracking-[0.24em] text-[#FDA4AF] font-semibold">
-                From My Heart To Yours
+        <section className="relative z-10 max-w-3xl mx-auto px-3 sm:px-4 py-1 sm:py-2">
+          <article className="rounded-none bg-black/32 backdrop-blur-sm border-y border-[#F2D29B]/28 p-4 sm:p-9 space-y-3.5 sm:space-y-5">
+            <div className="space-y-1 border-b border-white/12 pb-3 text-center">
+              <p className="text-[10px] sm:text-xs uppercase tracking-[0.28em] text-[#F2D29B] font-semibold">
+                Monologue · From My Heart To Yours
               </p>
               <h2 className="font-serif-romantic text-2xl sm:text-4xl font-bold text-[#F8FAFF]">
                 {config.loveLetterTitle}
@@ -602,14 +619,14 @@ export function TheBigQuestionExperience({
             <PaginatedMessageView
               text={config.loveLetterBody}
               isDarkSurface={true}
-              bodyClassName="font-cormorant text-xl sm:text-2xl leading-[1.8] text-[#E0E7FF]"
+              bodyClassName="font-cormorant text-lg sm:text-2xl leading-[1.7] sm:leading-[1.82] text-[#E0E7FF]"
               accentDotClassName="bg-[#F2D29B]"
-              controlClassName="inline-flex items-center gap-1 px-3.5 py-2 rounded-full border border-[#C4B5FD]/35 bg-white/10 hover:bg-white/15 text-xs font-semibold text-[#F2D29B] min-h-[44px] cursor-pointer disabled:opacity-35 disabled:cursor-default transition-colors"
+              controlClassName="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[#F2D29B]/35 bg-white/8 hover:bg-white/15 text-xs font-semibold text-[#F2D29B] min-h-[38px] cursor-pointer disabled:opacity-35 disabled:cursor-default transition-colors"
             />
 
-            <div className="pt-4 border-t border-indigo-300/15 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs uppercase tracking-widest text-[#A5B4FC]">With All My Love</span>
-              <span className="font-serif-romantic italic text-3xl font-bold text-[#F2D29B]">
+            <div className="pt-3 border-t border-white/12 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] uppercase tracking-[0.22em] text-[#A5B4FC]">With All My Love</span>
+              <span className="font-serif-romantic italic text-2xl sm:text-3xl font-bold text-[#F2D29B]">
                 {config.senderName}
               </span>
             </div>
@@ -804,24 +821,24 @@ export function TheBigQuestionExperience({
       label: 'Countdown',
       title: 'Counting Down To Tonight',
       render: () => (
-        <section className="relative z-10 max-w-3xl mx-auto px-4 text-center">
-          <div className="rounded-2xl bg-[#121038]/90 border border-[#C4B5FD]/35 p-6 sm:p-10 space-y-5">
-            <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
-              <Calendar className="w-4 h-4" />
-              <span>{countdown.arrived ? 'Our Moment Has Arrived' : 'Counting Down To Tonight'}</span>
+        <section className="relative z-10 max-w-3xl mx-auto px-3 sm:px-4 text-center">
+          <div className="border-y border-[#F2D29B]/28 bg-black/22 backdrop-blur-sm py-5 sm:py-9 px-2 sm:px-6 space-y-4 sm:space-y-5">
+            <div className="flex items-center justify-center gap-2 text-[10px] sm:text-xs uppercase tracking-[0.3em] text-[#F2D29B] font-semibold">
+              <Calendar className="w-3.5 h-3.5" />
+              <span>{countdown.arrived ? 'Showtime Has Arrived' : 'Premiere Countdown'}</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-4 divide-x divide-white/14">
               {[
                 { label: 'Days', value: countdown.days },
                 { label: 'Hours', value: countdown.hours },
-                { label: 'Minutes', value: countdown.mins },
-                { label: 'Seconds', value: countdown.secs },
+                { label: 'Mins', value: countdown.mins },
+                { label: 'Secs', value: countdown.secs },
               ].map((cell) => (
-                <div key={cell.label} className="rounded-xl bg-[#0A0822]/85 border border-indigo-400/25 p-4">
-                  <div className="font-serif-romantic text-3xl sm:text-4xl font-bold text-[#F8FAFF] tabular-nums">
+                <div key={cell.label} className="px-1 sm:px-3 py-1">
+                  <div className="font-serif-romantic text-3xl sm:text-5xl font-bold text-[#F8FAFF] tabular-nums leading-none">
                     {String(cell.value).padStart(2, '0')}
                   </div>
-                  <div className="text-[11px] uppercase tracking-wider text-[#A5B4FC] mt-0.5">
+                  <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.22em] text-[#A5B4FC] mt-1.5">
                     {cell.label}
                   </div>
                 </div>
@@ -838,64 +855,65 @@ export function TheBigQuestionExperience({
       transitionStyle: 'heart-petal-drift',
       musicAtmosphere: 'cinema',
       render: () => (
-        <section className="relative z-10 max-w-3xl mx-auto px-4 text-center">
+        <section className="relative z-10 max-w-3xl mx-auto px-4 text-center py-2 sm:py-4">
+          {/* Open-stage spotlight theatrical reveal — zero enclosing rectangle box */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-6 rounded-full blur-3xl opacity-55"
+            className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] sm:w-[540px] h-[300px] sm:h-[420px] rounded-full blur-3xl opacity-65"
             style={{
               background:
-                'radial-gradient(circle, rgba(242,210,155,0.28) 0%, rgba(196,181,253,0.18) 45%, transparent 74%)',
+                'radial-gradient(circle, rgba(242,210,155,0.28) 0%, rgba(196,181,253,0.16) 44%, transparent 72%)',
             }}
           />
-          <div className="relative rounded-3xl bg-gradient-to-br from-[#241254] via-[#170D3E] to-[#0B0726] border border-[#C4B5FD]/50 p-6 sm:p-11 shadow-[0_28px_90px_rgba(79,70,229,0.45)] space-y-5 sm:space-y-6">
-            <Heart className="w-10 h-10 text-[#FDA4AF] fill-[#FDA4AF] mx-auto" />
+          <div className="relative space-y-5 sm:space-y-7">
+            <Heart className="w-9 h-9 sm:w-11 sm:h-11 text-[#FDA4AF] fill-[#FDA4AF] mx-auto drop-shadow-[0_0_24px_rgba(253,164,175,0.65)]" />
 
-            <div className="space-y-3">
-              <p className="text-xs uppercase tracking-[0.26em] text-[#F2D29B] font-semibold">
+            <div className="space-y-2.5 sm:space-y-3">
+              <p className="text-[10px] sm:text-xs uppercase tracking-[0.34em] text-[#F2D29B] font-semibold">
                 With Every Beat Of My Heart
               </p>
-              <h2 className="font-serif-romantic text-3xl sm:text-6xl font-bold text-[#F8FAFF] leading-tight text-balance">
+              <h2 className="font-serif-romantic text-[34px] sm:text-6xl font-bold text-[#F8FAFF] leading-[1.08] text-balance drop-shadow-[0_8px_36px_rgba(242,210,155,0.22)]">
                 {exp.proposalQuestion || `${config.recipientName}, will you marry me?`}
               </h2>
             </div>
 
             {answerState === 'yes' ? (
               <motion.div
-                initial={{ opacity: 0, scale: 0.94 }}
+                initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
-                className="rounded-2xl bg-[#0B0924]/70 border border-[#F2D29B]/55 p-6 sm:p-8 space-y-3"
+                className="border-y border-[#F2D29B]/55 bg-black/30 backdrop-blur-sm py-5 px-4 sm:py-7 sm:px-8 space-y-2.5 max-w-xl mx-auto"
               >
-                <div className="text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
+                <div className="text-[10px] sm:text-xs uppercase tracking-[0.28em] text-[#F2D29B] font-semibold">
                   Forever Begins Now
                 </div>
                 <h3 className="font-serif-romantic text-2xl sm:text-3xl font-bold text-[#F8FAFF]">
                   {exp.yesCelebrationTitle || 'She Said Yes — Forever Begins Tonight'}
                 </h3>
-                <p className="text-sm sm:text-base text-[#E0E7FF] leading-relaxed max-w-lg mx-auto">
+                <p className="text-sm sm:text-base text-[#E0E7FF] leading-relaxed">
                   {exp.yesCelebrationMessage ||
                     'Every sunset ahead, every quiet morning, and every dream we ever spoke about belongs to us now.'}
                 </p>
               </motion.div>
             ) : (
-              <div className="space-y-5">
+              <div className="space-y-4 sm:space-y-5">
                 {answerState === 'thinking' && (
-                  <div className="rounded-2xl bg-black/35 border border-[#C4B5FD]/40 p-4 sm:p-5 text-sm sm:text-base italic text-[#E0E7FF] max-w-lg mx-auto">
+                  <p className="border-y border-[#C4B5FD]/35 bg-black/28 py-3 px-4 text-sm sm:text-base italic text-[#E0E7FF] max-w-lg mx-auto">
                     "{gentleResponses[thinkingIdx]}"
-                  </div>
+                  </p>
                 )}
 
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2" data-story-no-swipe="true">
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1" data-story-no-swipe="true">
                   <button
                     type="button"
                     onClick={handleSayYes}
-                    className="w-full sm:w-auto px-9 py-4 rounded-full bg-gradient-to-r from-[#F472B6] via-[#F2D29B] to-[#C084FC] hover:brightness-105 text-[#090822] text-sm uppercase tracking-[0.16em] font-bold shadow-xl cursor-pointer min-h-[48px] whitespace-nowrap"
+                    className="w-full sm:w-auto px-10 py-3.5 sm:py-4 rounded-full bg-gradient-to-r from-[#F472B6] via-[#F2D29B] to-[#C084FC] hover:brightness-105 text-[#090822] text-sm uppercase tracking-[0.18em] font-bold shadow-[0_12px_36px_rgba(242,210,155,0.3)] cursor-pointer min-h-[48px] whitespace-nowrap"
                   >
                     Yes, Forever
                   </button>
                   <button
                     type="button"
                     onClick={handleNeedMoment}
-                    className="w-full sm:w-auto px-6 py-4 rounded-full border border-[#C4B5FD]/45 hover:bg-white/10 text-[#E0E7FF] text-xs uppercase tracking-[0.14em] font-semibold cursor-pointer min-h-[48px] whitespace-nowrap"
+                    className="w-full sm:w-auto px-6 py-3.5 rounded-full border border-white/25 hover:bg-white/10 text-[#E0E7FF] text-xs uppercase tracking-[0.16em] font-semibold cursor-pointer min-h-[46px] whitespace-nowrap"
                   >
                     Need a Moment
                   </button>
@@ -911,20 +929,19 @@ export function TheBigQuestionExperience({
       label: 'Finale',
       title: 'Song & Forever Promise',
       render: () => (
-        <section className="relative z-10 max-w-4xl mx-auto px-4 space-y-5">
-          <div className="rounded-2xl bg-[#121038]/90 border border-[#818CF8]/35 p-5 sm:p-7 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-4 text-center sm:text-left">
-              <div className="w-12 h-12 rounded-full bg-[#1B154A] border border-[#C4B5FD]/45 flex items-center justify-center shrink-0 mx-auto sm:mx-0">
-                <Music className="w-5 h-5 text-[#F2D29B]" />
-              </div>
+        <section className="relative z-10 max-w-3xl mx-auto px-4 space-y-5 sm:space-y-6 text-center">
+          {/* End-credits soundtrack strip */}
+          <div className="border-b border-white/12 pb-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="flex items-center gap-3 text-center sm:text-left">
+              <Music className="w-4 h-4 text-[#F2D29B] shrink-0 hidden sm:block" />
               <div>
-                <div className="text-[11px] uppercase tracking-[0.2em] text-[#C4B5FD] font-semibold">
-                  Tonight’s Song Dedication
+                <div className="text-[10px] uppercase tracking-[0.28em] text-[#C4B5FD] font-semibold">
+                  Closing Score
                 </div>
-                <div className="font-serif-romantic text-xl sm:text-2xl font-bold text-[#F8FAFF]">
+                <div className="font-serif-romantic text-lg sm:text-2xl font-bold text-[#F8FAFF] leading-tight">
                   {exp.proposalSongTitle || 'Forever After Tonight'}
                 </div>
-                <div className="text-xs text-[#A5B4FC]">
+                <div className="text-[11px] text-[#A5B4FC]">
                   {exp.proposalSongArtist || `${config.senderName} & ${config.recipientName}`}
                 </div>
               </div>
@@ -935,29 +952,33 @@ export function TheBigQuestionExperience({
                 sound.setThemeAtmosphere('cinema');
                 sound.toggleBackgroundMusic();
               }}
-              className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[44px] whitespace-nowrap"
+              className="px-5 py-2 rounded-full border border-[#F2D29B]/45 hover:bg-white/10 text-[#F2D29B] text-[11px] uppercase tracking-[0.18em] font-semibold cursor-pointer min-h-[40px] whitespace-nowrap"
             >
-              Toggle Music
+              Toggle Score
             </button>
           </div>
 
-          <div className="rounded-2xl bg-[#121038]/92 border border-[#C4B5FD]/35 p-6 sm:p-10 text-center space-y-4">
-            <h2 className="font-serif-romantic text-3xl sm:text-4xl font-bold text-[#F8FAFF] text-balance">
+          {/* Minimalist theatrical end-credits dedication */}
+          <div className="space-y-3.5 sm:space-y-5">
+            <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.34em] text-[#F2D29B]/85 font-semibold">
+              Fin · Starring {config.senderName} &amp; {config.recipientName}
+            </p>
+            <h2 className="font-serif-romantic text-3xl sm:text-5xl font-bold text-[#F8FAFF] text-balance leading-tight">
               {config.finaleMessageTitle}
             </h2>
-            <p className="text-sm sm:text-base text-[#C7D2FE] max-w-xl mx-auto leading-relaxed">
+            <p className="text-xs sm:text-base text-[#C7D2FE] max-w-xl mx-auto leading-relaxed">
               {config.finaleMessageBody}
             </p>
-            <blockquote className="p-4 sm:p-5 rounded-xl bg-[#0A0822]/75 border border-indigo-400/25 font-cormorant italic text-xl sm:text-2xl text-[#F2D29B]">
+            <blockquote className="py-3 sm:py-4 border-y border-[#F2D29B]/28 font-cormorant italic text-xl sm:text-2xl text-[#F2D29B] max-w-xl mx-auto">
               "{config.finalePromise}"
             </blockquote>
 
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+            <div className="pt-1 flex flex-wrap items-center justify-center gap-3">
               {shareId && (
                 <button
                   type="button"
                   onClick={handleCopyShare}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[44px]"
+                  className="inline-flex items-center gap-2 px-6 py-2.5 sm:py-3 rounded-full bg-gradient-to-r from-[#F2D29B] to-[#E9D5FF] hover:brightness-105 text-[#090822] text-xs font-bold cursor-pointer min-h-[42px]"
                 >
                   {copiedShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
                   <span>{copiedShare ? 'Link Copied' : 'Share Keepsake Link'}</span>
@@ -966,10 +987,10 @@ export function TheBigQuestionExperience({
               <button
                 type="button"
                 onClick={() => setHasEntered(false)}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-full border border-[#C4B5FD]/40 hover:bg-white/5 text-[#E0E7FF] text-xs font-semibold cursor-pointer min-h-[44px]"
+                className="inline-flex items-center gap-2 px-5 py-2.5 sm:py-3 rounded-full border border-white/25 hover:bg-white/10 text-[#E0E7FF] text-xs font-semibold cursor-pointer min-h-[42px]"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Seal &amp; Replay Envelope</span>
+                <span>Seal &amp; Replay</span>
               </button>
             </div>
             {copyError && <p className="text-xs text-rose-300 font-medium">{copyError}</p>}

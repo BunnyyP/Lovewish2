@@ -104,7 +104,7 @@ export async function uploadMediaToServer(
   source: File | Blob | string,
   fileName: string,
   mimeType?: string,
-  orderAuth?: { orderId: string; orderAccessToken: string },
+  orderAuth?: { orderId: string; orderAccessToken?: string; purpose?: 'payment_proof' },
   options?: { allowBlobFallback?: boolean }
 ): Promise<{ url: string; item?: MediaLibraryItem; provider: 'firebase' | 'server' | 'local' }> {
   // Firebase Storage is only attempted when explicitly enabled on Blaze tier

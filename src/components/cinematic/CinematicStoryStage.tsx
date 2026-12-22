@@ -602,15 +602,15 @@ export function CinematicStoryStage({
           style={{
             perspective: '1400px',
             paddingTop: embedded
-              ? '3.4rem'
-              : 'max(3.4rem, calc(env(safe-area-inset-top, 0px) + 2.9rem))',
+              ? '3.85rem'
+              : 'max(4.15rem, calc(env(safe-area-inset-top, 0px) + 3.65rem))',
             paddingBottom: embedded
               ? bottomAccessory
-                ? '6.2rem'
-                : '4.1rem'
+                ? '6.6rem'
+                : '4.5rem'
               : bottomAccessory
-                ? 'max(6.2rem, calc(env(safe-area-inset-bottom, 0px) + 5.6rem))'
-                : 'max(4.1rem, calc(env(safe-area-inset-bottom, 0px) + 3.6rem))',
+                ? 'max(6.6rem, calc(env(safe-area-inset-bottom, 0px) + 6rem))'
+                : 'max(4.7rem, calc(env(safe-area-inset-bottom, 0px) + 4.2rem))',
           }}
         >
           <AnimatePresence mode="wait" initial={false}>
@@ -652,7 +652,7 @@ export function CinematicStoryStage({
           paddingTop: embedded ? '0.5rem' : 'max(0.5rem, env(safe-area-inset-top, 0px))',
         }}
       >
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-1.5">
+        <div className="max-w-6xl mx-auto flex flex-nowrap items-center justify-between gap-1.5 min-w-0">
           {topBanner ? (
             /* Preview mode: single compact floating row merging Home / Step / Audio / Order */
             <>

@@ -306,7 +306,7 @@ function BookPageSurface({
 
   return (
     <div
-      className={`relative w-full h-full flex flex-col justify-between p-5 sm:p-7 md:p-8 overflow-hidden select-none ${
+      className={`relative w-full h-full flex flex-col justify-between p-3 sm:p-6 md:p-7 overflow-hidden select-none ${
         side === 'left' ? theme.paperAltBgClass : theme.paperBgClass
       } ${theme.inkClass}`}
       style={{
@@ -317,32 +317,32 @@ function BookPageSurface({
       {/* Subtle Paper Grain & Optional Ruled Lines */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 lovebook-paper-grain opacity-[0.045]" />
       {page.sideRole === 'letter' && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-5 lovebook-ruled-paper opacity-65" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-3.5 sm:inset-5 lovebook-ruled-paper opacity-65" />
       )}
 
       {/* Subtle Inner Ornamental Border */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-2.5 sm:inset-3.5 border rounded-sm"
+        className="pointer-events-none absolute inset-1.5 sm:inset-3 border rounded-sm"
         style={{ borderColor: theme.paperBorderColor }}
       />
 
       {/* Top Meta Row */}
-      <div className="relative z-10 flex items-center justify-between gap-2 pb-2 border-b border-black/10">
-        <span className={`text-[10px] sm:text-[11px] uppercase tracking-[0.2em] font-semibold truncate ${theme.accentTextClass}`}>
+      <div className="relative z-10 flex items-center justify-between gap-2 pb-1.5 sm:pb-2 border-b border-black/10 shrink-0">
+        <span className={`text-[9.5px] sm:text-[11px] uppercase tracking-[0.18em] font-semibold truncate ${theme.accentTextClass}`}>
           {page.chapterTag}
         </span>
         {page.dateLabel && (
-          <span className={`text-[10px] sm:text-[11px] font-medium tabular-nums-clean shrink-0 ${theme.inkMutedClass}`}>
+          <span className={`text-[9.5px] sm:text-[11px] font-medium tabular-nums-clean shrink-0 ${theme.inkMutedClass}`}>
             {page.dateLabel}
           </span>
         )}
       </div>
 
       {/* Main Page Content (Initially Blank -> Live Printed) */}
-      <div className="relative z-10 flex-1 min-h-0 py-3 flex flex-col justify-center space-y-2.5 overflow-y-auto no-scrollbar">
+      <div className="relative z-10 flex-1 min-h-0 py-2 sm:py-3 flex flex-col justify-center space-y-1.5 sm:space-y-2.5 overflow-y-auto no-scrollbar">
         {charBudget === 0 ? (
-          <div className="min-h-[160px] flex items-center justify-center">
+          <div className="min-h-[100px] sm:min-h-[160px] flex items-center justify-center">
             <span className={`text-xs italic opacity-45 ${theme.inkMutedClass}`}>
               Writing your page...
             </span>
@@ -357,7 +357,7 @@ function BookPageSurface({
                 <h3
                   className={`${
                     isHandwritingPage ? theme.scriptFontClass : theme.headingFontClass
-                  } text-xl sm:text-2xl md:text-[26px] font-bold leading-snug ${theme.inkClass}`}
+                  } text-lg sm:text-2xl md:text-[26px] font-bold leading-snug ${theme.inkClass}`}
                 >
                   {sliced.title}
                   {sliced.activeSegment === 'title' && (
@@ -366,7 +366,7 @@ function BookPageSurface({
                 </h3>
 
                 {(sliced.subtitle || sliced.activeSegment === 'subtitle') && (
-                  <p className={`text-xs sm:text-sm italic ${theme.accentTextClass}`}>
+                  <p className={`text-[11px] sm:text-sm italic ${theme.accentTextClass}`}>
                     {sliced.subtitle}
                     {sliced.activeSegment === 'subtitle' && (
                       <span className={`lovebook-ink-caret ${inkCursorColor}`} aria-hidden="true" />
@@ -383,7 +383,7 @@ function BookPageSurface({
                   showPhoto ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2 pointer-events-none'
                 }`}
               >
-                <div className="mx-auto max-w-[230px] sm:max-w-[260px] bg-white p-2 pb-3 rounded-sm shadow-[0_6px_18px_rgba(28,25,23,0.12)] border border-black/10 -rotate-[0.8deg]">
+                <div className="mx-auto max-w-[180px] sm:max-w-[245px] bg-white p-1.5 pb-2 sm:p-2 sm:pb-3 rounded-sm shadow-[0_6px_18px_rgba(28,25,23,0.12)] border border-black/10 -rotate-[0.8deg]">
                   {!imgFailed ? (
                     <img
                       loading="lazy"
@@ -392,18 +392,18 @@ function BookPageSurface({
                       alt={page.photoCaption || page.title}
                       referrerPolicy="no-referrer"
                       onError={() => setImgFailed(true)}
-                      className="w-full h-32 sm:h-36 object-cover rounded-[2px]"
+                      className="w-full h-24 sm:h-32 md:h-36 object-cover rounded-[2px]"
                     />
                   ) : (
-                    <div className="w-full h-32 sm:h-36 bg-[#FAF3EB] flex flex-col items-center justify-center gap-1.5 text-center px-3">
-                      <Heart className={`w-5 h-5 ${theme.accentTextClass}`} />
-                      <span className={`text-xs font-medium ${theme.inkMutedClass}`}>
+                    <div className="w-full h-24 sm:h-32 md:h-36 bg-[#FAF3EB] flex flex-col items-center justify-center gap-1 text-center px-2">
+                      <Heart className={`w-4 h-4 sm:w-5 sm:h-5 ${theme.accentTextClass}`} />
+                      <span className={`text-[11px] font-medium ${theme.inkMutedClass}`}>
                         {page.photoCaption || page.title}
                       </span>
                     </div>
                   )}
                   {(page.photoCaption || page.locationLabel) && (
-                    <div className="pt-1.5 flex items-center justify-between gap-2 text-[10px] text-[#574A3E]">
+                    <div className="pt-1 flex items-center justify-between gap-1.5 text-[9.5px] sm:text-[10px] text-[#574A3E]">
                       <span className="truncate font-medium italic">
                         {page.photoCaption}
                       </span>
@@ -422,7 +422,7 @@ function BookPageSurface({
             {/* Prose Body */}
             {(sliced.body || sliced.activeSegment === 'body') && (
               <p
-                className={`${theme.bodyFontClass} text-[13px] sm:text-[14.5px] leading-[1.7] whitespace-pre-line ${theme.inkClass}`}
+                className={`${theme.bodyFontClass} text-[12px] sm:text-[14px] md:text-[14.5px] leading-[1.52] sm:leading-[1.68] whitespace-pre-line ${theme.inkClass}`}
               >
                 {sliced.body}
                 {sliced.activeSegment === 'body' && (
@@ -433,18 +433,18 @@ function BookPageSurface({
 
             {/* Highlights List (Reasons / Wishes / Promises) */}
             {sliced.highlights.length > 0 && (
-              <div className="space-y-2 pt-1">
+              <div className="space-y-1.5 sm:space-y-2 pt-0.5">
                 {sliced.highlights.map((h, i) => (
                   <div
                     key={`${page.id}-hl-${i}`}
-                    className="rounded-lg bg-white/60 border border-black/8 px-3 py-2 space-y-0.5"
+                    className="rounded-lg bg-white/60 border border-black/8 px-2.5 py-1.5 sm:px-3 sm:py-2 space-y-0.5"
                   >
-                    <p className={`text-xs sm:text-[13px] font-bold flex items-center gap-1.5 ${theme.accentTextClass}`}>
+                    <p className={`text-[11.5px] sm:text-[13px] font-bold flex items-center gap-1.5 ${theme.accentTextClass}`}>
                       <Sparkles className="w-3 h-3 shrink-0" />
                       <span>{h.title}</span>
                     </p>
                     {h.text && (
-                      <p className={`text-[11.5px] sm:text-xs leading-relaxed ${theme.inkMutedClass}`}>
+                      <p className={`text-[11px] sm:text-xs leading-snug sm:leading-relaxed ${theme.inkMutedClass}`}>
                         {h.text}
                       </p>
                     )}
@@ -459,7 +459,7 @@ function BookPageSurface({
             {/* Script Quote */}
             {(sliced.quote || sliced.activeSegment === 'quote') && (
               <p
-                className={`${theme.scriptFontClass} text-lg sm:text-xl leading-snug pt-1 ${theme.accentTextClass}`}
+                className={`${theme.scriptFontClass} text-base sm:text-xl leading-snug pt-0.5 ${theme.accentTextClass}`}
               >
                 “{sliced.quote}”
                 {sliced.activeSegment === 'quote' && (
@@ -518,7 +518,7 @@ function BookPageSurface({
       </div>
 
       {/* Page Footer */}
-      <div className="relative z-10 flex items-center justify-between pt-2 border-t border-black/10 text-[10px] sm:text-[11px]">
+      <div className="relative z-10 flex items-center justify-between pt-1.5 sm:pt-2 border-t border-black/10 text-[9.5px] sm:text-[11px] shrink-0">
         <span className={`inline-flex items-center gap-1 ${theme.inkMutedClass}`}>
           {sliced.isComplete ? (
             <>
@@ -956,28 +956,33 @@ export function LivingLoveBook3D({
   return (
     <section
       id={sectionId}
-      className={`relative z-10 max-w-5xl mx-auto px-4 py-10 sm:py-14 scroll-mt-20 ${className}`}
+      className={`relative z-10 max-w-5xl mx-auto px-2.5 sm:px-4 py-1 sm:py-3 ${className}`}
     >
       <div
-        className={`relative rounded-3xl border ${theme.stageBorderClass} ${theme.stageBgClass} px-4 sm:px-8 py-9 sm:py-12 shadow-lg overflow-hidden`}
+        className={`relative rounded-2xl sm:rounded-3xl border ${theme.stageBorderClass} ${theme.stageBgClass} px-3 sm:px-7 py-3 sm:py-6 shadow-lg overflow-hidden`}
       >
         <BookAmbientParticles
           motif={theme.ambientMotif}
           enabled={!prefersReducedMotion && !isLowMemory}
         />
 
-        {/* Section Header */}
-        <div className="relative z-10 text-center space-y-1.5 sm:space-y-2 mb-3 sm:mb-8">
-          <p className={`text-[10.5px] sm:text-xs uppercase tracking-[0.22em] font-semibold ${theme.accentTextClass}`}>
+        {/* Compact Section Header */}
+        <div className="relative z-10 text-center space-y-0.5 sm:space-y-1.5 mb-2.5 sm:mb-5">
+          <p className={`text-[10px] sm:text-[11px] uppercase tracking-[0.2em] font-semibold ${theme.accentTextClass}`}>
             Interactive 3D Keepsake Edition
           </p>
-          <h2 className={`${theme.headingFontClass} text-2xl sm:text-4xl font-bold ${theme.stageHeadingClass}`}>
+          <h2 className={`${theme.headingFontClass} text-xl sm:text-3xl font-bold leading-tight ${theme.stageHeadingClass}`}>
             {compiled.coverTitle}
           </h2>
-          <p className={`text-xs sm:text-sm max-w-xl mx-auto ${theme.occasion === 'proposal' ? 'text-[#C7B9A7]' : theme.inkMutedClass}`}>
+          <p className={`hidden sm:block text-xs max-w-xl mx-auto ${theme.occasion === 'proposal' ? 'text-[#C7B9A7]' : theme.inkMutedClass}`}>
             {bookPhase === 'closed'
               ? 'Tap the embossed cover to open the book and read every page written live for you.'
               : 'Tap page edges, drag across a corner, or swipe inside the book to turn each physical page.'}
+          </p>
+          <p className={`sm:hidden text-[11px] ${theme.occasion === 'proposal' ? 'text-[#C7B9A7]' : theme.inkMutedClass}`}>
+            {bookPhase === 'closed'
+              ? 'Tap cover to open keepsake book'
+              : 'Tap or drag page edge to turn'}
           </p>
         </div>
 
@@ -998,11 +1003,11 @@ export function LivingLoveBook3D({
         >
           {/* CLOSED / OPENING / CLOSING 3D BOOK */}
           {bookPhase !== 'open' ? (
-            <div className="relative py-4 flex justify-center w-full">
+            <div className="relative py-2 sm:py-4 flex justify-center w-full">
               {/* Soft Tabletop Drop Shadow */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute bottom-1 w-[260px] sm:w-[330px] h-7 rounded-full bg-black/30 blur-xl"
+                className="pointer-events-none absolute bottom-1 w-[210px] sm:w-[310px] h-6 rounded-full bg-black/30 blur-xl"
               />
 
               <div
@@ -1016,7 +1021,7 @@ export function LivingLoveBook3D({
                     handleOpenBook();
                   }
                 }}
-                className="relative w-[min(255px,68vw)] sm:w-[345px] h-[min(335px,46dvh)] sm:h-[475px] lovebook-preserve-3d cursor-pointer group select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-r-2xl transition-transform duration-500 ease-out hover:-translate-y-1.5"
+                className="relative w-[min(228px,64vw)] sm:w-[320px] h-[min(300px,46vh)] supports-[height:100dvh]:h-[min(300px,46dvh)] sm:h-[min(430px,62dvh)] lovebook-preserve-3d cursor-pointer group select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-r-2xl transition-transform duration-500 ease-out hover:-translate-y-1.5"
                 style={{
                   transform:
                     bookPhase === 'opening'
@@ -1114,58 +1119,58 @@ export function LivingLoveBook3D({
 
                   {/* Ornate Double Filigree Frame */}
                   <div
-                    className="relative h-full p-6 sm:p-8 pl-9 sm:pl-11 flex flex-col justify-between text-center"
+                    className="relative h-full p-4 sm:p-7 pl-7 sm:pl-10 flex flex-col justify-between text-center"
                   >
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-3.5 left-8 border rounded-r-xl rounded-l-sm"
+                      className="pointer-events-none absolute inset-2.5 left-6 sm:inset-3.5 sm:left-8 border rounded-r-xl rounded-l-sm"
                       style={{ borderColor: theme.coverBorderColor }}
                     />
-                    <CoverCornerFiligree color={theme.foilColor} className="absolute top-5 left-9" />
+                    <CoverCornerFiligree color={theme.foilColor} className="absolute top-3.5 left-7 sm:top-5 sm:left-9 w-6 h-6 sm:w-8 sm:h-8" />
                     <CoverCornerFiligree
                       color={theme.foilColor}
-                      className="absolute top-5 right-5 rotate-90"
+                      className="absolute top-3.5 right-3.5 sm:top-5 sm:right-5 rotate-90 w-6 h-6 sm:w-8 sm:h-8"
                     />
                     <CoverCornerFiligree
                       color={theme.foilColor}
-                      className="absolute bottom-5 left-9 -rotate-90"
+                      className="absolute bottom-3.5 left-7 sm:bottom-5 sm:left-9 -rotate-90 w-6 h-6 sm:w-8 sm:h-8"
                     />
                     <CoverCornerFiligree
                       color={theme.foilColor}
-                      className="absolute bottom-5 right-5 rotate-180"
+                      className="absolute bottom-3.5 right-3.5 sm:bottom-5 sm:right-5 rotate-180 w-6 h-6 sm:w-8 sm:h-8"
                     />
 
                     {/* Personalized Cover Copy */}
                     <p
-                      className={`relative z-10 text-[10px] sm:text-[11px] uppercase tracking-[0.26em] font-semibold pt-2 ${theme.foilTextClass}`}
+                      className={`relative z-10 text-[9px] sm:text-[11px] uppercase tracking-[0.22em] font-semibold pt-1.5 ${theme.foilTextClass}`}
                     >
                       {compiled.coverEdition}
                     </p>
 
-                    <div className="relative z-10 space-y-3 my-auto">
+                    <div className="relative z-10 space-y-2 sm:space-y-2.5 my-auto px-1">
                       <h3
-                        className={`${theme.headingFontClass} text-2xl sm:text-3xl font-bold leading-tight ${theme.coverTextClass}`}
+                        className={`${theme.headingFontClass} text-xl sm:text-3xl font-bold leading-tight ${theme.coverTextClass}`}
                       >
                         {compiled.coverTitle}
                       </h3>
 
                       <div
-                        className="w-16 h-px mx-auto opacity-75"
+                        className="w-12 sm:w-16 h-px mx-auto opacity-75"
                         style={{ backgroundColor: theme.foilColor }}
                       />
 
-                      <p className={`${theme.scriptFontClass} text-xl sm:text-2xl ${theme.coverSubTextClass}`}>
+                      <p className={`${theme.scriptFontClass} text-lg sm:text-2xl ${theme.coverSubTextClass}`}>
                         {compiled.coverSubtitle}
                       </p>
 
-                      <p className={`text-xs font-medium opacity-85 ${theme.coverSubTextClass}`}>
+                      <p className={`text-[11px] sm:text-xs font-medium opacity-85 ${theme.coverSubTextClass}`}>
                         {compiled.coverAuthor}
                       </p>
                     </div>
 
-                    <div className="relative z-10 pb-2">
+                    <div className="relative z-10 pb-1">
                       <span
-                        className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-xs font-bold shadow-md transition-transform group-hover:scale-105 ${theme.ctaBgClass} ${theme.ctaTextClass}`}
+                        className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-full text-[11px] sm:text-xs font-bold shadow-md transition-transform group-hover:scale-105 ${theme.ctaBgClass} ${theme.ctaTextClass}`}
                       >
                         <BookOpen className="w-3.5 h-3.5 shrink-0" />
                         <span className="whitespace-nowrap">{compiled.coverPrompt}</span>
@@ -1177,7 +1182,7 @@ export function LivingLoveBook3D({
             </div>
           ) : (
             /* OPEN 3D LIVING LOVE BOOK */
-            <div className="w-full space-y-6">
+            <div className="w-full space-y-2.5 sm:space-y-4">
               <div
                 ref={bookStageRef}
                 onPointerDown={handleStagePointerDown}
@@ -1186,8 +1191,8 @@ export function LivingLoveBook3D({
                 onPointerCancel={finishPointerInteraction}
                 className={`relative mx-auto lovebook-preserve-3d touch-pan-y select-none ${
                   isMobileSingle
-                    ? 'w-full max-w-[390px] min-h-[470px] h-[510px]'
-                    : 'w-full max-w-[880px] min-h-[490px] h-[535px]'
+                    ? 'w-full max-w-[360px] h-[min(395px,56vh)] supports-[height:100dvh]:h-[min(395px,56dvh)]'
+                    : 'w-full max-w-[860px] h-[min(490px,64vh)] supports-[height:100dvh]:h-[min(490px,64dvh)]'
                 }`}
               >
                 {/* Hardcover Outer Board Rim Underneath Open Pages */}
@@ -1478,31 +1483,45 @@ export function LivingLoveBook3D({
                 )}
               </div>
 
-              {/* INTERNAL BOOK PAGE CONTROLS BAR */}
-              <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 pt-1" role="group" aria-label="Book page controls">
+              {/* SLIM BOOK-PAGE TURN STRIP (non-redundant with global scene dock) */}
+              <div
+                className="flex flex-nowrap items-center justify-center gap-1.5 sm:gap-2.5 pt-0.5"
+                role="group"
+                aria-label="Book page controls"
+              >
                 <button
                   type="button"
                   disabled={!hasPrev || Boolean(turnAnim)}
                   onClick={() => triggerStepTurn(-1)}
-                  className={`inline-flex items-center gap-1 px-3 sm:px-4 h-9 sm:h-10 rounded-lg border text-xs font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  aria-label="Flip to previous book page"
+                  className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-3.5 h-8 sm:h-9 min-w-[34px] rounded-full border text-xs font-semibold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 ${
                     theme.occasion === 'proposal'
                       ? 'bg-[#121933] border-[#F2D29B]/35 text-[#FAF6F0] hover:bg-[#1C254B]'
-                      : 'bg-white border-black/15 text-stone-800 hover:bg-stone-50'
+                      : 'bg-white/90 border-black/12 text-stone-800 hover:bg-white'
                   }`}
                 >
                   <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
-                  <span className="whitespace-nowrap sm:hidden">Prev Page</span>
-                  <span className="whitespace-nowrap hidden sm:inline">Previous Page</span>
+                  <span className="whitespace-nowrap hidden sm:inline">Prev Page</span>
                 </button>
+
+                <span
+                  className={`px-2 text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                    theme.occasion === 'proposal' ? 'text-[#DDD1EC]' : theme.inkMutedClass
+                  }`}
+                >
+                  {isMobileSingle ? `Page ${safeStep + 1} / ${pages.length}` : `Spread ${safeStep + 1} / ${totalSteps}`}
+                </span>
 
                 {isPrintPending && (
                   <button
                     type="button"
                     onClick={handleSkipAnimation}
-                    className={`inline-flex items-center gap-1 px-3 sm:px-4 h-9 sm:h-10 rounded-lg text-xs font-semibold transition cursor-pointer shadow-sm ${theme.ctaBgClass} ${theme.ctaTextClass}`}
+                    aria-label="Finish writing page immediately"
+                    title="Skip typing animation"
+                    className={`inline-flex items-center justify-center gap-1 px-2.5 h-8 sm:h-9 rounded-full text-[11px] font-semibold transition cursor-pointer shadow-xs shrink-0 ${theme.ctaBgClass} ${theme.ctaTextClass}`}
                   >
-                    <FastForward className="w-3.5 h-3.5 shrink-0" />
-                    <span className="whitespace-nowrap">Skip Animation</span>
+                    <FastForward className="w-3 h-3 shrink-0" />
+                    <span className="whitespace-nowrap">Skip</span>
                   </button>
                 )}
 
@@ -1510,27 +1529,30 @@ export function LivingLoveBook3D({
                   type="button"
                   disabled={!hasNext || Boolean(turnAnim)}
                   onClick={() => triggerStepTurn(1)}
-                  className={`inline-flex items-center gap-1 px-3 sm:px-4 h-9 sm:h-10 rounded-lg border text-xs font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  aria-label="Flip to next book page"
+                  className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-3.5 h-8 sm:h-9 min-w-[34px] rounded-full border text-xs font-semibold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0 ${
                     theme.occasion === 'proposal'
                       ? 'bg-[#121933] border-[#F2D29B]/35 text-[#FAF6F0] hover:bg-[#1C254B]'
-                      : 'bg-white border-black/15 text-stone-800 hover:bg-stone-50'
+                      : 'bg-white/90 border-black/12 text-stone-800 hover:bg-white'
                   }`}
                 >
-                  <span className="whitespace-nowrap">Next Page</span>
+                  <span className="whitespace-nowrap hidden sm:inline">Next Page</span>
                   <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                 </button>
 
                 <button
                   type="button"
                   onClick={handleCloseBook}
-                  className={`inline-flex items-center gap-1 px-3 h-9 sm:h-10 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                  aria-label="Close book"
+                  title="Close book"
+                  className={`inline-flex items-center justify-center gap-1 px-2.5 h-8 sm:h-9 min-w-[34px] rounded-full border text-[11px] font-semibold transition cursor-pointer shrink-0 ${
                     theme.occasion === 'proposal'
                       ? 'bg-transparent border-white/20 text-[#DDD1EC] hover:bg-white/10'
-                      : 'bg-white/75 border-black/15 text-stone-700 hover:bg-white'
+                      : 'bg-white/75 border-black/12 text-stone-700 hover:bg-white'
                   }`}
                 >
                   <X className="w-3.5 h-3.5 shrink-0" />
-                  <span className="whitespace-nowrap">Close Book</span>
+                  <span className="whitespace-nowrap hidden sm:inline">Close</span>
                 </button>
               </div>
             </div>

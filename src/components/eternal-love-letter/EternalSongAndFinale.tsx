@@ -59,22 +59,22 @@ export function EternalSongSection({ config, audio }: EternalSongSectionProps) {
   const artwork = exp.songArtworkUrl?.trim();
 
   return (
-    <section id="ell-song" className="py-12 sm:py-16 px-4 scroll-mt-24">
+    <section id="ell-song" className="py-2 sm:py-5 px-3 sm:px-4">
       <div className="max-w-3xl mx-auto">
-        <div className="text-center mb-8 space-y-2">
-          <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.25em] font-semibold text-[#881337]">
+        <div className="text-center mb-4 sm:mb-6 space-y-1">
+          <div className="inline-flex items-center gap-2 text-[10.5px] sm:text-[11px] uppercase tracking-[0.24em] font-semibold text-[#881337]">
             <Music className="w-3.5 h-3.5 text-[#B45309]" />
-            <span>Our Song • Soundtrack Of Us</span>
+            <span>Our Song · Soundtrack Of Us</span>
           </div>
-          <h2 className="font-cormorant text-3xl sm:text-4xl font-bold text-[#3E0D1D]">
+          <h2 className="font-cormorant text-2xl sm:text-4xl font-bold text-[#3E0D1D]">
             Press Play &amp; Read Along
           </h2>
         </div>
 
-        <div className="rounded-3xl bg-[#FFFDF9] border border-[#DFC9A6] shadow-[0_22px_55px_rgba(74,14,34,0.12)] p-6 sm:p-9 grid grid-cols-1 sm:grid-cols-12 gap-6 items-center">
+        <div className="rounded-2xl bg-[#FFFDF9] border border-[#DFC9A6] shadow-[0_22px_55px_rgba(74,14,34,0.12)] p-4 sm:p-8 grid grid-cols-1 sm:grid-cols-12 gap-4 sm:gap-6 items-center">
           {/* Spinning Vinyl Record & Artwork Sleeve */}
           <div className="sm:col-span-5 flex items-center justify-center">
-            <div className="relative w-44 h-44 sm:w-48 sm:h-48 flex items-center justify-center">
+            <div className="relative w-32 h-32 sm:w-44 sm:h-44 flex items-center justify-center">
               <div
                 className={`w-full h-full rounded-full bg-gradient-to-br from-[#2B0812] via-[#17040A] to-[#3B0D1B] border-4 border-[#DFC9A6] shadow-xl flex items-center justify-center ${
                   audio.isPlaying ? 'animate-[spin_8s_linear_infinite]' : ''
@@ -291,26 +291,26 @@ export function EternalFinaleSection({ config, onReplayEnvelope }: EternalFinale
   };
 
   return (
-    <section id="ell-finale" className="py-14 sm:py-20 px-4 scroll-mt-24">
+    <section id="ell-finale" className="py-2 sm:py-5 px-3 sm:px-4">
       <div className="max-w-3xl mx-auto">
         <motion.div
-          initial={{ opacity: 0, y: 24 }}
+          initial={{ opacity: 0, y: 18 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.7 }}
-          className="relative rounded-3xl bg-gradient-to-b from-[#4A0E22] via-[#3E0D1D] to-[#2C0813] border border-[#D4AF37]/50 shadow-[0_28px_70px_rgba(44,8,19,0.32)] p-8 sm:p-12 text-center text-[#FFFDF9] space-y-6 overflow-hidden"
+          transition={{ duration: 0.6 }}
+          className="relative rounded-none sm:rounded-sm bg-gradient-to-b from-[#4A0E22] via-[#3E0D1D] to-[#2C0813] border border-[#D4AF37]/55 shadow-[0_28px_70px_rgba(44,8,19,0.32)] p-6 sm:p-11 text-center text-[#FFFDF9] space-y-4 sm:space-y-5 overflow-hidden"
         >
-          <div className="pointer-events-none absolute inset-3 sm:inset-4 rounded-2xl border border-[#D4AF37]/30" />
+          <div className="pointer-events-none absolute inset-2 sm:inset-3.5 border border-[#D4AF37]/35" />
 
-          <div className="relative z-10 w-14 h-14 rounded-full bg-[#881337] border border-[#D4AF37]/60 flex items-center justify-center mx-auto shadow-md">
-            <Heart className="w-6 h-6 fill-[#FDE68A] text-[#FDE68A]" />
+          <div className="relative z-10 w-11 h-11 sm:w-14 sm:h-14 rounded-full bg-[#881337] border border-[#D4AF37]/65 flex items-center justify-center mx-auto shadow-md">
+            <Heart className="w-5 h-5 sm:w-6 sm:h-6 fill-[#FDE68A] text-[#FDE68A]" />
           </div>
 
-          <div className="relative z-10 space-y-3">
-            <p className="text-[11px] uppercase tracking-[0.26em] text-[#FDE68A] font-semibold">
-              With All My Heart
+          <div className="relative z-10 space-y-1.5">
+            <p className="text-[10.5px] sm:text-[11px] uppercase tracking-[0.28em] text-[#FDE68A] font-semibold">
+              With All My Heart · Epilogue
             </p>
-            <h2 className="font-cormorant text-3xl sm:text-4xl font-bold text-[#FFFDF9]">
+            <h2 className="font-cormorant text-2xl sm:text-4xl font-bold text-[#FFFDF9]">
               {config.finaleMessageTitle || `Forever Yours, ${config.recipientName}`}
             </h2>
           </div>

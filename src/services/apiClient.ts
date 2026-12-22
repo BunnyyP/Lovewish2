@@ -65,7 +65,7 @@ const REQUEST_TIMEOUT_MS = 20_000;
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
-  tokenType: 'customer' | 'admin' | 'none' = 'none'
+  tokenType: 'customer' | 'admin' | 'customer_or_admin' | 'none' = 'none'
 ): Promise<T> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new ApiError(
@@ -86,6 +86,8 @@ async function apiRequest<T>(
       ? getAdminToken()
       : tokenType === 'customer'
       ? getCustomerToken()
+      : tokenType === 'customer_or_admin'
+      ? getCustomerToken() || getAdminToken()
       : null;
 
   if (token) {
@@ -206,18 +208,24 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getOrderForPayment: (orderId: string, accessToken?: string) =>
-    apiRequest<{
+  getOrderForPayment: (orderId: string, accessToken?: string) => {
+    const query = accessToken ? `?token=${encodeURIComponent(accessToken)}` : '';
+    return apiRequest<{
       success: boolean;
       order: OrderRecord;
       payment: PaymentRecord;
       settings: PlatformSettings;
-    }>(`/api/public/orders/${encodeURIComponent(orderId)}?token=${encodeURIComponent(accessToken || '')}`),
+    }>(
+      `/api/public/orders/${encodeURIComponent(orderId)}${query}`,
+      {},
+      'customer_or_admin'
+    );
+  },
 
   submitPaymentProof: (
     orderId: string,
     payload: {
-      accessToken: string;
+      accessToken?: string;
       utrNumber?: string;
       screenshotUrl?: string;
     }
@@ -226,10 +234,14 @@ export const api = {
       success: boolean;
       order: OrderRecord;
       payment: PaymentRecord;
-    }>(`/api/public/orders/${encodeURIComponent(orderId)}/payment-proof`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    }>(
+      `/api/public/orders/${encodeURIComponent(orderId)}/payment-proof`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      'customer_or_admin'
+    ),
 
   getPublicSurprise: (shareId: string, unlockToken?: string | null) =>
     apiRequest<{

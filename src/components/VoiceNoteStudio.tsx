@@ -93,8 +93,8 @@ export function VinylVoiceNotePlayer({
   if (!voiceUrl) {
     if (readOnlyRecipient) return null;
     return (
-      <section id="voice-note" className="py-12 px-4 max-w-3xl mx-auto">
-        <div className={`${themeStyles.cardBg} border ${themeStyles.cardBorder} ${themeStyles.cardRadiusClass} p-6 sm:p-8 text-center space-y-3`}>
+      <section id="voice-note" className="py-2 sm:py-5 px-3 sm:px-4 max-w-3xl mx-auto">
+        <div className={`${themeStyles.cardBg} border ${themeStyles.cardBorder} ${themeStyles.cardRadiusClass} p-5 sm:p-8 text-center space-y-2.5 sm:space-y-3`}>
           <div className="w-12 h-12 rounded-full bg-rose-500/15 text-rose-500 flex items-center justify-center mx-auto">
             <Mic className="w-6 h-6" />
           </div>
@@ -120,15 +120,15 @@ export function VinylVoiceNotePlayer({
   }
 
   return (
-    <section id="voice-note" className="py-12 px-4 max-w-3xl mx-auto">
+    <section id="voice-note" className="py-2 sm:py-5 px-3 sm:px-4 max-w-3xl mx-auto">
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true }}
-        className={`${themeStyles.cardBg} border ${themeStyles.cardBorder} ${themeStyles.cardRadiusClass} p-6 sm:p-8 flex flex-col sm:flex-row items-center gap-6`}
+        className={`${themeStyles.cardBg} border ${themeStyles.cardBorder} ${themeStyles.cardRadiusClass} p-4 sm:p-8 flex flex-col sm:flex-row items-center gap-4 sm:gap-6`}
       >
         {/* Spinning Vinyl Platter */}
-        <div className="relative w-32 h-32 shrink-0 flex items-center justify-center">
+        <div className="relative w-24 h-24 sm:w-32 sm:h-32 shrink-0 flex items-center justify-center">
           <div
             className={`w-full h-full rounded-full bg-[radial-gradient(circle,_#3f3f46_0%,_#18181b_30%,_#09090b_70%,_#18181b_100%)] border-4 border-amber-400/40 shadow-2xl flex items-center justify-center ${
               isPlaying ? 'animate-[spin_5s_linear_infinite]' : ''

@@ -10,7 +10,6 @@ import {
   Heart,
   Camera,
   Ticket,
-  Calendar,
   Share2,
   Check,
   ArrowDown,
@@ -2526,21 +2525,41 @@ export function CelebrationBirthdayExperience({
       musicAtmosphere: 'lullaby',
       render: () => (
         <SceneTransitionStage mode="zoom-reveal">
-          <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 text-center space-y-4 sm:space-y-5">
-            {/* Festive floating confetti bunting accents */}
-            <div aria-hidden="true" className="flex items-center justify-center gap-3 text-xs opacity-80">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#FF2E63] shadow-sm" />
-              <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B] shadow-sm" />
-              <span className="w-2.5 h-2.5 rounded-full bg-[#EC4899] shadow-sm" />
-              <span className="w-2.5 h-2.5 rounded-full bg-[#F97316] shadow-sm" />
+          <section className="relative z-10 max-w-4xl mx-auto px-4 py-1 text-center space-y-3 sm:space-y-4">
+            {/* Festive SVG Party Bunting Garland */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 360 34"
+              className="w-full max-w-md mx-auto h-7 sm:h-9 overflow-visible"
+            >
+              <path d="M0 4 Q180 28 360 4" fill="none" stroke="#BE123C" strokeWidth="1.4" strokeOpacity="0.45" />
+              {[
+                { x: 24, y: 9, c: '#FF2E63' },
+                { x: 64, y: 14, c: '#F59E0B' },
+                { x: 108, y: 17, c: '#EC4899' },
+                { x: 156, y: 19, c: '#F97316' },
+                { x: 204, y: 19, c: '#FB7185' },
+                { x: 252, y: 17, c: '#FBBF24' },
+                { x: 296, y: 14, c: '#E11D48' },
+                { x: 336, y: 9, c: '#F97316' },
+              ].map((flag, i) => (
+                <polygon
+                  key={i}
+                  points={`${flag.x - 12},${flag.y - 3} ${flag.x + 12},${flag.y - 3} ${flag.x},${flag.y + 18}`}
+                  fill={flag.c}
+                  fillOpacity="0.88"
+                />
+              ))}
+            </svg>
+
+            <div className="inline-flex items-center gap-2 -rotate-1 px-3 py-1 rounded-sm bg-[#FCD34D] text-[#3D0A24] text-[10.5px] sm:text-xs font-extrabold uppercase tracking-[0.14em] shadow-sm">
+              <span>{exp.birthdayAgeOrMilestone || 'Birthday Bash'}</span>
+              <span>·</span>
+              <span>{config.birthdayDate}</span>
             </div>
 
-            <p className="font-serif-romantic italic text-sm sm:text-base tracking-wide text-[#C2410C]">
-              {exp.birthdayAgeOrMilestone || 'Another Radiant Year'} · {config.birthdayDate}
-            </p>
-
             <h2
-              className="text-3xl sm:text-6xl font-black text-[#3D0A24] leading-[1.06] text-balance"
+              className="text-3xl sm:text-6xl font-black text-[#3D0A24] leading-[1.03] text-balance"
               style={{ fontFamily: '"Fraunces", Georgia, serif' }}
             >
               {(config.occasionHeadlinePrefix || 'Happy Birthday,').replace(/,+$/, '')}{' '}
@@ -2551,42 +2570,39 @@ export function CelebrationBirthdayExperience({
               />
             </h2>
 
-            <p className="text-sm sm:text-lg text-[#7C2D12] max-w-xl mx-auto leading-relaxed">
+            <p className="text-xs sm:text-base text-[#7C2D12] max-w-lg mx-auto leading-snug sm:leading-relaxed">
               {config.occasionSubheadline ||
                 'Today the world celebrates the light, warmth, and joy you bring into every room.'}
             </p>
 
-            <div className="max-w-lg mx-auto rounded-3xl bg-[#FFFDF9]/92 backdrop-blur-sm border border-[#F97316]/25 shadow-[0_18px_45px_rgba(249,115,22,0.12)] p-4 sm:p-6 space-y-3">
-              <div className="flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#C2410C]">
-                <Calendar className="w-3.5 h-3.5" />
-                <span>
-                  {countdown.arrived ? 'Celebration Day Is Here!' : 'Birthday Celebration Countdown'}
-                </span>
+            {/* Festival Ticket Countdown Strip (no generic boxed white card) */}
+            <div className="relative max-w-md mx-auto rounded-lg bg-[#3D0A24] text-[#FFF8F0] px-3 sm:px-5 py-3 sm:py-4 border-2 border-dashed border-[#FCD34D]/65 shadow-[0_16px_38px_rgba(61,10,36,0.28)]">
+              <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#FCD34D] mb-2">
+                {countdown.arrived ? 'Party Time Is Officially Here!' : 'Countdown To Confetti'}
               </div>
-              <div className="grid grid-cols-4 gap-2 sm:gap-3">
+              <div className="grid grid-cols-4 divide-x divide-white/15">
                 {[
                   { label: 'Days', value: countdown.days },
-                  { label: 'Hours', value: countdown.hours },
-                  { label: 'Minutes', value: countdown.mins },
-                  { label: 'Seconds', value: countdown.secs },
+                  { label: 'Hrs', value: countdown.hours },
+                  { label: 'Min', value: countdown.mins },
+                  { label: 'Sec', value: countdown.secs },
                 ].map((cell) => (
-                  <div
-                    key={cell.label}
-                    className="rounded-2xl bg-gradient-to-b from-[#FFF3E0] to-[#FFE2EB] p-2.5 sm:p-3.5 border border-[#F97316]/20"
-                  >
+                  <div key={cell.label} className="px-1">
                     <div
-                      className="text-xl sm:text-3xl font-bold text-[#BE185D] tabular-nums"
+                      className="text-xl sm:text-3xl font-black text-[#FFCF6A] tabular-nums leading-none"
                       style={{ fontFamily: '"Fraunces", Georgia, serif' }}
                     >
                       {String(cell.value).padStart(2, '0')}
                     </div>
-                    <div className="text-[10px] sm:text-[11px] text-[#9A3412] font-semibold">{cell.label}</div>
+                    <div className="text-[9.5px] sm:text-[10.5px] text-[#FFE8DF]/80 uppercase tracking-wider mt-1 font-semibold">
+                      {cell.label}
+                    </div>
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="pt-1 flex items-center justify-center gap-2.5">
+            <div className="pt-0.5 flex items-center justify-center">
               <button
                 type="button"
                 onClick={() => {
@@ -2594,7 +2610,7 @@ export function CelebrationBirthdayExperience({
                   sound.playCelebrationPop();
                   fireFireworks();
                 }}
-                className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] hover:brightness-105 text-white text-xs sm:text-sm font-semibold shadow-[0_8px_22px_rgba(225,29,72,0.28)] cursor-pointer min-h-[44px] active:scale-95 transition-transform"
+                className="px-6 py-2.5 rounded-full bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] hover:brightness-105 text-white text-xs sm:text-sm font-bold shadow-[0_10px_26px_rgba(225,29,72,0.34)] cursor-pointer min-h-[42px] active:scale-95 transition-transform"
               >
                 Launch Fireworks
               </button>
@@ -2612,22 +2628,22 @@ export function CelebrationBirthdayExperience({
       title: 'Make A Wish & Cake',
       musicAtmosphere: 'acoustic',
       render: () => (
-        <section className="relative z-10 max-w-4xl mx-auto px-4 py-1">
-          <div className="rounded-3xl bg-[#FFFDF9]/95 border border-[#F97316]/25 shadow-[0_20px_50px_rgba(225,29,72,0.12)] p-4 sm:p-7 text-center space-y-4">
-            <div className="space-y-1">
-              <p className="font-serif-romantic italic text-base text-[#C2410C]">
-                Make a Birthday Wish
-              </p>
-              <h3
-                className="text-2xl sm:text-4xl font-bold text-[#3D0A24]"
-                style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-              >
-                Light &amp; Blow Out Your Cake Candles
-              </h3>
-              <p className="text-xs sm:text-sm text-[#7C2D12]">
-                Tap individual candles, press Blow All, or use your microphone to extinguish the flames.
-              </p>
-            </div>
+        <section className="relative z-10 max-w-4xl mx-auto px-4 py-1 text-center space-y-3 sm:space-y-4">
+          <div className="space-y-0.5 sm:space-y-1">
+            <p className="text-[11px] uppercase tracking-[0.2em] font-bold text-[#C2410C]">
+              Make A Birthday Wish
+            </p>
+            <h3
+              className="text-2xl sm:text-4xl font-black text-[#3D0A24]"
+              style={{ fontFamily: '"Fraunces", Georgia, serif' }}
+            >
+              Blow Out Your Cake Candles
+            </h3>
+            <p className="hidden sm:block text-xs sm:text-sm text-[#7C2D12]">
+              Tap individual candles, press Blow All, or use your microphone to extinguish the flames.
+            </p>
+          </div>
+          <div className="space-y-3 sm:space-y-4">
 
             <div className="flex flex-wrap items-center justify-center gap-2" data-story-no-swipe="true">
               {CAKE_FLAVORS.map((f) => (
@@ -2784,73 +2800,72 @@ export function CelebrationBirthdayExperience({
       title: 'Wish Balloons',
       musicAtmosphere: 'lullaby',
       render: () => (
-        <section className="relative z-10 max-w-5xl mx-auto px-4 py-1 text-center space-y-4">
+        <section className="relative z-10 max-w-5xl mx-auto px-3 sm:px-4 py-1 text-center space-y-2.5 sm:space-y-4">
           <div>
-            <p className="font-serif-romantic italic text-sm sm:text-base text-[#A80F43]">
+            <p className="text-[11px] uppercase tracking-[0.2em] font-bold text-[#A80F43]">
               Tap To Pop Each Wish
             </p>
             <h3
-              className="text-2xl sm:text-4xl font-bold text-[#3A1422]"
+              className="text-2xl sm:text-4xl font-black text-[#3A1422]"
               style={{ fontFamily: '"Fraunces", Georgia, serif' }}
             >
-              Floating Birthday Wish Balloons
+              Floating Wish Balloons
             </h3>
-            <p className="text-xs sm:text-sm text-[#7A4A55] mt-0.5 tabular-nums">
-              {poppedBalloons.length} of {balloonMessages.length} wishes popped
+            <p className="text-[11px] sm:text-xs text-[#7A4A55] tabular-nums font-medium">
+              {poppedBalloons.length} of {balloonMessages.length} popped
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4" data-story-no-swipe="true">
+          {/* Open-air floating balloon sky (zero boxy white card wrappers) */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-2 gap-y-2 sm:gap-4" data-story-no-swipe="true">
             {balloonMessages.map((msg, idx) => {
               const popped = poppedBalloons.includes(idx);
               const grad = BALLOON_PALETTES[idx % BALLOON_PALETTES.length];
               return (
                 <div
                   key={idx}
-                  className="rounded-3xl bg-[#FFFCF9]/72 backdrop-blur-xs border border-[#D4235C]/15 p-3 sm:p-5 flex flex-col items-center justify-center min-h-[136px] sm:min-h-[172px] shadow-[0_12px_28px_rgba(225,29,72,0.08)]"
+                  className={`flex flex-col items-center justify-center min-h-[112px] sm:min-h-[158px] transition-all ${
+                    popped ? 'rounded-2xl bg-[#FFFDF9]/85 backdrop-blur-xs border border-[#F97316]/25 p-2.5 shadow-sm' : 'p-1'
+                  }`}
                 >
                   {!popped ? (
                     <motion.button
                       type="button"
                       onClick={() => popBalloon(idx)}
-                      animate={{ y: [0, -7 - (idx % 3) * 2, 0] }}
+                      animate={{ y: [0, -6 - (idx % 3) * 2, 0] }}
                       transition={{
-                        duration: 3.1 + (idx % 3) * 0.6,
+                        duration: 3 + (idx % 3) * 0.55,
                         repeat: Infinity,
                         ease: 'easeInOut',
                         delay: idx * 0.25,
                       }}
                       whileTap={{ scale: 0.9 }}
-                      className="flex flex-col items-center gap-0.5 cursor-pointer group focus-visible:outline-none"
+                      className="flex flex-col items-center cursor-pointer group focus-visible:outline-none"
                     >
-                      {/* 3D glossy balloon oval with specular shine */}
                       <div
-                        className={`relative w-[62px] h-[74px] sm:w-[74px] sm:h-[88px] rounded-[50%_50%_46%_46%] bg-gradient-to-br ${grad} border shadow-[inset_-8px_-10px_18px_rgba(0,0,0,0.18),0_14px_24px_rgba(168,15,67,0.22)] flex items-center justify-center text-white font-bold text-base sm:text-lg group-hover:scale-105 transition-transform`}
+                        className={`relative w-[60px] h-[72px] sm:w-[78px] sm:h-[94px] rounded-[50%_50%_46%_46%] bg-gradient-to-br ${grad} border border-white/40 shadow-[inset_-8px_-10px_18px_rgba(0,0,0,0.18),0_14px_26px_rgba(168,15,67,0.24)] flex items-center justify-center text-white font-black text-base sm:text-lg group-hover:scale-105 transition-transform`}
                         style={{ fontFamily: '"Fraunces", Georgia, serif' }}
                       >
                         <span
                           aria-hidden="true"
-                          className="absolute top-2.5 left-3 w-3.5 h-6 rounded-full bg-white/45 blur-[1px] -rotate-24"
+                          className="absolute top-2 left-2.5 w-3 h-5 rounded-full bg-white/45 blur-[1px] -rotate-24"
                         />
                         <span className="relative z-10">#{idx + 1}</span>
                       </div>
-                      {/* Balloon knot */}
                       <span className="w-2.5 h-1.5 rounded-b-sm bg-[#BE123C]/80 -mt-0.5" />
-                      {/* Gentle curved string */}
-                      <svg width="16" height="20" viewBox="0 0 16 20" fill="none" aria-hidden="true" className="opacity-55">
-                        <path d="M8 0 Q12 6 8 12 T8 20" stroke="#9F1239" strokeWidth="1.2" strokeLinecap="round" />
+                      <svg width="16" height="18" viewBox="0 0 16 18" fill="none" aria-hidden="true" className="opacity-55">
+                        <path d="M8 0 Q12 5 8 10 T8 18" stroke="#9F1239" strokeWidth="1.2" strokeLinecap="round" />
                       </svg>
-                      <span className="text-[11px] font-semibold text-[#A80F43]">Pop wish</span>
                     </motion.button>
                   ) : (
                     <motion.div
                       initial={{ scale: 0.8, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
                       transition={{ type: 'spring', stiffness: 320, damping: 20 }}
-                      className="space-y-1.5 text-center px-1"
+                      className="space-y-1 text-center px-1"
                     >
-                      <Sparkles className="w-4 h-4 text-[#E8A23D] mx-auto" />
-                      <p className="font-handwriting text-lg sm:text-2xl text-[#3A1422] font-bold leading-snug">
+                      <Sparkles className="w-3.5 h-3.5 text-[#E8A23D] mx-auto" />
+                      <p className="font-handwriting text-base sm:text-xl text-[#3A1422] font-bold leading-snug">
                         “{msg}”
                       </p>
                     </motion.div>
@@ -2954,8 +2969,8 @@ export function CelebrationBirthdayExperience({
       label: 'Letter',
       title: 'Personalised Birthday Letter',
       render: () => (
-        <section className="relative z-10 max-w-3xl mx-auto px-4 py-2">
-          <div className="rounded-3xl bg-[#FFFCF9] border border-[#D4235C]/20 shadow-lg p-5 sm:p-9 space-y-4">
+        <section className="relative z-10 max-w-3xl mx-auto px-3 sm:px-4 py-1">
+          <div className="rounded-2xl bg-[#FFFCF9] border border-[#D4235C]/20 shadow-lg p-4 sm:p-8 space-y-3 sm:space-y-4">
             <div className="space-y-1">
               <p className="font-serif-romantic italic text-base text-[#A80F43]">
                 Personalised Birthday Letter
@@ -3247,13 +3262,20 @@ export function CelebrationBirthdayExperience({
       label: 'Finale',
       title: 'Grand Finale Celebration',
       render: () => (
-        <section className="relative z-10 max-w-3xl mx-auto px-4 py-2 text-center">
-          <div className="rounded-3xl bg-gradient-to-br from-[#9D174D] via-[#E11D48] to-[#F97316] text-[#FFF8F0] p-6 sm:p-11 shadow-2xl space-y-5 border border-[#FCD34D]/45">
-            <p className="font-serif-romantic italic text-base tracking-wide text-[#FDE68A]">
-              Finale Celebration
+        <section className="relative z-10 max-w-3xl mx-auto px-3 sm:px-4 py-1 text-center">
+          <div className="relative rounded-2xl bg-gradient-to-br from-[#9D174D] via-[#E11D48] to-[#F97316] text-[#FFF8F0] p-5 sm:p-10 shadow-2xl space-y-3.5 sm:space-y-5 border-2 border-dashed border-[#FCD34D]/70 overflow-hidden">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-20 left-1/2 -translate-x-1/2 w-[380px] h-[380px] rounded-full opacity-25"
+              style={{
+                background: 'repeating-conic-gradient(from 0deg, #FCD34D 0deg 10deg, transparent 10deg 26deg)',
+              }}
+            />
+            <p className="relative z-10 text-[11px] uppercase tracking-[0.26em] font-extrabold text-[#FDE68A]">
+              Grand Finale Celebration
             </p>
             <h3
-              className="text-3xl sm:text-5xl font-bold text-balance"
+              className="relative z-10 text-2xl sm:text-5xl font-black text-balance"
               style={{ fontFamily: '"Fraunces", Georgia, serif' }}
             >
               {config.finaleMessageTitle}

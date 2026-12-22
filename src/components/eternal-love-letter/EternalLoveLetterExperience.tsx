@@ -317,19 +317,38 @@ export function EternalLoveLetterExperience({
         musicAtmosphere: 'harp',
         render: () => (
           <SceneTransitionStage mode="petal-veil">
-            <div className="pt-1 pb-2 px-4 text-center space-y-1 max-w-3xl mx-auto">
-              <p className="text-[11px] uppercase tracking-[0.26em] text-[#881337] font-semibold">
-                {config.occasionBadge || 'Eternal Love Letter'}
-              </p>
-              <h1 className="font-cormorant text-3xl sm:text-5xl font-bold text-[#3E0D1D] leading-tight">
-                Dearest{' '}
-                <AnimatedRecipientName
-                  name={config.recipientName}
-                  styleMode={config.experience?.cinematicTypographyStyle || 'calligraphy'}
-                  tone="burgundy-gold"
-                  className="italic"
-                />
-              </h1>
+            <div className="pt-0.5 pb-1.5 px-4 max-w-4xl mx-auto">
+              <div className="flex items-end justify-between gap-3 border-b border-[#C9A66B]/55 pb-2">
+                <div className="text-left min-w-0">
+                  <p className="text-[10px] uppercase tracking-[0.26em] text-[#881337] font-semibold">
+                    {config.occasionBadge || 'Issue No. I · Eternal Love Letter'}
+                  </p>
+                  <h1 className="font-cormorant text-2xl sm:text-5xl font-bold text-[#3E0D1D] leading-tight">
+                    Dearest{' '}
+                    <AnimatedRecipientName
+                      name={config.recipientName}
+                      styleMode={config.experience?.cinematicTypographyStyle || 'calligraphy'}
+                      tone="burgundy-gold"
+                      className="italic"
+                    />
+                  </h1>
+                </div>
+                <svg
+                  aria-hidden="true"
+                  width="36"
+                  height="36"
+                  viewBox="0 0 36 36"
+                  fill="none"
+                  className="shrink-0 opacity-75 hidden min-[340px]:block"
+                >
+                  <circle cx="18" cy="18" r="15.5" stroke="#881337" strokeWidth="1" strokeDasharray="3 2.5" />
+                  <path
+                    d="M18 24.5C18 24.5 11 20.1 11 15.6C11 13.4 12.7 11.7 14.8 11.7C16.2 11.7 17.4 12.4 18 13.6C18.6 12.4 19.8 11.7 21.2 11.7C23.3 11.7 25 13.4 25 15.6C25 20.1 18 24.5 18 24.5Z"
+                    fill="#881337"
+                    fillOpacity="0.88"
+                  />
+                </svg>
+              </div>
             </div>
             <EternalLetterSection config={config} />
           </SceneTransitionStage>

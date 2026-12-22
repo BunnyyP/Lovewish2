@@ -119,6 +119,29 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function formatFriendlyAppError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  if (!raw.trim()) return fallback;
+  if (raw.trim().startsWith('{') && raw.includes('"operationType"')) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+      const inner = String(parsed?.error || '').toLowerCase();
+      if (inner.includes('permission') || inner.includes('insufficient')) {
+        return 'Cloud sync permission was denied. Please sign in again with the same account and retry.';
+      }
+      if (inner.includes('unavailable') || inner.includes('offline') || inner.includes('network')) {
+        return 'Cloud storage is temporarily unreachable. Please check your connection and try again.';
+      }
+      if (parsed?.error) {
+        return String(parsed.error);
+      }
+    } catch {
+      return fallback;
+    }
+  }
+  return raw;
+}
+
 export function isTransientFirestoreError(error: unknown): boolean {
   const errObj = error as { code?: unknown; message?: unknown } | null;
   const code = String(errObj?.code || '').toLowerCase();

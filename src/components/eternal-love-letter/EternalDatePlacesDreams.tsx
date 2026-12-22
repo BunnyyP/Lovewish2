@@ -126,21 +126,21 @@ export function EternalDateCounterSection({ config }: EternalDateCounterSectionP
   );
 
   return (
-    <section id="ell-date" className="py-12 sm:py-16 px-4 scroll-mt-24">
-      <div className="max-w-5xl mx-auto space-y-8">
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.25em] font-semibold text-[#881337]">
+    <section id="ell-date" className="py-2 sm:py-5 px-3 sm:px-4">
+      <div className="max-w-5xl mx-auto space-y-4 sm:space-y-6">
+        <div className="text-center space-y-1">
+          <div className="inline-flex items-center gap-2 text-[10.5px] sm:text-[11px] uppercase tracking-[0.24em] font-semibold text-[#881337]">
             <CalendarHeart className="w-3.5 h-3.5 text-[#B45309]" />
-            <span>Our Date • Every Second Beside You</span>
+            <span>Our Date · Every Second Beside You</span>
           </div>
-          <h2 className="font-cormorant text-3xl sm:text-4xl font-bold text-[#3E0D1D]">
+          <h2 className="font-cormorant text-2xl sm:text-4xl font-bold text-[#3E0D1D]">
             Loving You Since {formattedStartDate}
           </h2>
         </div>
 
         {/* Live Counter Card */}
-        <div className="rounded-3xl bg-[#FFFDF9] border border-[#DFC9A6] shadow-[0_22px_55px_rgba(74,14,34,0.1)] p-6 sm:p-10 space-y-8">
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
+        <div className="rounded-3xl bg-[#FFFDF9] border border-[#DFC9A6] shadow-[0_22px_55px_rgba(74,14,34,0.1)] p-4 sm:p-8 space-y-4 sm:space-y-6">
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3">
             {[
               { label: 'Years', value: stats.years },
               { label: 'Months', value: stats.months },
@@ -278,17 +278,17 @@ export function EternalMemoryMapSection({ config }: EternalMemoryMapSectionProps
   };
 
   return (
-    <section id="ell-places" className="py-12 sm:py-16 px-4 scroll-mt-24">
-      <div className="max-w-6xl mx-auto space-y-8">
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.25em] font-semibold text-[#881337]">
+    <section id="ell-places" className="py-2 sm:py-5 px-3 sm:px-4">
+      <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
+        <div className="text-center space-y-1">
+          <div className="inline-flex items-center gap-2 text-[10.5px] sm:text-[11px] uppercase tracking-[0.24em] font-semibold text-[#881337]">
             <Compass className="w-3.5 h-3.5 text-[#B45309]" />
-            <span>Our Places • Interactive Memory Map</span>
+            <span>Our Places · Interactive Memory Map</span>
           </div>
-          <h2 className="font-cormorant text-3xl sm:text-4xl font-bold text-[#3E0D1D]">
+          <h2 className="font-cormorant text-2xl sm:text-4xl font-bold text-[#3E0D1D]">
             Corners Of The World Marked By Us
           </h2>
-          <p className="font-lora text-sm text-[#6B4E42]">
+          <p className="hidden sm:block font-lora text-sm text-[#6B4E42]">
             Tap any glowing pin on the heirloom atlas to revisit the story behind each place
           </p>
         </div>
@@ -499,7 +499,7 @@ export function EternalMemoryMapSection({ config }: EternalMemoryMapSectionProps
           {/* Focused Place Memory Card */}
           <div className="lg:col-span-5 rounded-3xl bg-[#FFFDF9] border border-[#DFC9A6] shadow-[0_20px_50px_rgba(74,14,34,0.1)] overflow-hidden flex flex-col justify-between">
             {activePlace.imageUrl && (
-              <div className="h-52 sm:h-60 overflow-hidden bg-[#F5ECE0] border-b border-[#E6D7C3]">
+              <div className="h-32 sm:h-52 overflow-hidden bg-[#F5ECE0] border-b border-[#E6D7C3]">
                 <img
                   loading="lazy"
                   decoding="async"
@@ -511,7 +511,7 @@ export function EternalMemoryMapSection({ config }: EternalMemoryMapSectionProps
               </div>
             )}
 
-            <div className="p-6 sm:p-8 flex-1 flex flex-col justify-between space-y-4">
+            <div className="p-4 sm:p-7 flex-1 flex flex-col justify-between space-y-2.5 sm:space-y-4">
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] uppercase tracking-[0.2em] font-semibold text-[#881337]">
                   <span>{activePlace.countryOrArea || 'Special Coordinates'}</span>
@@ -580,17 +580,17 @@ export function EternalDreamsSection({ config }: EternalDreamsSectionProps) {
   };
 
   return (
-    <section id="ell-dreams" className="py-12 sm:py-16 px-4 scroll-mt-24">
-      <div className="max-w-5xl mx-auto space-y-8">
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.25em] font-semibold text-[#881337]">
+    <section id="ell-dreams" className="py-2 sm:py-5 px-3 sm:px-4">
+      <div className="max-w-5xl mx-auto space-y-4 sm:space-y-6">
+        <div className="text-center space-y-1">
+          <div className="inline-flex items-center gap-2 text-[10.5px] sm:text-[11px] uppercase tracking-[0.24em] font-semibold text-[#881337]">
             <Sparkles className="w-3.5 h-3.5 text-[#B45309]" />
-            <span>Our Dreams • Future Together</span>
+            <span>Our Dreams · Future Together</span>
           </div>
-          <h2 className="font-cormorant text-3xl sm:text-4xl font-bold text-[#3E0D1D]">
+          <h2 className="font-cormorant text-2xl sm:text-4xl font-bold text-[#3E0D1D]">
             Everything Still Waiting For Us
           </h2>
-          <p className="font-lora text-sm text-[#6B4E42]">
+          <p className="hidden sm:block font-lora text-sm text-[#6B4E42]">
             A keepsake list of places to see, promises to keep, and mornings yet to share
           </p>
         </div>

@@ -1055,25 +1055,41 @@ export async function submitCustomerPaymentProofInFirestore(
 }
 
 export async function fetchOrderForPaymentFromFirestore(
-  orderId: string
+  orderIdOrCode: string
 ): Promise<{ order: OrderRecord; payment: PaymentRecord | null } | null> {
   const { db, auth } = getFirebaseClient();
   if (!db || !auth?.currentUser) return null;
   try {
-    const orderSnap = await getDoc(doc(db, 'orders', orderId));
-    if (!orderSnap.exists()) return null;
-    const order = normalizeFirestoreRecord(orderSnap.data() as OrderRecord);
+    let order: OrderRecord | null = null;
+    const directSnap = await getDoc(doc(db, 'orders', orderIdOrCode)).catch(() => null);
+    if (directSnap?.exists()) {
+      order = normalizeFirestoreRecord(directSnap.data() as OrderRecord);
+    } else {
+      const ordersQ = query(
+        collection(db, 'orders'),
+        where('customerUid', '==', auth.currentUser.uid),
+        limit(50)
+      );
+      const orderSnaps = await getDocs(ordersQ);
+      const matched = orderSnaps.docs
+        .map((d) => normalizeFirestoreRecord(d.data() as OrderRecord))
+        .find((o) => o.id === orderIdOrCode || o.orderCode === orderIdOrCode);
+      if (matched) order = matched;
+    }
+
+    if (!order) return null;
+
+    // Single-field customerUid query avoids requiring a composite (orderId, customerUid) index
     const payQ = query(
       collection(db, 'payments'),
-      where('orderId', '==', order.id),
       where('customerUid', '==', order.customerUid),
-      limit(1)
+      limit(50)
     );
     const paySnaps = await getDocs(payQ);
     const payment =
-      paySnaps.docs.length > 0
-        ? normalizeFirestoreRecord(paySnaps.docs[0].data() as PaymentRecord)
-        : null;
+      paySnaps.docs
+        .map((d) => normalizeFirestoreRecord(d.data() as PaymentRecord))
+        .find((p) => p.orderId === order!.id) || null;
     return { order, payment };
   } catch (error) {
     if (isTransientFirestoreError(error)) return null;
@@ -1303,7 +1319,7 @@ export function subscribeCustomerOrdersFromFirestore(
       onData(snap.docs.map((d) => normalizeFirestoreRecord(d.data() as OrderRecord)));
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, colPath);
+      console.warn(`Firestore live listener warning (${colPath}):`, error?.message || error);
     }
   );
 }

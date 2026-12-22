@@ -16,27 +16,32 @@ import {
   Lock,
   AlertCircle,
   RefreshCw,
+  PencilLine,
+  Share2,
+  EyeOff,
+  CreditCard,
+  Trash2,
+  UserCheck,
 } from 'lucide-react';
 import { PublicNavbar } from '../components/PublicNavbar';
 import { OccasionLivePreview } from '../components/OccasionLivePreview';
-import { PWAInstallButton } from '../components/PWAInstallButton';
 import { usePlatform } from '../context/PlatformContext';
-import { DEFAULT_MEDIA_ASSETS } from '../utils/defaultAssets';
+import { DEFAULT_MEDIA_ASSETS, getCategoryCoverImage } from '../utils/defaultAssets';
 import { getCanonicalSpec } from '../utils/catalogLock';
 import { navigateTo } from '../utils/router';
 
 const HERO_VIDEO_WORLDS = [
   {
-    slug: 'valentine',
-    label: 'Valentine',
-    title: 'Eternal Love Letter',
-    videoSrc: '/videos/valentine-romance.mp4',
-  },
-  {
     slug: 'birthday',
     label: 'Birthday',
     title: 'Blossom & Celebration',
     videoSrc: '/videos/birthday-celebration.mp4',
+  },
+  {
+    slug: 'valentine',
+    label: 'Valentine',
+    title: 'Eternal Love Letter',
+    videoSrc: '/videos/valentine-romance.mp4',
   },
   {
     slug: 'marriage-anniversary',
@@ -52,77 +57,128 @@ const HERO_VIDEO_WORLDS = [
   },
 ] as const;
 
+const OCCASION_CARD_META: Record<
+  string,
+  {
+    shortTitle: string;
+    shortDesc: string;
+    accentText: string;
+    accentBorder: string;
+    buttonClass: string;
+    fallbackBg: string;
+  }
+> = {
+  birthday: {
+    shortTitle: 'Birthday Surprise',
+    shortDesc: 'Cupid bow reveal, interactive cake candles, balloons, gift box and photo booth.',
+    accentText: 'text-[#A80F43]',
+    accentBorder: 'border-rose-200 hover:border-[#D4235C]/60',
+    buttonClass: 'bg-[#A80F43] hover:bg-[#8E0C38] text-white',
+    fallbackBg: 'from-[#4A0E24] via-[#7A183B] to-[#C84A69]',
+  },
+  valentine: {
+    shortTitle: "Valentine's Day",
+    shortDesc: 'Wax-sealed envelope, love letter, bouquet, story book and Polaroid memories.',
+    accentText: 'text-[#881337]',
+    accentBorder: 'border-rose-200 hover:border-[#881337]/60',
+    buttonClass: 'bg-[#881337] hover:bg-[#6D0F2C] text-white',
+    fallbackBg: 'from-[#3B091A] via-[#6B122E] to-[#9F1D45]',
+  },
+  'marriage-anniversary': {
+    shortTitle: 'Marriage Anniversary',
+    shortDesc: 'Gold wedding rings reveal, years counter, journey timeline and heirloom album.',
+    accentText: 'text-[#7C5C20]',
+    accentBorder: 'border-amber-200/90 hover:border-[#B8924A]',
+    buttonClass: 'bg-[#2D2318] hover:bg-[#423322] text-[#F5DEA0]',
+    fallbackBg: 'from-[#2A2015] via-[#4D3B23] to-[#8F6E32]',
+  },
+  proposal: {
+    shortTitle: 'Proposal Surprise',
+    shortDesc: 'Starlit whispers, velvet ring box reveal, memories and interactive question.',
+    accentText: 'text-[#312E81]',
+    accentBorder: 'border-indigo-200/90 hover:border-[#4F46E5]/60',
+    buttonClass: 'bg-[#121038] hover:bg-[#1E1B52] text-[#F2D29B]',
+    fallbackBg: 'from-[#090822] via-[#1C164A] to-[#3B2668]',
+  },
+};
+
 const HOW_IT_WORKS = [
   {
     step: '01',
-    title: 'Pick One of Four Occasions',
+    title: 'Choose Occasion',
     description:
-      'Choose Birthday Surprise, Valentine’s Day Surprise, Marriage Anniversary Surprise, or Proposal Surprise—each paired with its own bespoke theme.',
+      'Pick Birthday Surprise, Valentine’s Day, Marriage Anniversary, or Proposal Surprise and preview its theme live.',
+    icon: Gift,
   },
   {
     step: '02',
-    title: 'Verify Payment via UPI QR',
+    title: 'Personalize Your Surprise',
     description:
-      'Scan the verified LoveWish UPI QR code, complete payment in any UPI app, and submit your UTR reference or screenshot.',
+      'Complete your order and add names, heartfelt messages, photos, voice notes, and music in your studio workspace.',
+    icon: PencilLine,
   },
   {
     step: '03',
-    title: 'Unlock Your Studio',
+    title: 'Share Your Surprise',
     description:
-      'Once our team verifies your UPI payment, you receive a private setup link to activate your personal customization workspace.',
-  },
-  {
-    step: '04',
-    title: 'Personalize & Share Privately',
-    description:
-      'Add letters, photos, Photo Booth strips, voice notes, music, and interactive moments, then send one private link—zero recipient login.',
+      'Publish and send your generated private link. Your loved one opens it directly in any browser without logging in.',
+    icon: Share2,
   },
 ];
 
-const TESTIMONIALS = [
+const TRUST_ITEMS = [
   {
-    name: 'Aarav Sharma',
-    city: 'Bengaluru · Birthday Surprise',
-    occasion: 'Blossom & Celebration Experience',
-    quote:
-      'She pulled back the Cupid bow, watched the blooming heart blossom tree reveal her wish, and then blew out the candles on her cake and popped every balloon.',
+    icon: UserCheck,
+    title: 'No recipient login needed',
+    description:
+      'Your partner opens your generated private link (/s/...) directly on phone or desktop with no app install or account required.',
   },
   {
-    name: 'Meera Nair',
-    city: 'Kochi · Marriage Anniversary',
-    occasion: 'Our Forever Story',
-    quote:
-      'Opening directly to the interlocking gold wedding rings and walking through our journey timeline brought tears to both of us.',
+    icon: EyeOff,
+    title: 'Private links & optional passcode',
+    description:
+      'Published links are marked non-indexable for search engines. You can add a passcode lock, pause sharing, or regenerate the link from your dashboard.',
   },
   {
-    name: 'Rohan Kulkarni',
-    city: 'Pune · Proposal Surprise',
-    occasion: 'The Big Question',
-    quote:
-      'Every mystery whisper and starlit memory built up cleanly until the velvet ring box unlocked and she tapped Yes.',
+    icon: Lock,
+    title: 'How photos & messages are used',
+    description:
+      'Your uploaded photos, audio, videos, and messages are stored on Google Firebase strictly to render your surprise. We do not sell or share them with advertisers.',
+  },
+  {
+    icon: CreditCard,
+    title: 'Simple order & UPI verification',
+    description:
+      'Orders are paid once in INR using the LoveWish UPI QR code. Our team manually checks your UTR reference or payment screenshot to activate your studio.',
+  },
+  {
+    icon: Trash2,
+    title: 'Delete media or request removal',
+    description:
+      'Remove uploaded files or pause your link anytime from your dashboard. Email our support team for full account or order record deletion requests.',
   },
 ];
 
 const FAQS = [
   {
-    q: 'Why does LoveWish have exactly four categories and four themes?',
-    a: 'Instead of recycling one generic card across twenty templates, we crafted four completely independent experiences—Blossom & Celebration Experience for Birthdays, Eternal Love Letter for Valentine’s Day, Our Forever Story for Marriage Anniversaries, and The Big Question for Proposals.',
-  },
-  {
     q: 'Does my partner need an account or app to view the surprise?',
-    a: 'No. Every published surprise generates one private sharing URL (for example, /s/your-code). Your partner simply opens it on any phone or computer—no app download or login needed.',
+    a: 'No. Every published surprise generates one private link (such as /s/your-code). Your recipient simply opens it in any mobile or desktop browser—no login or download required.',
   },
   {
-    q: 'Can I customize photos, voice notes, music, and letters?',
-    a: 'Yes. Your Studio is tailored specifically to your occasion and includes our Media Folder Vault for photos, Photo Booth snapshots, recorded voice messages, MP3 tracks, and videos.',
+    q: 'How are my personal photos, voice notes, and messages used?',
+    a: 'They are stored securely using Google Firebase strictly to build and display your personalized surprise. We do not sell or trade personal data or uploaded media to third parties.',
   },
   {
-    q: 'How long does UPI payment verification take?',
-    a: 'Payments are manually reviewed by our team to keep every order protected. Once your UTR or screenshot is submitted, approval unlocks your private password setup link right away.',
+    q: 'Can I keep my surprise link private or lock it?',
+    a: 'Yes. Surprise pages are marked non-indexable for search engines. Inside your dashboard, you can also enable a passcode lock, pause the link, or generate a new share link anytime.',
   },
   {
-    q: 'Can I preview every experience before placing an order?',
-    a: 'Yes. Click Preview Experience on any of the four signature categories above to explore its full interactive visuals, animations, audio, and recipient controls live.',
+    q: 'How does the order and payment process work?',
+    a: 'Choose your occasion and package, submit your order details, and pay once via the UPI QR code shown at checkout. After submitting your UTR reference or payment screenshot, our team manually verifies it and unlocks your private studio access.',
+  },
+  {
+    q: 'Can I preview each theme before placing an order?',
+    a: 'Yes. Tap Customize Your Surprise on any of the four occasion cards above to try the interactive visuals, scenes, and audio live before deciding.',
   },
 ];
 
@@ -131,6 +187,7 @@ export function LandingPage() {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [activeHeroWorld, setActiveHeroWorld] = useState<number>(0);
   const [retryingCatalog, setRetryingCatalog] = useState(false);
+  const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({});
   const reducedMotion = useReducedMotion();
 
   const handleRetryCatalog = async () => {
@@ -144,123 +201,120 @@ export function LandingPage() {
   };
 
   const brandName = settings?.brandName || 'LoveWish';
+  const supportEmail = settings?.supportEmail || 'support@lovewish.in';
+  const supportPhone = settings?.supportPhone || '+91 98765 43210';
+  const whatsappDigits = (settings?.whatsappNumber || '').replace(/[^\d]/g, '');
+
   const heroTitle =
-    settings?.heroBannerTitle || 'Four Unforgettable Worlds Crafted for Life’s Biggest Moments';
+    settings?.heroBannerTitle || 'Personalized digital surprises for life’s biggest moments';
   const heroSubtitle =
     settings?.heroBannerSubtitle ||
-    'Bespoke digital keepsakes tailored one-to-one for Birthdays, Valentine’s Day, Marriage Anniversaries, and Proposals—delivered in one private link.';
+    'Pick an occasion, add your photos, letter, and music, then share one private link—no login needed for your loved one.';
 
   const currentHeroWorld = HERO_VIDEO_WORLDS[activeHeroWorld] || HERO_VIDEO_WORLDS[0];
 
+  const scrollToSection = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+  };
+
   return (
-    <div className="min-h-screen bg-[#FCF7F4] text-[#261119] font-dm-sans antialiased">
+    <div className="min-h-screen bg-[#FCF7F4] text-[#261119] font-dm-sans antialiased overflow-x-clip">
       <PublicNavbar />
 
-      {/* LIVE BACKGROUND VIDEO HERO SECTION */}
-      <section className="relative overflow-hidden border-b border-rose-950/30 bg-[#14060C] text-white">
-        {/* Live Full-Bleed Background Video */}
-        {!reducedMotion ? (
-          <video
-            key={currentHeroWorld.videoSrc}
-            src={currentHeroWorld.videoSrc}
-            poster={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
-            autoPlay
-            loop
-            muted
-            playsInline
-            preload="metadata"
+      <main>
+        {/* 1. COMPACT, CONVERSION-FOCUSED HERO SECTION */}
+        <section id="home" className="relative overflow-hidden border-b border-rose-950/25 bg-[#14060C] text-white">
+          {!reducedMotion ? (
+            <video
+              key={currentHeroWorld.videoSrc}
+              src={currentHeroWorld.videoSrc}
+              poster={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="metadata"
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover opacity-50 scale-[1.03] transition-opacity duration-700"
+            />
+          ) : (
+            <img
+              src={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
+              alt=""
+              aria-hidden="true"
+              decoding="async"
+              fetchPriority="high"
+              className="absolute inset-0 w-full h-full object-cover opacity-40"
+            />
+          )}
+
+          <div
             aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover opacity-55 scale-[1.03] transition-opacity duration-700"
+            className="absolute inset-0 bg-gradient-to-b from-[#14060C]/86 via-[#1C0811]/74 to-[#14060C]/92"
           />
-        ) : (
-          <img
-            src={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
-            alt=""
+          <div
             aria-hidden="true"
-            decoding="async"
-            fetchPriority="high"
-            className="absolute inset-0 w-full h-full object-cover opacity-40"
+            className="absolute inset-0 bg-[radial-gradient(circle_at_22%_28%,rgba(225,29,72,0.20),transparent_55%),radial-gradient(circle_at_82%_70%,rgba(245,158,11,0.14),transparent_50%)]"
           />
-        )}
 
-        {/* Measured Velvet-Wine Scrim for Crisp Contrast */}
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-b from-[#14060C]/85 via-[#1C0811]/72 to-[#14060C]/92"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-[radial-gradient(circle_at_22%_28%,rgba(225,29,72,0.22),transparent_55%),radial-gradient(circle_at_82%_70%,rgba(245,158,11,0.16),transparent_50%)]"
-        />
+          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-7 sm:py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-stretch">
+            <motion.div
+              initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:col-span-6 flex flex-col justify-center space-y-4 sm:space-y-5 min-w-0"
+            >
+              <h1 className="font-fraunces text-[clamp(1.85rem,5.2vw,3.15rem)] font-bold tracking-tight leading-[1.09] text-balance lw-hero-gradient-text">
+                {heroTitle}
+              </h1>
 
-        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
-          <motion.div
-            initial={reducedMotion ? false : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
-            className="lg:col-span-6 flex flex-col justify-center space-y-6"
-          >
-            <p className="text-xs font-semibold tracking-[0.18em] uppercase text-amber-200/90">
-              4 Occasions <span aria-hidden="true">·</span> 4 Exclusive Worlds <span aria-hidden="true">·</span> Zero Recipient Login
-            </p>
+              <p className="text-sm sm:text-base text-rose-100/90 leading-relaxed max-w-xl">
+                {heroSubtitle}
+              </p>
 
-            <h1 className="font-fraunces text-4xl sm:text-5xl lg:text-[52px] font-bold tracking-tight leading-[1.1] text-balance lw-hero-gradient-text">
-              {heroTitle}
-            </h1>
-
-            <p className="text-base sm:text-lg text-rose-100/85 leading-relaxed max-w-xl">
-              {heroSubtitle}
-            </p>
-
-            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => navigateTo('/order')}
-                className="inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-3.5 rounded-xl bg-gradient-to-r from-rose-600 via-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white text-sm font-semibold shadow-lg shadow-rose-950/50 transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.99] w-full sm:w-auto min-h-[44px]"
+              {/* Clear 3-step summary */}
+              <div
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm font-medium text-amber-200/95"
+                aria-label="How LoveWish works in three steps"
               >
-                <span>Create Your Surprise</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  document.getElementById('categories')?.scrollIntoView({ behavior: 'smooth' });
-                }}
-                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 backdrop-blur-md text-white text-sm font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 flex-1 sm:flex-none min-h-[44px]"
-              >
-                <Play className="w-4 h-4 text-amber-300 fill-amber-300" />
-                <span>Explore the 4 Themes</span>
-              </button>
-              <PWAInstallButton variant="hero" />
-            </div>
+                <span>Choose Occasion</span>
+                <ArrowRight className="w-3.5 h-3.5 text-amber-300/75 shrink-0" aria-hidden="true" />
+                <span>Personalize</span>
+                <ArrowRight className="w-3.5 h-3.5 text-amber-300/75 shrink-0" aria-hidden="true" />
+                <span>Share</span>
+              </div>
 
-            <div className="pt-5 grid grid-cols-3 gap-2.5 sm:gap-4 border-t border-white/15 max-w-lg">
-              <div className="min-w-0">
-                <div className="font-fraunces text-xl sm:text-2xl font-bold text-amber-200 tabular-nums">4</div>
-                <div className="text-[11px] sm:text-xs text-rose-100/75 mt-0.5">Core Categories</div>
+              {/* Primary + Secondary CTA visible immediately above the fold */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/order')}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-rose-600 via-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white text-sm font-semibold shadow-lg shadow-rose-950/50 transition-all duration-200 cursor-pointer whitespace-nowrap min-h-[46px]"
+                >
+                  <span>Create Your Surprise</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('categories')}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-white/25 bg-white/10 hover:bg-white/18 backdrop-blur-md text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap min-h-[44px]"
+                >
+                  <Play className="w-3.5 h-3.5 text-amber-300 fill-amber-300" />
+                  <span>Explore All Themes</span>
+                </button>
               </div>
-              <div className="min-w-0">
-                <div className="font-fraunces text-xl sm:text-2xl font-bold text-amber-200 tabular-nums">4</div>
-                <div className="text-[11px] sm:text-xs text-rose-100/75 mt-0.5">Animated Worlds</div>
-              </div>
-              <div className="min-w-0">
-                <div className="font-fraunces text-xl sm:text-2xl font-bold text-amber-200 tabular-nums">100%</div>
-                <div className="text-[11px] sm:text-xs text-rose-100/75 mt-0.5">Private Share Links</div>
-              </div>
-            </div>
-          </motion.div>
+            </motion.div>
 
-          {/* Right Column: Live Interactive Video Showcase Stage */}
-          <motion.div
-            initial={reducedMotion ? false : { opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.75, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
-            className="lg:col-span-6 flex"
-          >
-            <div className="relative rounded-3xl overflow-hidden border border-white/15 bg-[#1B0A12]/80 backdrop-blur-xl shadow-2xl flex flex-col w-full">
-              {/* Live World Switcher Bar */}
-              <div className="px-3.5 sm:px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar max-w-full">
+            {/* Right Column: Non-overflowing live video switcher stage */}
+            <motion.div
+              initial={reducedMotion ? false : { opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:col-span-6 flex min-w-0"
+            >
+              <div className="relative rounded-2xl overflow-hidden border border-white/15 bg-[#1B0A12]/80 backdrop-blur-xl shadow-2xl flex flex-col w-full">
+                {/* 4-column fixed grid — zero horizontal scrolling on narrow phones */}
+                <div className="p-2 sm:p-2.5 border-b border-white/10 grid grid-cols-4 gap-1">
                   {HERO_VIDEO_WORLDS.map((world, index) => {
                     const active = index === activeHeroWorld;
                     return (
@@ -268,10 +322,10 @@ export function LandingPage() {
                         key={world.slug}
                         type="button"
                         onClick={() => setActiveHeroWorld(index)}
-                        className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 min-h-[34px] ${
+                        className={`px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer truncate min-h-[36px] ${
                           active
-                            ? 'bg-gradient-to-r from-rose-600 to-amber-600 text-white shadow-sm'
-                            : 'text-rose-100/75 hover:text-white hover:bg-white/10'
+                            ? 'bg-gradient-to-r from-rose-600 to-amber-600 text-white shadow-xs'
+                            : 'text-rose-100/80 hover:text-white hover:bg-white/10'
                         }`}
                       >
                         {world.label}
@@ -279,460 +333,622 @@ export function LandingPage() {
                     );
                   })}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigateTo(`/demo/${encodeURIComponent(currentHeroWorld.slug)}`)}
-                  className="text-xs font-semibold text-amber-200 hover:text-amber-100 whitespace-nowrap shrink-0 cursor-pointer ml-auto"
-                >
-                  Open Demo →
-                </button>
-              </div>
 
-              {/* Synchronized Live Video Showcase */}
-              <div className="relative h-[280px] sm:h-[340px] lg:flex-1 overflow-hidden bg-black">
-                {!reducedMotion ? (
-                  <video
-                    key={`card-${currentHeroWorld.videoSrc}`}
-                    src={currentHeroWorld.videoSrc}
-                    poster={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
-                    autoPlay
-                    loop
-                    muted
-                    playsInline
-                    preload="metadata"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <img
-                    src={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
-                    alt={currentHeroWorld.title}
-                    decoding="async"
-                    fetchPriority="high"
-                    className="w-full h-full object-cover"
-                  />
-                )}
-                <div className="absolute inset-0 bg-gradient-to-t from-[#14060C]/90 via-transparent to-transparent" />
-                <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3">
-                  <div>
-                    <div className="text-[11px] font-medium uppercase tracking-wider text-amber-200/90">
-                      Live Theme Reel
-                    </div>
-                    <div className="font-fraunces text-xl sm:text-2xl font-bold text-white">
-                      {currentHeroWorld.title}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => navigateTo(`/demo/${encodeURIComponent(currentHeroWorld.slug)}`)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/20 text-white text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-amber-200 text-amber-200" />
-                    <span>Preview</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Feature Strip */}
-              <div className="p-3.5 sm:p-5 bg-[#190810] border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 text-[11px] sm:text-xs text-rose-100/85">
-                <div className="flex items-center gap-2 font-medium min-w-0">
-                  <Music className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span className="truncate">Custom Music</span>
-                </div>
-                <div className="flex items-center gap-2 font-medium min-w-0">
-                  <Camera className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span className="truncate">Photo Booth</span>
-                </div>
-                <div className="flex items-center gap-2 font-medium min-w-0">
-                  <Gift className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span className="truncate">Bespoke Reveals</span>
-                </div>
-                <div className="flex items-center gap-2 font-medium min-w-0">
-                  <Lock className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span className="truncate">Private Access</span>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* THE FOUR SIGNATURE SURPRISE EXPERIENCES (ANIMATED CARDS) */}
-      <section id="categories" className="max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20">
-        <div className="max-w-2xl mb-10">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rose-800 mb-2">
-            Signature Collection <span aria-hidden="true">·</span> 4 Categories, 4 Animated Worlds
-          </p>
-          <h2 className="font-fraunces text-3xl sm:text-4xl font-bold text-[#2B0D18] text-balance">
-            Every occasion opens its own dedicated digital world
-          </h2>
-          <p className="text-sm sm:text-base text-[#5C444D] mt-2 leading-relaxed">
-            Each category comes exclusively paired with one original animated experience engineered from the ground up for that milestone. Preview any world live below.
-          </p>
-        </div>
-
-        {bootstrapLoading && categories.length === 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-96 rounded-2xl border border-rose-200/70 bg-white animate-pulse p-6" />
-            ))}
-          </div>
-        ) : categories.length === 0 ? (
-          <div className="rounded-2xl border border-rose-200 bg-white p-8 sm:p-10 text-center space-y-4">
-            <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center mx-auto">
-              <AlertCircle className="w-5 h-5" />
-            </div>
-            <div className="space-y-1">
-              <h3 className="font-fraunces text-xl font-bold text-[#2B0D18]">
-                {bootstrapError ? 'Unable to load surprise themes' : 'No surprise categories available right now'}
-              </h3>
-              <p className="text-sm text-[#5C444D] max-w-md mx-auto">
-                {bootstrapError || 'Please check back in a moment or refresh to see the latest themes.'}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={retryingCatalog}
-              onClick={handleRetryCatalog}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer transition-colors"
-            >
-              <RefreshCw className={`w-4 h-4 ${retryingCatalog ? 'animate-spin' : ''}`} />
-              <span>{retryingCatalog ? 'Retrying...' : 'Try Again'}</span>
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-7">
-            {categories.map((cat, idx) => {
-              const spec = getCanonicalSpec(cat.slug);
-
-              return (
-                <motion.article
-                  key={cat.id}
-                  initial={reducedMotion ? false : { opacity: 0, y: 18 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true, amount: 0.15 }}
-                  transition={{
-                    duration: 0.5,
-                    delay: idx * 0.06,
-                    ease: [0.16, 1, 0.3, 1],
-                  }}
-                  className="group rounded-2xl border border-rose-200/70 bg-white overflow-hidden flex flex-col justify-between shadow-sm hover:shadow-xl hover:border-rose-300 hover:-translate-y-1 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
-                >
-                  <div>
-                    {/* 4:3 Live Animated Scene (Replaces static image) */}
-                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#1A0810]">
-                      <div className="w-full h-full transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]">
-                        <OccasionLivePreview slug={cat.slug} />
+                <div className="relative h-[195px] sm:h-[265px] lg:flex-1 lg:min-h-[250px] overflow-hidden bg-black">
+                  {!reducedMotion ? (
+                    <video
+                      key={`card-${currentHeroWorld.videoSrc}`}
+                      src={currentHeroWorld.videoSrc}
+                      poster={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <img
+                      src={DEFAULT_MEDIA_ASSETS.heroLoveWishImg}
+                      alt={currentHeroWorld.title}
+                      decoding="async"
+                      fetchPriority="high"
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#14060C]/90 via-transparent to-transparent" />
+                  <div className="absolute bottom-3 left-3.5 right-3.5 sm:bottom-4 sm:left-5 sm:right-5 flex items-end justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-amber-200/90">
+                        Live preview reel
                       </div>
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent pointer-events-none" />
-                      <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3 text-white">
-                        <div>
-                          <div className="text-xs text-amber-200/95 font-semibold tracking-wide">
-                            0{idx + 1}. {cat.name}
-                          </div>
-                          <h3 className="font-fraunces text-2xl font-bold leading-tight text-white">
-                            {spec.themeName}
-                          </h3>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div className="text-[11px] text-rose-100/80">From</div>
-                          <div className="text-lg font-bold text-amber-200 tabular-nums">
-                            ₹{cat.basePrice}
-                          </div>
-                        </div>
+                      <div className="font-fraunces text-lg sm:text-2xl font-bold text-white truncate">
+                        {currentHeroWorld.title}
                       </div>
                     </div>
-
-                    {/* Details */}
-                    <div className="p-5 sm:p-6 space-y-4">
-                      <div className="flex items-center justify-between gap-3 text-xs text-[#6B5059] min-w-0">
-                        <span className="truncate min-w-0 font-medium">{spec.themeSubtitle}</span>
-                        <div className="flex items-center gap-1.5 shrink-0" aria-label="Theme color palette">
-                          {spec.paletteSwatches.map((hex) => (
-                            <span
-                              key={hex}
-                              className="w-3.5 h-3.5 rounded-full border border-stone-300 shadow-xs"
-                              style={{ backgroundColor: hex }}
-                            />
-                          ))}
-                        </div>
-                      </div>
-
-                      <p className="text-sm text-[#4F3B42] leading-relaxed">{cat.description}</p>
-
-                      {cat.features && cat.features.length > 0 && (
-                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-3 border-t border-rose-100 text-xs text-[#3C252D]">
-                          {cat.features.slice(0, 4).map((feat) => (
-                            <li key={feat} className="flex items-center gap-2 min-w-0">
-                              <Check className="w-3.5 h-3.5 text-rose-700 shrink-0" />
-                              <span className="truncate">{feat}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="px-5 sm:px-6 pb-5 sm:pb-6 pt-3 border-t border-rose-100/80 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3">
                     <button
                       type="button"
-                      onClick={() => navigateTo(`/order?category=${encodeURIComponent(cat.id)}`)}
-                      className="w-full sm:flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white text-xs font-semibold cursor-pointer transition-all duration-200 shadow-xs text-center"
+                      onClick={() => navigateTo(`/demo/${encodeURIComponent(currentHeroWorld.slug)}`)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/20 text-white text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
                     >
-                      Order Surprise
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateTo(`/demo/${encodeURIComponent(cat.slug)}`)}
-                      className="w-full sm:w-auto min-h-[44px] py-2.5 px-4 rounded-xl border border-rose-200 hover:bg-rose-50 text-[#2B0D18] text-xs font-semibold cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5"
-                    >
-                      <Play className="w-3.5 h-3.5 text-rose-700 fill-rose-700" />
-                      <span>Preview Experience</span>
+                      <Play className="w-3.5 h-3.5 fill-amber-200 text-amber-200" />
+                      <span>Open Demo</span>
                     </button>
                   </div>
-                </motion.article>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                </div>
 
-      {/* PRICING PACKAGES */}
-      <section id="pricing" className="bg-gradient-to-b from-[#F6ECE7] to-[#FCF7F4] border-y border-rose-200/70 py-16 sm:py-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="text-center max-w-2xl mx-auto mb-12">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rose-800 mb-2">
-              Transparent One-Time Pricing
+                <div className="px-3.5 py-2.5 sm:px-5 sm:py-3 bg-[#190810] border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-rose-100/85">
+                  <div className="flex items-center gap-1.5 font-medium min-w-0">
+                    <Music className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="truncate">Custom Music</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 font-medium min-w-0">
+                    <Camera className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="truncate">Photo Booth</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 font-medium min-w-0">
+                    <Gift className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="truncate">Interactive Scenes</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 font-medium min-w-0">
+                    <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="truncate">Private Link</span>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        </section>
+
+        {/* 2. FOUR OCCASIONS — RESPONSIVE 2×2 GRID ON MOBILE */}
+        <section id="categories" className="max-w-6xl mx-auto px-3 sm:px-6 py-10 sm:py-16">
+          <div className="max-w-2xl mb-6 sm:mb-9">
+            <p className="text-xs font-semibold tracking-[0.14em] uppercase text-rose-800 mb-1.5">
+              Choose your occasion
             </p>
-            <h2 className="font-fraunces text-3xl sm:text-4xl font-bold text-[#2B0D18] text-balance">
-              Choose the keepsake edition that fits your surprise
+            <h2 className="font-fraunces text-2xl sm:text-4xl font-bold text-[#2B0D18] text-balance">
+              Four occasions, each with its own dedicated experience
             </h2>
-            <p className="text-sm sm:text-base text-[#5C444D] mt-2">
-              Pay once via UPI. Every package includes full customization for your chosen occasion and your own private sharing link.
+            <p className="text-sm sm:text-base text-[#5C444D] mt-1.5 leading-relaxed">
+              Tap any occasion below to explore its live interactive theme before you order.
             </p>
           </div>
 
-          {bootstrapLoading && packages.length === 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="h-80 rounded-2xl border border-rose-200/70 bg-white animate-pulse" />
+          {bootstrapLoading && categories.length === 0 ? (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-64 sm:h-80 rounded-2xl border border-rose-200/70 bg-white animate-pulse" />
               ))}
             </div>
-          ) : packages.length === 0 ? (
-            <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center space-y-3">
-              <p className="text-sm font-semibold text-[#2B0D18]">
-                {bootstrapError ? 'Unable to load pricing packages.' : 'No pricing packages are currently published.'}
-              </p>
+          ) : categories.length === 0 ? (
+            <div className="rounded-2xl border border-rose-200 bg-white p-6 sm:p-10 text-center space-y-4">
+              <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center mx-auto">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-fraunces text-xl font-bold text-[#2B0D18]">
+                  {bootstrapError ? 'Unable to load occasions' : 'No occasions available right now'}
+                </h3>
+                <p className="text-sm text-[#5C444D] max-w-md mx-auto">
+                  {bootstrapError || 'Please check back in a moment or retry loading the catalog.'}
+                </p>
+              </div>
               <button
                 type="button"
                 disabled={retryingCatalog}
                 onClick={handleRetryCatalog}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer transition-colors"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${retryingCatalog ? 'animate-spin' : ''}`} />
-                <span>{retryingCatalog ? 'Retrying...' : 'Reload Pricing'}</span>
+                <RefreshCw className={`w-4 h-4 ${retryingCatalog ? 'animate-spin' : ''}`} />
+                <span>{retryingCatalog ? 'Retrying...' : 'Try Again'}</span>
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {packages.map((pkg) => (
-              <div
-                key={pkg.id}
-                className={`rounded-2xl p-7 flex flex-col justify-between bg-white transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1 ${
-                  pkg.isPopular
-                    ? 'border-2 border-rose-700 shadow-xl shadow-rose-900/10'
-                    : 'border border-rose-200/80 shadow-sm hover:shadow-md'
-                }`}
-              >
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-fraunces text-xl font-bold text-[#2B0D18]">
-                      {pkg.name}
-                    </h3>
-                    {pkg.isPopular && (
-                      <span className="text-xs font-semibold text-amber-800 whitespace-nowrap">
-                        Most Chosen
-                      </span>
-                    )}
-                  </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+              {categories.map((cat) => {
+                const meta = OCCASION_CARD_META[cat.slug] || OCCASION_CARD_META.valentine;
+                const coverSrc = getCategoryCoverImage(cat.slug);
+                const imageFailed = Boolean(failedCovers[cat.slug]);
+                const demoUrl = `/demo/${encodeURIComponent(cat.slug)}`;
 
-                  <p className="text-sm text-[#5C444D] leading-relaxed">{pkg.description}</p>
+                return (
+                  <article
+                    key={cat.id}
+                    onClick={() => navigateTo(demoUrl)}
+                    className={`group rounded-2xl border bg-white overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200 cursor-pointer h-full min-w-0 ${meta.accentBorder}`}
+                  >
+                    <div className="flex flex-col flex-1 min-w-0">
+                      <div className={`relative aspect-[4/3] w-full overflow-hidden bg-gradient-to-br ${meta.fallbackBg}`}>
+                        {!imageFailed ? (
+                          <img
+                            src={coverSrc}
+                            alt={meta.shortTitle}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedCovers((prev) => ({ ...prev, [cat.slug]: true }))
+                            }
+                            className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04]"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center text-white/90">
+                            <Heart className="w-7 h-7 mb-1.5 text-amber-200" />
+                            <span className="font-fraunces text-sm font-bold">{meta.shortTitle}</span>
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent pointer-events-none" />
+                        <span className="absolute bottom-2 left-2.5 text-[11px] font-semibold text-amber-200 tabular-nums">
+                          From ₹{cat.basePrice}
+                        </span>
+                      </div>
 
-                  <div className="pt-2 pb-4 border-b border-rose-100 flex flex-wrap items-baseline gap-1.5">
-                    <span className="font-fraunces text-4xl font-bold text-[#2B0D18] tabular-nums">
-                      ₹{pkg.price}
-                    </span>
-                    <span className="text-xs text-[#6B5059] tabular-nums">
-                      one-time · {pkg.validityDays} days hosting
-                    </span>
-                  </div>
+                      <div className="p-3 sm:p-4 flex flex-col flex-1 space-y-1.5 min-w-0">
+                        <h3 className={`font-fraunces text-[15px] sm:text-lg font-bold leading-snug ${meta.accentText}`}>
+                          {meta.shortTitle}
+                        </h3>
+                        <p className="text-xs sm:text-[13px] text-[#5C444D] leading-snug line-clamp-3">
+                          {meta.shortDesc}
+                        </p>
+                      </div>
+                    </div>
 
-                  <ul className="space-y-2.5 text-sm text-[#3C252D]">
-                    <li className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-rose-700 shrink-0" />
-                      <span className="tabular-nums">Up to {pkg.maxPhotos} memory photos</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-rose-700 shrink-0" />
-                      <span className="tabular-nums">Up to {pkg.maxVideos} celebration / gift videos</span>
-                    </li>
-                    <li className="flex items-center gap-2.5">
-                      <Check className="w-4 h-4 text-rose-700 shrink-0" />
-                      <span>
-                        {pkg.customAudio
-                          ? 'Custom music + voice note studio'
-                          : 'Built-in chime & melody audio'}
-                      </span>
-                    </li>
-                    {pkg.features.map((feat) => (
-                      <li key={feat} className="flex items-center gap-2.5">
-                        <Check className="w-4 h-4 text-rose-700 shrink-0" />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => navigateTo(`/order?package=${encodeURIComponent(pkg.id)}`)}
-                  className={`mt-7 w-full min-h-[44px] py-3 px-4 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-200 ${
-                    pkg.isPopular
-                      ? 'bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white shadow-sm'
-                      : 'bg-[#2B0D18] hover:bg-[#3F1324] text-white'
-                  }`}
-                >
-                  Select {pkg.name}
-                </button>
-              </div>
-              ))}
+                    <div className="px-2.5 pb-3 sm:px-4 sm:pb-4 pt-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigateTo(demoUrl);
+                        }}
+                        className={`w-full min-h-[42px] px-2 py-2 sm:px-3 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-semibold leading-tight text-center flex items-center justify-center gap-1 cursor-pointer transition-colors ${meta.buttonClass}`}
+                      >
+                        <span>Customize Your Surprise</span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
-        </div>
-      </section>
+        </section>
 
-      {/* HOW IT WORKS */}
-      <section id="how-it-works" className="max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20">
-        <div className="max-w-2xl mb-12">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rose-800 mb-2">
-            Simple & Secure Process
-          </p>
-          <h2 className="font-fraunces text-3xl sm:text-4xl font-bold text-[#2B0D18] text-balance">
-            From order to surprise reveal in four clear steps
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {HOW_IT_WORKS.map((item) => (
-            <div
-              key={item.step}
-              className="rounded-2xl border border-rose-200/70 bg-white p-6 space-y-3 hover:border-rose-300 hover:shadow-md transition-all duration-300"
-            >
-              <div className="font-fraunces text-3xl font-bold text-rose-700 tabular-nums">
-                {item.step}
-              </div>
-              <h3 className="font-fraunces text-lg font-bold text-[#2B0D18]">
-                {item.title}
-              </h3>
-              <p className="text-sm text-[#5C444D] leading-relaxed">{item.description}</p>
+        {/* 3. HOW IT WORKS — EXACT 3 CLEAR STEPS */}
+        <section id="how-it-works" className="bg-gradient-to-b from-[#F6ECE7] to-[#FCF7F4] border-y border-rose-200/70 py-10 sm:py-16">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="max-w-2xl mb-7 sm:mb-10">
+              <p className="text-xs font-semibold tracking-[0.14em] uppercase text-rose-800 mb-1.5">
+                How it works
+              </p>
+              <h2 className="font-fraunces text-2xl sm:text-4xl font-bold text-[#2B0D18] text-balance">
+                Create and share your surprise in three simple steps
+              </h2>
             </div>
-          ))}
-        </div>
-      </section>
 
-      {/* TESTIMONIALS */}
-      <section className="bg-[#180810] text-stone-100 py-16 sm:py-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="max-w-2xl mb-10">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-300/90 mb-2">
-              Real Celebrations
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+              {HOW_IT_WORKS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={item.step}
+                    className="rounded-2xl border border-rose-200/80 bg-white p-5 sm:p-6 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200/70 text-rose-800 flex items-center justify-center shrink-0">
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <span className="font-fraunces text-2xl font-bold text-rose-700/80 tabular-nums">
+                        {item.step}
+                      </span>
+                    </div>
+                    <h3 className="font-fraunces text-lg sm:text-xl font-bold text-[#2B0D18]">
+                      {item.title}
+                    </h3>
+                    <p className="text-sm text-[#5C444D] leading-relaxed">{item.description}</p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-7 sm:mt-8 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigateTo('/order')}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[44px] rounded-xl bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white text-sm font-semibold cursor-pointer transition-colors"
+              >
+                <span>Create Your Surprise</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection('pricing')}
+                className="inline-flex items-center justify-center px-5 py-3 min-h-[44px] rounded-xl border border-rose-300/80 bg-white hover:bg-rose-50 text-[#2B0D18] text-sm font-semibold cursor-pointer transition-colors"
+              >
+                View Pricing
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 4. FEATURED THEMES (INTERACTIVE PREVIEWS) */}
+        {categories.length > 0 && (
+          <section id="featured-themes" className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-16">
+            <div className="max-w-2xl mb-7 sm:mb-10">
+              <p className="text-xs font-semibold tracking-[0.14em] uppercase text-rose-800 mb-1.5">
+                Featured theme previews
+              </p>
+              <h2 className="font-fraunces text-2xl sm:text-4xl font-bold text-[#2B0D18] text-balance">
+                See what your loved one opens
+              </h2>
+              <p className="text-sm sm:text-base text-[#5C444D] mt-1.5 leading-relaxed">
+                Each occasion uses its own custom visual design, interactions, and music atmosphere.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
+              {categories.map((cat) => {
+                const spec = getCanonicalSpec(cat.slug);
+                return (
+                  <article
+                    key={`preview-${cat.id}`}
+                    className="rounded-2xl border border-rose-200/75 bg-white overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-shadow"
+                  >
+                    <div>
+                      <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#1A0810]">
+                        <OccasionLivePreview slug={cat.slug} />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent pointer-events-none" />
+                        <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-2 text-white">
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-medium text-amber-200/95">
+                              {cat.name}
+                            </div>
+                            <h3 className="font-fraunces text-lg sm:text-xl font-bold leading-tight truncate">
+                              {spec.themeName}
+                            </h3>
+                          </div>
+                          <span className="text-sm font-bold text-amber-200 tabular-nums shrink-0">
+                            ₹{cat.basePrice}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-4 sm:p-5 space-y-3">
+                        <div className="flex items-center justify-between gap-3 text-xs text-[#6B5059] min-w-0">
+                          <span className="truncate font-medium">{spec.themeSubtitle}</span>
+                          <div className="flex items-center gap-1 shrink-0" aria-label="Theme color palette">
+                            {spec.paletteSwatches.map((hex) => (
+                              <span
+                                key={hex}
+                                className="w-3 h-3 rounded-full border border-stone-300"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+
+                        {cat.features && cat.features.length > 0 && (
+                          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5 pt-2 border-t border-rose-100 text-xs text-[#3C252D]">
+                            {cat.features.slice(0, 4).map((feat) => (
+                              <li key={feat} className="flex items-center gap-1.5 min-w-0">
+                                <Check className="w-3.5 h-3.5 text-rose-700 shrink-0" />
+                                <span className="truncate">{feat}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-2 border-t border-rose-100 flex flex-col sm:flex-row gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => navigateTo(`/order?category=${encodeURIComponent(cat.id)}`)}
+                        className="w-full sm:flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
+                      >
+                        Order This Theme
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo(`/demo/${encodeURIComponent(cat.slug)}`)}
+                        className="w-full sm:w-auto min-h-[44px] py-2.5 px-4 rounded-xl border border-rose-200 hover:bg-rose-50 text-[#2B0D18] text-xs sm:text-sm font-semibold cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Play className="w-3.5 h-3.5 text-rose-700 fill-rose-700" />
+                        <span>Live Demo</span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* PRICING PACKAGES */}
+        <section id="pricing" className="bg-[#F6ECE7] border-y border-rose-200/70 py-10 sm:py-16">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="max-w-2xl mb-7 sm:mb-10">
+              <p className="text-xs font-semibold tracking-[0.14em] uppercase text-rose-800 mb-1.5">
+                One-time pricing
+              </p>
+              <h2 className="font-fraunces text-2xl sm:text-4xl font-bold text-[#2B0D18] text-balance">
+                Choose a package for your surprise
+              </h2>
+              <p className="text-sm sm:text-base text-[#5C444D] mt-1.5">
+                One-time payment in INR via UPI. Every package includes customization for your selected occasion and a private sharing link.
+              </p>
+            </div>
+
+            {bootstrapLoading && packages.length === 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+                {[1, 2, 3].map((i) => (
+                  <div key={i} className="h-72 rounded-2xl border border-rose-200/70 bg-white animate-pulse" />
+                ))}
+              </div>
+            ) : packages.length === 0 ? (
+              <div className="rounded-2xl border border-rose-200 bg-white p-6 text-center space-y-3">
+                <p className="text-sm font-semibold text-[#2B0D18]">
+                  {bootstrapError ? 'Unable to load pricing packages.' : 'No pricing packages are currently published.'}
+                </p>
+                <button
+                  type="button"
+                  disabled={retryingCatalog}
+                  onClick={handleRetryCatalog}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${retryingCatalog ? 'animate-spin' : ''}`} />
+                  <span>{retryingCatalog ? 'Retrying...' : 'Reload Pricing'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+                {packages.map((pkg) => (
+                  <div
+                    key={pkg.id}
+                    className={`rounded-2xl p-5 sm:p-6 flex flex-col justify-between bg-white ${
+                      pkg.isPopular
+                        ? 'border-2 border-rose-700 shadow-lg shadow-rose-900/10'
+                        : 'border border-rose-200/80 shadow-xs'
+                    }`}
+                  >
+                    <div className="space-y-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-fraunces text-xl font-bold text-[#2B0D18]">
+                          {pkg.name}
+                        </h3>
+                        {pkg.isPopular && (
+                          <span className="text-xs font-semibold text-amber-800 whitespace-nowrap">
+                            Popular
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-sm text-[#5C444D] leading-relaxed">{pkg.description}</p>
+
+                      <div className="pt-1 pb-3 border-b border-rose-100 flex flex-wrap items-baseline gap-1.5">
+                        <span className="font-fraunces text-3xl sm:text-4xl font-bold text-[#2B0D18] tabular-nums">
+                          ₹{pkg.price}
+                        </span>
+                        <span className="text-xs text-[#6B5059] tabular-nums">
+                          one-time · {pkg.validityDays} days hosting
+                        </span>
+                      </div>
+
+                      <ul className="space-y-2 text-sm text-[#3C252D]">
+                        <li className="flex items-center gap-2">
+                          <Check className="w-4 h-4 text-rose-700 shrink-0" />
+                          <span className="tabular-nums">Up to {pkg.maxPhotos} photos</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <Check className="w-4 h-4 text-rose-700 shrink-0" />
+                          <span className="tabular-nums">Up to {pkg.maxVideos} videos</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <Check className="w-4 h-4 text-rose-700 shrink-0" />
+                          <span>
+                            {pkg.customAudio
+                              ? 'Custom music + voice note studio'
+                              : 'Built-in chime & melody audio'}
+                          </span>
+                        </li>
+                        {pkg.features.map((feat) => (
+                          <li key={feat} className="flex items-center gap-2">
+                            <Check className="w-4 h-4 text-rose-700 shrink-0" />
+                            <span>{feat}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => navigateTo(`/order?package=${encodeURIComponent(pkg.id)}`)}
+                      className={`mt-6 w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold cursor-pointer transition-colors ${
+                        pkg.isPopular
+                          ? 'bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white'
+                          : 'bg-[#2B0D18] hover:bg-[#3F1324] text-white'
+                      }`}
+                    >
+                      Select {pkg.name}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 5. VERIFIED TRUST & PRIVACY INFORMATION */}
+        <section id="trust" className="bg-[#180810] text-stone-100 py-10 sm:py-16">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="max-w-2xl mb-7 sm:mb-10">
+              <p className="text-xs font-semibold tracking-[0.14em] uppercase text-amber-300/90 mb-1.5">
+                Privacy, orders &amp; trust
+              </p>
+              <h2 className="font-fraunces text-2xl sm:text-4xl font-bold text-white text-balance">
+                Clear details on how {brandName} handles your surprise
+              </h2>
+              <p className="text-sm sm:text-base text-rose-100/80 mt-1.5 leading-relaxed">
+                Straightforward facts about recipient access, uploaded media, link controls, and UPI payment verification.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+              {TRUST_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={item.title}
+                    className="rounded-2xl border border-white/12 bg-white/[0.04] p-5 space-y-2.5"
+                  >
+                    <Icon className="w-5 h-5 text-amber-300 shrink-0" />
+                    <h3 className="font-fraunces text-lg font-bold text-white">
+                      {item.title}
+                    </h3>
+                    <p className="text-sm text-rose-100/80 leading-relaxed">
+                      {item.description}
+                    </p>
+                  </div>
+                );
+              })}
+
+              <div className="rounded-2xl border border-amber-300/25 bg-white/[0.06] p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-2">
+                  <ShieldCheck className="w-5 h-5 text-amber-300 shrink-0" />
+                  <h3 className="font-fraunces text-lg font-bold text-white">
+                    Read our full policies
+                  </h3>
+                  <p className="text-sm text-rose-100/80 leading-relaxed">
+                    Review how data, payments, and surprise hosting are handled before you place an order.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-4 text-xs font-semibold text-amber-200">
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('/privacy')}
+                    className="underline underline-offset-4 hover:text-white cursor-pointer min-h-[36px]"
+                  >
+                    Privacy Policy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('/terms')}
+                    className="underline underline-offset-4 hover:text-white cursor-pointer min-h-[36px]"
+                  >
+                    Terms of Service
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 6. FAQs */}
+        <section id="faq" className="max-w-4xl mx-auto px-4 sm:px-6 py-10 sm:py-16">
+          <div className="max-w-2xl mb-6 sm:mb-9">
+            <p className="text-xs font-semibold tracking-[0.14em] uppercase text-rose-800 mb-1.5">
+              FAQs
             </p>
-            <h2 className="font-fraunces text-3xl sm:text-4xl font-bold text-white text-balance">
-              Crafted for couples and loved ones across India
+            <h2 className="font-fraunces text-2xl sm:text-4xl font-bold text-[#2B0D18]">
+              Common questions
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {TESTIMONIALS.map((t) => (
-              <div
-                key={t.name}
-                className="rounded-2xl border border-white/10 bg-white/5 p-6 flex flex-col justify-between space-y-5 hover:border-amber-200/30 transition-colors"
-              >
-                <p className="text-sm text-rose-100/90 leading-relaxed font-serif-romantic italic">
-                  &ldquo;{t.quote}&rdquo;
-                </p>
-                <div className="pt-4 border-t border-white/10 flex items-center justify-between text-xs gap-2">
-                  <div>
-                    <div className="font-semibold text-white">{t.name}</div>
-                    <div className="text-rose-200/70">{t.city}</div>
-                  </div>
-                  <div className="text-amber-200 font-medium text-right">{t.occasion}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* FAQ */}
-      <section id="faq" className="max-w-4xl mx-auto px-4 sm:px-6 py-16 sm:py-20">
-        <div className="text-center mb-10">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rose-800 mb-2">
-            Frequently Asked Questions
-          </p>
-          <h2 className="font-fraunces text-3xl sm:text-4xl font-bold text-[#2B0D18]">
-            Everything you might want to know
-          </h2>
-        </div>
-
-        <div className="space-y-3">
-          {FAQS.map((item, idx) => {
-            const isOpen = openFaq === idx;
-            return (
-              <div
-                key={item.q}
-                className="rounded-2xl border border-rose-200/70 bg-white overflow-hidden"
-              >
-                <button
-                  type="button"
-                  onClick={() => setOpenFaq(isOpen ? null : idx)}
-                  className="w-full px-6 py-4 text-left flex items-center justify-between gap-4 cursor-pointer hover:bg-rose-50/50 transition-colors"
+          <div className="space-y-2.5 sm:space-y-3">
+            {FAQS.map((item, idx) => {
+              const isOpen = openFaq === idx;
+              return (
+                <div
+                  key={item.q}
+                  className="rounded-2xl border border-rose-200/75 bg-white overflow-hidden"
                 >
-                  <span className="font-semibold text-sm sm:text-base text-[#2B0D18]">
-                    {item.q}
-                  </span>
-                  <ChevronDown
-                    className={`w-4 h-4 text-rose-700 shrink-0 transition-transform duration-200 ${
-                      isOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-                <AnimatePresence initial={false}>
-                  {isOpen && (
-                    <motion.div
-                      initial={reducedMotion ? false : { opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={reducedMotion ? undefined : { opacity: 0, height: 0 }}
-                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                      className="overflow-hidden"
-                    >
-                      <div className="px-6 pb-5 text-sm text-[#5C444D] leading-relaxed border-t border-rose-100 pt-3">
-                        {item.a}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaq(isOpen ? null : idx)}
+                    className="w-full px-4 sm:px-6 py-4 text-left flex items-center justify-between gap-4 cursor-pointer hover:bg-rose-50/45 transition-colors min-h-[52px]"
+                  >
+                    <span className="font-semibold text-sm sm:text-base text-[#2B0D18]">
+                      {item.q}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-rose-700 shrink-0 transition-transform duration-200 ${
+                        isOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  <AnimatePresence initial={false}>
+                    {isOpen && (
+                      <motion.div
+                        initial={reducedMotion ? false : { opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={reducedMotion ? undefined : { opacity: 0, height: 0 }}
+                        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                        className="overflow-hidden"
+                      >
+                        <div className="px-4 sm:px-6 pb-4 sm:pb-5 text-sm text-[#5C444D] leading-relaxed border-t border-rose-100 pt-3">
+                          {item.a}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
-      {/* FOOTER */}
+        {/* 7. CONTACT / SUPPORT */}
+        <section id="contact" className="max-w-4xl mx-auto px-4 sm:px-6 pb-12 sm:pb-16">
+          <div className="rounded-2xl border border-rose-200/80 bg-white p-5 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="space-y-1.5 max-w-md">
+              <p className="text-xs font-semibold tracking-[0.14em] uppercase text-rose-800">
+                Contact &amp; Support
+              </p>
+              <h2 className="font-fraunces text-2xl sm:text-3xl font-bold text-[#2B0D18]">
+                Need help with an order or surprise?
+              </h2>
+              <p className="text-sm text-[#5C444D] leading-relaxed">
+                Reach out for help with UPI payment verification, customizing your surprise, or data deletion requests.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2.5 text-sm min-w-0">
+              <a
+                href={`mailto:${supportEmail}`}
+                className="inline-flex items-center gap-2.5 px-4 py-2.5 min-h-[44px] rounded-xl border border-rose-200 hover:bg-rose-50 text-[#2B0D18] font-medium transition-colors"
+              >
+                <Mail className="w-4 h-4 text-rose-700 shrink-0" />
+                <span className="break-all">{supportEmail}</span>
+              </a>
+              <a
+                href={`tel:${supportPhone.replace(/\s+/g, '')}`}
+                className="inline-flex items-center gap-2.5 px-4 py-2.5 min-h-[44px] rounded-xl border border-rose-200 hover:bg-rose-50 text-[#2B0D18] font-medium transition-colors"
+              >
+                <Phone className="w-4 h-4 text-rose-700 shrink-0" />
+                <span className="tabular-nums">{supportPhone}</span>
+              </a>
+              {whatsappDigits && (
+                <a
+                  href={`https://wa.me/${whatsappDigits}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-900 font-medium transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span className="tabular-nums">WhatsApp: +{whatsappDigits}</span>
+                </a>
+              )}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* 8. FOOTER */}
       <footer className="border-t border-rose-200/80 bg-[#F6ECE7]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 md:grid-cols-3 gap-8">
-          <div className="space-y-3">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-8">
+          <div className="space-y-2.5">
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-rose-700 to-rose-900 text-white flex items-center justify-center">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-rose-700 to-rose-900 text-white flex items-center justify-center">
                 <Heart className="w-4 h-4 fill-amber-200 text-amber-200" />
               </div>
               <span className="font-fraunces text-xl font-bold text-[#2B0D18]">
@@ -742,50 +958,51 @@ export function LandingPage() {
             <p className="text-sm text-[#5C444D] leading-relaxed">
               {settings?.tagline || 'Personalized Digital Surprises Crafted With Love.'}
             </p>
-            <div className="pt-1">
-              <PWAInstallButton variant="compact" />
-            </div>
           </div>
 
-          <div className="space-y-2.5 text-sm min-w-0">
-            <div className="font-semibold text-[#2B0D18]">Customer Support</div>
-            <div className="flex items-center gap-2 text-[#5C444D] min-w-0">
-              <Mail className="w-4 h-4 text-rose-700 shrink-0" />
-              <span className="break-all">{settings?.supportEmail || 'support@lovewish.in'}</span>
-            </div>
-            <div className="flex items-center gap-2 text-[#5C444D] min-w-0">
-              <Phone className="w-4 h-4 text-rose-700 shrink-0" />
-              <span className="tabular-nums break-words">{settings?.supportPhone || '+91 98765 43210'}</span>
-            </div>
-            {settings?.whatsappNumber && (
-              <div className="flex items-center gap-2 text-[#5C444D] min-w-0">
-                <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span className="tabular-nums break-words">WhatsApp Support: +{settings.whatsappNumber}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-2.5 text-sm">
-            <div className="font-semibold text-[#2B0D18]">Platform Access</div>
-            <div className="flex flex-col items-start gap-2">
-              <button
-                type="button"
-                onClick={() => navigateTo('/order')}
-                className="text-[#5C444D] hover:text-rose-800 cursor-pointer transition-colors"
-              >
-                Place a New Order
+          <div className="space-y-2 text-sm">
+            <div className="font-semibold text-[#2B0D18]">Explore</div>
+            <div className="flex flex-col items-start gap-1.5">
+              <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} className="text-[#5C444D] hover:text-rose-800 cursor-pointer py-0.5">
+                Home
               </button>
-              <button
-                type="button"
-                onClick={() => navigateTo('/login')}
-                className="text-[#5C444D] hover:text-rose-800 cursor-pointer transition-colors"
-              >
+              <button type="button" onClick={() => scrollToSection('categories')} className="text-[#5C444D] hover:text-rose-800 cursor-pointer py-0.5">
+                Explore Themes
+              </button>
+              <button type="button" onClick={() => scrollToSection('how-it-works')} className="text-[#5C444D] hover:text-rose-800 cursor-pointer py-0.5">
+                How It Works
+              </button>
+              <button type="button" onClick={() => scrollToSection('pricing')} className="text-[#5C444D] hover:text-rose-800 cursor-pointer py-0.5">
+                Pricing
+              </button>
+              <button type="button" onClick={() => scrollToSection('faq')} className="text-[#5C444D] hover:text-rose-800 cursor-pointer py-0.5">
+                FAQs
+              </button>
+              <button type="button" onClick={() => scrollToSection('contact')} className="text-[#5C444D] hover:text-rose-800 cursor-pointer py-0.5">
+                Contact
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2 text-sm">
+            <div className="font-semibold text-[#2B0D18]">Account &amp; Legal</div>
+            <div className="flex flex-col items-start gap-1.5">
+              <button type="button" onClick={() => navigateTo('/order')} className="text-[#5C444D] hover:text-rose-800 cursor-pointer py-0.5">
+                Create Your Surprise
+              </button>
+              <button type="button" onClick={() => navigateTo('/login')} className="text-[#5C444D] hover:text-rose-800 cursor-pointer py-0.5">
                 Customer Login
+              </button>
+              <button type="button" onClick={() => navigateTo('/privacy')} className="text-[#5C444D] hover:text-rose-800 cursor-pointer py-0.5">
+                Privacy Policy
+              </button>
+              <button type="button" onClick={() => navigateTo('/terms')} className="text-[#5C444D] hover:text-rose-800 cursor-pointer py-0.5">
+                Terms of Service
               </button>
               <button
                 type="button"
                 onClick={() => navigateTo('/admin/login')}
-                className="inline-flex items-center gap-1.5 text-stone-600 hover:text-[#2B0D18] cursor-pointer text-xs pt-1 transition-colors"
+                className="inline-flex items-center gap-1.5 text-stone-600 hover:text-[#2B0D18] cursor-pointer text-xs pt-1"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>Super Admin Portal</span>
@@ -794,27 +1011,8 @@ export function LandingPage() {
           </div>
         </div>
 
-        <div className="border-t border-rose-200/70 py-4 px-4 text-center text-xs text-[#6B5059] space-y-2">
-          <div className="flex flex-wrap items-center justify-center gap-4">
-            <button
-              type="button"
-              onClick={() => navigateTo('/privacy')}
-              className="hover:text-rose-800 underline underline-offset-2 cursor-pointer transition-colors"
-            >
-              Privacy Policy
-            </button>
-            <span aria-hidden="true" className="text-rose-300">·</span>
-            <button
-              type="button"
-              onClick={() => navigateTo('/terms')}
-              className="hover:text-rose-800 underline underline-offset-2 cursor-pointer transition-colors"
-            >
-              Terms of Service
-            </button>
-          </div>
-          <div>
-            © {new Date().getFullYear()} {brandName}. All personalized surprises remain private to their creators and recipients.
-          </div>
+        <div className="border-t border-rose-200/70 py-4 px-4 text-center text-xs text-[#6B5059]">
+          © {new Date().getFullYear()} {brandName}. Personalized surprises are hosted on private, non-indexable share links.
         </div>
       </footer>
     </div>

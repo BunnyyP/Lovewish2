@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import { PublicNavbar } from '../components/PublicNavbar';
 import { OrderRecord, PaymentRecord, PlatformSettings } from '../types';
-import { api } from '../services/apiClient';
+import { api, getAdminToken, getCustomerToken } from '../services/apiClient';
+import { formatFriendlyAppError } from '../services/firebaseClient';
 import {
   extractPaymentIdFromProofRef,
   fetchOrderForPaymentFromFirestore,
@@ -29,7 +30,7 @@ import { uploadMediaToServer } from '../services/mediaCloudService';
 import { usePlatform } from '../context/PlatformContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { validateFileUpload } from '../utils/validation';
-import { navigateTo, useAppRoute } from '../utils/router';
+import { navigateBack, navigateTo, useAppRoute } from '../utils/router';
 
 interface PaymentPageProps {
   orderId: string;
@@ -75,6 +76,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
   const [utrNumber, setUtrNumber] = useState('');
   const [screenshotUrl, setScreenshotUrl] = useState('');
   const [screenshotPreviewUrl, setScreenshotPreviewUrl] = useState('');
+  const [previewLoadFailed, setPreviewLoadFailed] = useState(false);
   const [uploadingProof, setUploadingProof] = useState(false);
   const [submittingProof, setSubmittingProof] = useState(false);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
@@ -82,7 +84,53 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
   const [copiedOrder, setCopiedOrder] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const { firebaseAuthReady, firebaseUser, settings: contextSettings } = usePlatform();
+  const {
+    firebaseAuthReady,
+    firebaseUser,
+    customerUser,
+    sessionLoading,
+    settings: contextSettings,
+  } = usePlatform();
+  const contextSettingsRef = useRef<PlatformSettings | null>(contextSettings);
+  contextSettingsRef.current = contextSettings;
+  const firebaseUserUid = firebaseUser?.uid || '';
+  const hasFirebaseUser = Boolean(firebaseUser);
+  const customerUserUid = customerUser?.uid || '';
+  const previewObjectUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewObjectUrlRef.current) {
+        URL.revokeObjectURL(previewObjectUrlRef.current);
+        previewObjectUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  const loadAuthorizedProofPreview = useCallback(async (rawUrl: string) => {
+    setPreviewLoadFailed(false);
+    if (!rawUrl || !rawUrl.startsWith('/api/media/') || rawUrl.includes('token=')) {
+      return;
+    }
+    const token = getCustomerToken() || getAdminToken();
+    if (!token) return;
+    try {
+      const resp = await fetch(rawUrl, {
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) return;
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      if (previewObjectUrlRef.current) {
+        URL.revokeObjectURL(previewObjectUrlRef.current);
+      }
+      previewObjectUrlRef.current = objUrl;
+      setScreenshotPreviewUrl(objUrl);
+    } catch {
+      // Leave default URL / onError handler
+    }
+  }, []);
 
   const loadOrderData = useCallback(async (isManualRefresh = false) => {
     if (isManualRefresh) {
@@ -101,28 +149,32 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       let apiSettings: PlatformSettings | null = null;
 
       if (apiRes && !(apiRes instanceof Error)) {
-        resolvedOrder = apiRes.order;
-        resolvedPayment = apiRes.payment;
-        apiSettings = apiRes.settings;
-      } else if (firebaseUser) {
+        resolvedOrder = apiRes.order || null;
+        resolvedPayment = apiRes.payment || null;
+        apiSettings = apiRes.settings || null;
+      }
+
+      if ((!resolvedOrder || !resolvedPayment) && hasFirebaseUser) {
         const fsOrderData = await fetchOrderForPaymentFromFirestore(orderId);
-        if (fsOrderData?.order && fsOrderData.payment) {
-          resolvedOrder = fsOrderData.order;
-          resolvedPayment = fsOrderData.payment;
-        } else {
-          throw apiRes instanceof Error ? apiRes : new Error('Order not found.');
+        if (fsOrderData?.order) {
+          resolvedOrder = resolvedOrder || fsOrderData.order;
         }
-      } else {
-        throw apiRes instanceof Error ? apiRes : new Error('Order not found.');
+        if (fsOrderData?.payment) {
+          resolvedPayment = resolvedPayment || fsOrderData.payment;
+        }
       }
 
       if (!resolvedOrder || !resolvedPayment) {
-        throw apiRes instanceof Error ? apiRes : new Error('Order or payment record not found.');
+        if (apiRes instanceof Error) {
+          throw apiRes;
+        }
+        throw new Error('Order or payment record could not be found. Please refresh or sign in again.');
       }
 
-      const mergedStep1 = pickFresherTimestamped(apiSettings, contextSettings);
+      const currentContextSettings = contextSettingsRef.current;
+      const mergedStep1 = pickFresherTimestamped(apiSettings, currentContextSettings);
       const effectiveSettings =
-        pickFresherTimestamped(mergedStep1, fsSettings) || apiSettings || contextSettings;
+        pickFresherTimestamped(mergedStep1, fsSettings) || apiSettings || currentContextSettings;
       if (!effectiveSettings) {
         throw new Error('Payment settings are temporarily unavailable. Please retry.');
       }
@@ -134,21 +186,28 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         setUtrNumber((prev) => prev || resolvedPayment!.utrNumber || '');
       }
       if (resolvedPayment.screenshotUrl) {
-        setScreenshotUrl((prev) => prev || resolvedPayment!.screenshotUrl || '');
-        const proofPaymentId = extractPaymentIdFromProofRef(resolvedPayment.screenshotUrl);
+        const savedShot = resolvedPayment.screenshotUrl;
+        setScreenshotUrl((prev) => prev || savedShot);
+        const proofPaymentId = extractPaymentIdFromProofRef(savedShot);
         if (proofPaymentId) {
           fetchPaymentProofFromFirestore(proofPaymentId).then((dataUrl) => {
-            if (dataUrl) setScreenshotPreviewUrl(dataUrl);
+            if (dataUrl) {
+              setScreenshotPreviewUrl(dataUrl);
+              setPreviewLoadFailed(false);
+            }
           });
+        } else if (savedShot.startsWith('/api/media/') && !savedShot.includes('token=')) {
+          loadAuthorizedProofPreview(savedShot);
         } else {
-          setScreenshotPreviewUrl((prev) => prev || resolvedPayment!.screenshotUrl || '');
+          setScreenshotPreviewUrl((prev) => prev || savedShot);
+          setPreviewLoadFailed(false);
         }
       }
 
       // Generate scannable UPI link & QR code using freshest configured UPI ID, amount, and Order ID
-      const upiId = effectiveSettings.upiId || 'lovewish.pay@upi';
+      const upiId = (effectiveSettings.upiId || '').trim() || 'lovewish.pay@upi';
       const merchant =
-        effectiveSettings.upiMerchantName || effectiveSettings.brandName || 'LoveWish';
+        (effectiveSettings.upiMerchantName || '').trim() || effectiveSettings.brandName || 'LoveWish';
       const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(
         merchant
       )}&am=${resolvedOrder.amount}&cu=INR&tn=${encodeURIComponent(resolvedOrder.orderCode)}`;
@@ -164,24 +223,25 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         setTimeout(() => setRefreshFeedback(null), 3000);
       }
     } catch (err: any) {
-      setError(err?.message || 'Unable to load payment details for this order.');
+      setError(formatFriendlyAppError(err, 'Unable to load payment details for this order.'));
     } finally {
       setLoading(false);
       if (isManualRefresh) setRefreshing(false);
     }
-  }, [orderId, accessToken, contextSettings, firebaseUser]);
+  }, [orderId, accessToken, hasFirebaseUser, loadAuthorizedProofPreview]);
 
   useEffect(() => {
+    if (sessionLoading) return;
     loadOrderData(false);
-  }, [loadOrderData]);
+  }, [loadOrderData, sessionLoading, customerUserUid, firebaseAuthReady, firebaseUserUid]);
 
   useEffect(() => {
-    if (!firebaseAuthReady || !firebaseUser || !payment?.id) return;
-    if (firebaseUser.uid !== payment.customerUid) return;
+    if (!firebaseAuthReady || !firebaseUserUid || !payment?.id) return;
+    if (firebaseUserUid !== payment.customerUid) return;
     return subscribePaymentFromFirestore(payment.id, (fsPayment) => {
       setPayment((prev) => (prev ? { ...prev, ...fsPayment } : fsPayment));
     });
-  }, [firebaseAuthReady, firebaseUser?.uid, payment?.id, payment?.customerUid]);
+  }, [firebaseAuthReady, firebaseUserUid, payment?.id, payment?.customerUid]);
 
   const handleCopy = async (val: string, type: 'upi' | 'order' | 'link') => {
     const ok = await copyTextToClipboard(val);
@@ -209,6 +269,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     }
     setUploadingProof(true);
     setError(null);
+    setPreviewLoadFailed(false);
     try {
       const readDataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -217,6 +278,30 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         reader.readAsDataURL(file);
       });
 
+      const canonicalOrderId = order?.id || orderId;
+      let uploadedUrl = '';
+
+      // Primary server upload stores payment screenshots privately with Bearer/cookie or order token auth
+      try {
+        const res = await uploadMediaToServer(file, file.name, file.type, {
+          orderId: canonicalOrderId,
+          orderAccessToken: accessToken || undefined,
+          purpose: 'payment_proof',
+        });
+        if (res.url && !res.url.startsWith('blob:')) {
+          uploadedUrl = res.url;
+        }
+      } catch (serverUploadErr) {
+        console.warn('Server payment proof upload fallback notice:', serverUploadErr);
+      }
+
+      if (uploadedUrl) {
+        setScreenshotUrl(uploadedUrl);
+        setScreenshotPreviewUrl(readDataUrl || uploadedUrl);
+        return;
+      }
+
+      // Secondary fallback: Firestore proof subcollection (only succeeds when matching rule is deployed)
       if (
         firebaseUser?.emailVerified &&
         payment?.id &&
@@ -233,18 +318,14 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         return;
       }
 
-      const res = await uploadMediaToServer(file, file.name, file.type, {
-        orderId,
-        orderAccessToken: accessToken,
-      });
-      if (res.url && !res.url.startsWith('blob:')) {
-        setScreenshotUrl(res.url);
-        setScreenshotPreviewUrl(res.url);
-      } else {
-        setError('Screenshot upload could not reach persistent storage. You can still submit your 12-digit UTR number.');
-      }
+      setError('Screenshot upload could not reach persistent storage. You can still submit your 12-digit UTR number.');
     } catch (err: any) {
-      setError(err?.message || 'Failed to upload screenshot. Please enter your UTR reference number.');
+      setError(
+        formatFriendlyAppError(
+          err,
+          'Failed to upload screenshot. You can still submit your 12-digit UTR reference number.'
+        )
+      );
     } finally {
       setUploadingProof(false);
     }
@@ -283,26 +364,53 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         updatedAt: nowIso,
       };
 
-      // Persist payment proof directly to Firestore when signed in as the verified order owner.
-      if (firebaseUser?.emailVerified && firebaseUser.uid === order.customerUid) {
-        await submitCustomerPaymentProofInFirestore(nextOrder, nextPayment);
+      const canUpdatePendingInFirestore =
+        Boolean(firebaseUser?.emailVerified && firebaseUser.uid === order.customerUid) &&
+        payment.status === 'pending';
+
+      let savedToFirestore = false;
+      let firestoreError: unknown = null;
+      if (canUpdatePendingInFirestore) {
+        try {
+          await submitCustomerPaymentProofInFirestore(nextOrder, nextPayment);
+          savedToFirestore = true;
+        } catch (fsErr) {
+          firestoreError = fsErr;
+          console.warn('Firestore payment proof sync warning:', fsErr);
+        }
       }
 
-      const apiRes = await api
-        .submitPaymentProof(orderId, {
-          accessToken,
+      let apiRes: { success: boolean; order: OrderRecord; payment: PaymentRecord } | null = null;
+      let apiError: unknown = null;
+      try {
+        apiRes = await api.submitPaymentProof(order.id, {
+          accessToken: accessToken || undefined,
           utrNumber: trimmedUtr || undefined,
           screenshotUrl: screenshotUrl || undefined,
-        })
-        .catch(() => null);
+        });
+      } catch (err) {
+        apiError = err;
+      }
+
+      if (!apiRes && !savedToFirestore) {
+        const primaryError = apiError || firestoreError;
+        throw new Error(
+          formatFriendlyAppError(
+            primaryError,
+            'Could not save your payment proof. Please sign in again and retry.'
+          )
+        );
+      }
 
       setOrder(apiRes?.order || nextOrder);
       setPayment(apiRes?.payment || nextPayment);
       setSubmitMessage(
-        'Payment proof submitted (Status: Pending Verification). A Super Admin will manually verify your payment before activating your account.'
+        apiRes
+          ? 'Payment proof submitted (Status: Pending Verification). A Super Admin will manually verify your payment before activating your account.'
+          : 'Payment proof saved to your order record (Status: Pending Verification). A Super Admin will review it shortly.'
       );
     } catch (err: any) {
-      setError(err?.message || 'Could not submit payment proof.');
+      setError(formatFriendlyAppError(err, 'Could not submit payment proof.'));
     } finally {
       setSubmittingProof(false);
     }
@@ -353,11 +461,11 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
         <button
           type="button"
-          onClick={() => navigateTo('/')}
+          onClick={() => (customerUser ? navigateTo('/dashboard') : navigateBack('/'))}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-950 mb-6 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to LoveWish</span>
+          <span>{customerUser ? 'Back to Dashboard' : 'Back to LoveWish'}</span>
         </button>
 
         {loading ? (
@@ -377,6 +485,23 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                 <RefreshCw className="w-4 h-4" />
                 <span>Try Again</span>
               </button>
+              {customerUser ? (
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/dashboard')}
+                  className="px-5 py-2.5 min-h-[44px] rounded-xl border border-rose-200 bg-white hover:bg-rose-100/60 text-rose-900 text-sm font-semibold cursor-pointer"
+                >
+                  Back to Dashboard
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/login')}
+                  className="px-5 py-2.5 min-h-[44px] rounded-xl border border-rose-200 bg-white hover:bg-rose-100/60 text-rose-900 text-sm font-semibold cursor-pointer"
+                >
+                  Customer Login
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => navigateTo('/order')}
@@ -465,6 +590,14 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                   >
                     Set Password & Open Studio
                   </button>
+                ) : customerUser ? (
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('/dashboard')}
+                    className="px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-sm font-semibold shrink-0 cursor-pointer"
+                  >
+                    Go to My Dashboard
+                  </button>
                 ) : (
                   <button
                     type="button"
@@ -540,12 +673,12 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                         Direct UPI ID
                       </div>
                       <div className="font-mono text-sm font-semibold text-stone-900 break-all">
-                        {settings.upiId}
+                        {(settings.upiId || '').trim() || 'lovewish.pay@upi'}
                       </div>
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleCopy(settings.upiId, 'upi')}
+                      onClick={() => handleCopy((settings.upiId || '').trim() || 'lovewish.pay@upi', 'upi')}
                       className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg bg-white border border-stone-300 hover:bg-stone-100 text-xs font-semibold text-stone-800 cursor-pointer shrink-0"
                     >
                       {copiedUpi ? (
@@ -661,17 +794,22 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                       />
                     </label>
 
-                    {(screenshotPreviewUrl || (screenshotUrl && !screenshotUrl.startsWith('firestore:'))) && (
+                    {(screenshotPreviewUrl || (screenshotUrl && !screenshotUrl.startsWith('firestore:'))) && !previewLoadFailed ? (
                       <div className="mt-3 rounded-xl overflow-hidden border border-stone-200 bg-stone-50 p-2">
                         <img
                           loading="lazy"
                           decoding="async"
                           src={screenshotPreviewUrl || screenshotUrl}
                           alt="Uploaded UPI Payment Proof"
+                          onError={() => setPreviewLoadFailed(true)}
                           className="max-h-48 mx-auto rounded-lg object-contain"
                         />
                       </div>
-                    )}
+                    ) : screenshotUrl ? (
+                      <div className="mt-3 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-xs text-stone-600">
+                        Screenshot attached to this order (preview unavailable in this browser session).
+                      </div>
+                    ) : null}
                   </div>
 
                   {error && (

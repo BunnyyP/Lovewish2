@@ -4,7 +4,7 @@ import { PublicNavbar } from '../components/PublicNavbar';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { usePlatform } from '../context/PlatformContext';
 import { api } from '../services/apiClient';
-import { signInWithGooglePopup } from '../services/firebaseClient';
+import { signInWithGooglePopup, formatFriendlyAppError } from '../services/firebaseClient';
 import { createOrderAndPaymentInFirestore } from '../services/firestoreService';
 import { getCanonicalSpec } from '../utils/catalogLock';
 import { isValidEmail, isValidPhone } from '../utils/validation';
@@ -19,6 +19,7 @@ export function OrderCheckoutPage() {
     refreshBootstrap,
     firebaseUser,
     firebaseAuthReady,
+    customerUser,
     setCustomerSession,
   } = usePlatform();
   const { query } = useAppRoute();
@@ -80,7 +81,18 @@ export function OrderCheckoutPage() {
         setCustomerEmail(firebaseUser.email);
       }
     }
-  }, [firebaseUser, customerName, customerEmail]);
+    if (customerUser) {
+      if (!customerName && customerUser.fullName) {
+        setCustomerName(customerUser.fullName);
+      }
+      if (!customerMobile && customerUser.mobile) {
+        setCustomerMobile(customerUser.mobile);
+      }
+      if (!customerEmail && customerUser.email && !customerUser.email.endsWith('@customer.lovewish.local')) {
+        setCustomerEmail(customerUser.email);
+      }
+    }
+  }, [firebaseUser, customerUser, customerName, customerMobile, customerEmail]);
 
   const isVerifiedGoogleCustomer = Boolean(firebaseUser && firebaseUser.emailVerified);
 
@@ -169,30 +181,44 @@ export function OrderCheckoutPage() {
       });
 
       const nowIso = new Date().toISOString();
-      await createOrderAndPaymentInFirestore(
-        {
-          uid: firebaseUser.uid,
-          email: (firebaseUser.email || customerEmail.trim()).toLowerCase(),
-          fullName: customerName.trim(),
-          mobile: customerMobile.trim(),
-          role: 'customer',
-          status: 'pending',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-        res.order,
-        res.payment
-      );
+      try {
+        await createOrderAndPaymentInFirestore(
+          {
+            uid: firebaseUser.uid,
+            email: (firebaseUser.email || customerEmail.trim()).toLowerCase(),
+            fullName: customerName.trim(),
+            mobile: customerMobile.trim(),
+            role: 'customer',
+            status: 'pending',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          res.order,
+          res.payment
+        );
+      } catch (syncErr) {
+        // Server order already succeeded; proceed to payment page so user doesn't create duplicate orders
+        console.warn('Firestore initial order sync warning:', syncErr);
+      }
 
       if (typeof window !== 'undefined') {
-        sessionStorage.setItem(`lovewish_order_token_${res.order.id}`, res.orderAccessToken);
+        try {
+          sessionStorage.setItem(`lovewish_order_token_${res.order.id}`, res.orderAccessToken);
+        } catch {
+          // Ignore storage restrictions
+        }
       }
 
       navigateTo(
         `/pay/${encodeURIComponent(res.order.id)}?token=${encodeURIComponent(res.orderAccessToken)}`
       );
     } catch (err: any) {
-      setError(err?.message || 'Unable to place order right now. Please check your details and try again.');
+      setError(
+        formatFriendlyAppError(
+          err,
+          'Unable to place order right now. Please check your details and try again.'
+        )
+      );
     } finally {
       setSubmitting(false);
     }
