@@ -27,7 +27,6 @@ import {
 import { evaluateEternalVisibleSections } from './loveLetterHelpers';
 import { CinematicVideoBackdrop } from '../cinematic/CinematicVideoBackdrop';
 import { RomanticTouchOverlayCanvas } from '../cinematic/RomanticTouchOverlayCanvas';
-import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymbols';
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
 import {
   CinematicStoryScene,
@@ -315,10 +314,11 @@ export function EternalLoveLetterExperience({
         id: 'ell-letter',
         label: 'Letter',
         title: 'Words Held Close',
+        musicAtmosphere: 'harp',
         render: () => (
           <SceneTransitionStage mode="petal-veil">
-            <div className="pt-2 pb-2 px-4 text-center space-y-2 max-w-3xl mx-auto">
-              <p className="text-[11px] uppercase tracking-[0.28em] text-[#881337] font-semibold">
+            <div className="pt-1 pb-2 px-4 text-center space-y-1 max-w-3xl mx-auto">
+              <p className="text-[11px] uppercase tracking-[0.26em] text-[#881337] font-semibold">
                 {config.occasionBadge || 'Eternal Love Letter'}
               </p>
               <h1 className="font-cormorant text-3xl sm:text-5xl font-bold text-[#3E0D1D] leading-tight">
@@ -330,19 +330,6 @@ export function EternalLoveLetterExperience({
                   className="italic"
                 />
               </h1>
-              {config.experience?.loveLetterSubtitle && (
-                <p className="font-lora italic text-sm sm:text-base text-[#6B4E42]">
-                  {config.experience.loveLetterSubtitle}
-                </p>
-              )}
-            </div>
-            <div className="px-4 pb-2">
-              <InteractiveRomanticSymbols
-                category="valentine"
-                recipientName={config.recipientName}
-                senderName={config.senderName}
-                enabled={config.experience?.interactiveSymbolsEnabled !== false}
-              />
             </div>
             <EternalLetterSection config={config} />
           </SceneTransitionStage>
@@ -355,6 +342,7 @@ export function EternalLoveLetterExperience({
         id: 'voice-note',
         label: 'Voice Note',
         title: 'Listen To My Voice',
+        musicAtmosphere: 'acoustic',
         render: () => (
           <div className="px-4">
             <VinylVoiceNotePlayer
@@ -372,6 +360,7 @@ export function EternalLoveLetterExperience({
         id: 'ell-reasons',
         label: 'Reasons',
         title: 'Reasons I Adore You',
+        musicAtmosphere: 'lullaby',
         render: () => <EternalReasonsSection config={config} />,
       });
     }
@@ -382,6 +371,7 @@ export function EternalLoveLetterExperience({
         label: 'Our Story',
         title: '3D Keepsake Story Book',
         transitionStyle: 'page-turn',
+        musicAtmosphere: 'waltz',
         render: () => <EternalStoryBookSection config={config} />,
       });
     }

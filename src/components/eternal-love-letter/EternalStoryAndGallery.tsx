@@ -56,21 +56,24 @@ export function EternalPhotoGallerySection({ config }: EternalPhotoGallerySectio
   const safeStackIdx = Math.min(stackIdx, photos.length - 1);
 
   return (
-    <section id="ell-photos" className="py-12 sm:py-16 px-4 scroll-mt-24">
-      <div className="max-w-5xl mx-auto space-y-8">
+    <section id="ell-photos" className="py-2 sm:py-4 px-4 scroll-mt-16">
+      <div className="max-w-5xl mx-auto space-y-5 sm:space-y-6">
         {/* Heading & Curated Layout Switcher */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#DFC9A6] pb-5">
-          <div className="space-y-1.5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#DFC9A6] pb-3.5">
+          <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.25em] font-semibold text-[#881337]">
               <Camera className="w-3.5 h-3.5 text-[#B45309]" />
-              <span>Our Photos • Captured Moments</span>
+              <span>Our Photos · Captured Moments</span>
             </div>
-            <h2 className="font-cormorant text-3xl sm:text-4xl font-bold text-[#3E0D1D]">
+            <h2 className="font-cormorant text-2xl sm:text-4xl font-bold text-[#3E0D1D]">
               Frames That Hold Our Time
             </h2>
           </div>
 
-          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[#F5ECE0] border border-[#DFC9A6] self-start">
+          <div
+            data-story-no-swipe="true"
+            className="inline-flex items-center gap-1 p-1 rounded-full bg-[#F5ECE0] border border-[#DFC9A6] self-start"
+          >
             {[
               { id: 'polaroid-grid' as const, label: 'Polaroid Grid' },
               { id: 'stacked-cards' as const, label: 'Stacked Deck' },
@@ -80,7 +83,7 @@ export function EternalPhotoGallerySection({ config }: EternalPhotoGallerySectio
                 key={mode.id}
                 type="button"
                 onClick={() => setViewStyle(mode.id)}
-                className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap min-h-[36px] ${
                   viewStyle === mode.id
                     ? 'bg-[#881337] text-white'
                     : 'text-[#6B4E42] hover:text-[#3E0D1D]'

@@ -266,26 +266,26 @@ export const CinematicVideoBackdrop: React.FC<CinematicVideoBackdropProps> = ({
 
       {category === 'marriage-anniversary' && (
         <>
-          {/* Champagne sunlit shafts */}
+          {/* Warm champagne-gold heirloom light shafts */}
           <div
-            className="absolute -top-20 right-[6%] w-[45vw] h-[70vh] blur-2xl lw-sunray-shimmer"
+            className="absolute -top-24 right-[4%] w-[48vw] h-[72vh] blur-2xl lw-sunray-shimmer"
             style={{
               background:
-                'linear-gradient(135deg, rgba(212,175,55,0.24) 0%, rgba(245,222,158,0.14) 50%, transparent 80%)',
+                'linear-gradient(135deg, rgba(212,175,55,0.28) 0%, rgba(242,216,145,0.16) 52%, transparent 82%)',
             }}
           />
           <div
-            className="absolute bottom-[-8%] left-[4%] w-[40vw] h-[45vh] rounded-full blur-3xl lw-aurora-drift"
+            className="absolute bottom-[-10%] left-[2%] w-[44vw] h-[48vh] rounded-full blur-3xl lw-aurora-drift"
             style={{
               background:
-                'radial-gradient(circle, rgba(212,175,55,0.18) 0%, rgba(244,228,195,0.12) 60%, transparent 80%)',
+                'radial-gradient(circle, rgba(196,154,69,0.20) 0%, rgba(244,228,195,0.14) 60%, transparent 80%)',
             }}
           />
           <div
             className="absolute inset-0"
             style={{
               background:
-                'linear-gradient(180deg, rgba(250,247,242,0.72) 0%, rgba(250,247,242,0.56) 50%, rgba(248,243,234,0.8) 100%)',
+                'linear-gradient(180deg, rgba(250,245,235,0.74) 0%, rgba(250,244,232,0.56) 50%, rgba(244,235,216,0.82) 100%)',
             }}
           />
         </>

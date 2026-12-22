@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ChevronLeft, ChevronRight, Feather, Flower2, Heart, Sparkles, Type } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Flower2, Heart, Sparkles, Type } from 'lucide-react';
 import { LoveReason, ReasonsDisplayStyle, SurpriseConfig } from '../../types';
 import { getLetterFontClass, getPaperToneClasses } from './loveLetterHelpers';
 import { sound } from '../../utils/audio';
@@ -41,26 +41,15 @@ export function EternalLetterSection({ config }: EternalLetterSectionProps) {
   const visibleText = animateTypewriter ? fullBody.slice(0, typedCount) : fullBody;
 
   return (
-    <section id="ell-letter" className="py-12 sm:py-16 px-4 scroll-mt-24">
+    <section id="ell-letter" className="py-1 sm:py-3 px-4 scroll-mt-16">
       <div className="max-w-3xl mx-auto">
-        {/* Section Heading */}
-        <div className="text-center mb-8 space-y-2">
-          <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.25em] font-semibold text-[#881337]">
-            <Feather className="w-3.5 h-3.5 text-[#B45309]" />
-            <span>{exp.letterHeading || 'Personal Love Letter'}</span>
-          </div>
-          <h2 className="font-cormorant text-3xl sm:text-4xl font-bold text-[#3E0D1D]">
-            Words Held Close To My Heart
-          </h2>
-        </div>
-
         {/* Physical Stationery Sheet */}
         <motion.article
-          initial={{ opacity: 0, y: 24 }}
+          initial={{ opacity: 0, y: 18 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.15 }}
-          transition={{ duration: 0.7 }}
-          className={`relative rounded-2xl ${paper.sheetBg} border border-[#DFC9A6] shadow-[0_24px_60px_rgba(74,14,34,0.12)] p-6 sm:p-12 overflow-hidden`}
+          transition={{ duration: 0.65 }}
+          className={`relative rounded-2xl ${paper.sheetBg} border border-[#DFC9A6] shadow-[0_22px_56px_rgba(74,14,34,0.12)] p-5 sm:p-10 overflow-hidden`}
           style={{
             backgroundImage: `repeating-linear-gradient(transparent, transparent 33px, ${paper.lineRule} 33px, ${paper.lineRule} 34px)`,
           }}
@@ -181,8 +170,8 @@ export function EternalReasonsSection({ config }: EternalReasonsSectionProps) {
   };
 
   return (
-    <section id="ell-reasons" className="py-12 sm:py-16 px-4 scroll-mt-24">
-      <div className="max-w-5xl mx-auto space-y-8">
+    <section id="ell-reasons" className="py-2 sm:py-4 px-4 scroll-mt-16">
+      <div className="max-w-5xl mx-auto space-y-4 sm:space-y-6">
         {/* Heading */}
         <div className="text-center space-y-2">
           <div className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.25em] font-semibold text-[#881337]">

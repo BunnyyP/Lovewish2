@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ThemeType } from '../../types';
 import { sound } from '../../utils/audio';
+import { MusicAtmosphereProfile } from '../../utils/themeStyles';
 import { getHistoryState, mergeHistoryState, pushHistoryState } from '../../utils/router';
 import {
   CinematicTransitionPreset,
@@ -28,6 +29,10 @@ export interface CinematicStoryScene {
   title?: string;
   /** Optional scene-specific transition override */
   transitionStyle?: CinematicTransitionStyle;
+  /** Optional scene-specific background synth music mood (smoothly updates active loop with no duplicates) */
+  musicAtmosphere?: MusicAtmosphereProfile;
+  /** Optional scene-specific entry SFX override */
+  sfx?: 'chime' | 'page' | 'petal' | 'pop' | 'ring' | 'gift' | 'balloon';
   /** Content is mounted ONLY when this scene is active (prevents hidden animation waste) */
   render: (ctx: {
     isActive: boolean;
@@ -339,10 +344,19 @@ export function CinematicStoryStage({
         list[nextIdx]?.transitionStyle ?? transitionStyle
       );
 
+      const targetScene = list[nextIdx];
+      if (targetScene?.musicAtmosphere) {
+        sound.setThemeAtmosphere(targetScene.musicAtmosphere);
+      }
+
       if (!opts?.silent && enableSfx) {
-        if (targetPreset.sfx === 'chime') sound.playSparkleChime();
-        else if (targetPreset.sfx === 'page') sound.playPageTurn();
-        else if (targetPreset.sfx === 'petal') sound.playPetalRustle();
+        const sfxType = targetScene?.sfx ?? targetPreset.sfx;
+        if (sfxType === 'ring') sound.playRingBoxOpen();
+        else if (sfxType === 'gift') sound.playGiftUnwrap();
+        else if (sfxType === 'balloon') sound.playBalloonPop();
+        else if (sfxType === 'chime') sound.playSparkleChime();
+        else if (sfxType === 'page') sound.playPageTurn();
+        else if (sfxType === 'petal') sound.playPetalRustle();
         else sound.playPop();
       }
 

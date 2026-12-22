@@ -1151,6 +1151,92 @@ class SoundEngine {
       src.stop(now + dur);
     } catch {}
   }
+
+  // 12. Velvet Ring Box Unclasp & Diamond Shimmer
+  public playRingBoxOpen() {
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+
+      // Subtle brass clasp click
+      const click = this.ctx.createOscillator();
+      const clickGain = this.ctx.createGain();
+      click.type = 'triangle';
+      click.frequency.setValueAtTime(920, now);
+      click.frequency.exponentialRampToValueAtTime(280, now + 0.055);
+      clickGain.gain.setValueAtTime(0.16, now);
+      clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      click.connect(clickGain);
+      clickGain.connect(this.ctx.destination);
+      click.start(now);
+      click.stop(now + 0.07);
+
+      // Rising warm solitaire chord
+      const chord = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98];
+      chord.forEach((f, idx) => {
+        this.scheduleSfxTimeout(() => {
+          this.playNote(f, 1.35, 0.075, idx < 2 ? 'triangle' : 'sine');
+        }, 70 + idx * 75);
+      });
+    } catch {}
+  }
+
+  // 13. Ribbon Gift Box Unwrap & Lid Lift Chime
+  public playGiftUnwrap() {
+    try {
+      this.playPageTurn();
+      const notes = [440, 554.37, 659.25, 880, 1108.73];
+      notes.forEach((f, idx) => {
+        this.scheduleSfxTimeout(() => {
+          this.playNote(f, 0.72, 0.095, 'sine');
+        }, 90 + idx * 65);
+      });
+    } catch {}
+  }
+
+  // 14. Crisp Balloon Pop + Sparkle
+  public playBalloonPop() {
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(95, now + 0.085);
+      gain.gain.setValueAtTime(0.32, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.1);
+
+      // Short airy pop burst
+      const len = Math.floor(this.ctx.sampleRate * 0.06);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buf;
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.22, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      noise.connect(nGain);
+      nGain.connect(this.ctx.destination);
+      noise.start(now);
+      noise.stop(now + 0.06);
+
+      this.scheduleSfxTimeout(() => {
+        this.playNote(880, 0.35, 0.06, 'sine');
+        this.playNote(1318.51, 0.45, 0.05, 'sine');
+      }, 60);
+    } catch {}
+  }
 }
 
 export const sound = new SoundEngine();

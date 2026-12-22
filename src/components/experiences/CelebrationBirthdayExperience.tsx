@@ -7,7 +7,6 @@ import {
   Mic,
   MicOff,
   RefreshCw,
-  Gift,
   Heart,
   Camera,
   Ticket,
@@ -33,7 +32,6 @@ import { generateProjectShareUrl, generateShareUrl } from '../../utils/storage';
 import { LivingLoveBook3D } from '../love-book/LivingLoveBook3D';
 import { CinematicVideoBackdrop } from '../cinematic/CinematicVideoBackdrop';
 import { RomanticTouchOverlayCanvas } from '../cinematic/RomanticTouchOverlayCanvas';
-import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymbols';
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
 import { RomanticEnvelopeOpening } from '../RomanticEnvelopeOpening';
 import { copyTextToClipboard } from '../../utils/clipboard';
@@ -44,6 +42,7 @@ import {
 } from '../cinematic/CinematicStoryStage';
 import { PaginatedMessageView } from '../cinematic/PaginatedMessageView';
 import { MobileSlideDeck } from '../cinematic/MobileSlideDeck';
+import { CelebrationGiftBox3D } from './CelebrationGiftBox3D';
 
 interface CelebrationBirthdayExperienceProps {
   config: SurpriseConfig;
@@ -2017,7 +2016,7 @@ export function CelebrationBirthdayExperience({
   const popBalloon = (idx: number) => {
     if (poppedBalloons.includes(idx)) return;
     startMusicOnInteraction();
-    sound.playPop();
+    sound.playBalloonPop();
     fireHeartConfetti();
     setPoppedBalloons((prev) => [...prev, idx]);
   };
@@ -2524,9 +2523,18 @@ export function CelebrationBirthdayExperience({
       id: 'bday-milestone',
       label: 'Welcome',
       title: 'Celebration Milestone',
+      musicAtmosphere: 'lullaby',
       render: () => (
         <SceneTransitionStage mode="zoom-reveal">
-          <section className="relative z-10 max-w-5xl mx-auto px-4 py-4 text-center space-y-5">
+          <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 text-center space-y-4 sm:space-y-5">
+            {/* Festive floating confetti bunting accents */}
+            <div aria-hidden="true" className="flex items-center justify-center gap-3 text-xs opacity-80">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#FF2E63] shadow-sm" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B] shadow-sm" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[#EC4899] shadow-sm" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[#F97316] shadow-sm" />
+            </div>
+
             <p className="font-serif-romantic italic text-sm sm:text-base tracking-wide text-[#C2410C]">
               {exp.birthdayAgeOrMilestone || 'Another Radiant Year'} · {config.birthdayDate}
             </p>
@@ -2543,12 +2551,12 @@ export function CelebrationBirthdayExperience({
               />
             </h2>
 
-            <p className="text-sm sm:text-lg text-[#7C2D12] max-w-2xl mx-auto leading-relaxed">
+            <p className="text-sm sm:text-lg text-[#7C2D12] max-w-xl mx-auto leading-relaxed">
               {config.occasionSubheadline ||
                 'Today the world celebrates the light, warmth, and joy you bring into every room.'}
             </p>
 
-            <div className="max-w-xl mx-auto rounded-2xl bg-[#FFFDF9]/95 border border-[#F97316]/25 shadow-sm p-4 sm:p-5 space-y-3">
+            <div className="max-w-lg mx-auto rounded-3xl bg-[#FFFDF9]/92 backdrop-blur-sm border border-[#F97316]/25 shadow-[0_18px_45px_rgba(249,115,22,0.12)] p-4 sm:p-6 space-y-3">
               <div className="flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#C2410C]">
                 <Calendar className="w-3.5 h-3.5" />
                 <span>
@@ -2564,7 +2572,7 @@ export function CelebrationBirthdayExperience({
                 ].map((cell) => (
                   <div
                     key={cell.label}
-                    className="rounded-xl bg-gradient-to-b from-[#FFF3E0] to-[#FFE2EB] p-2.5 sm:p-3 border border-[#F97316]/20"
+                    className="rounded-2xl bg-gradient-to-b from-[#FFF3E0] to-[#FFE2EB] p-2.5 sm:p-3.5 border border-[#F97316]/20"
                   >
                     <div
                       className="text-xl sm:text-3xl font-bold text-[#BE185D] tabular-nums"
@@ -2578,12 +2586,19 @@ export function CelebrationBirthdayExperience({
               </div>
             </div>
 
-            <InteractiveRomanticSymbols
-              category="birthday"
-              recipientName={personalized.recipient}
-              senderName={personalized.sender}
-              enabled={exp.interactiveSymbolsEnabled !== false}
-            />
+            <div className="pt-1 flex items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  startMusicOnInteraction();
+                  sound.playCelebrationPop();
+                  fireFireworks();
+                }}
+                className="px-5 py-2.5 rounded-full bg-gradient-to-r from-[#FF2E63] via-[#F97316] to-[#F59E0B] hover:brightness-105 text-white text-xs sm:text-sm font-semibold shadow-[0_8px_22px_rgba(225,29,72,0.28)] cursor-pointer min-h-[44px] active:scale-95 transition-transform"
+              >
+                Launch Fireworks
+              </button>
+            </div>
           </section>
         </SceneTransitionStage>
       ),
@@ -2595,9 +2610,10 @@ export function CelebrationBirthdayExperience({
       id: 'bday-cake',
       label: 'Cake',
       title: 'Make A Wish & Cake',
+      musicAtmosphere: 'acoustic',
       render: () => (
-        <section className="relative z-10 max-w-4xl mx-auto px-4 py-2">
-          <div className="rounded-3xl bg-[#FFFDF9] border border-[#F97316]/25 shadow-lg p-5 sm:p-8 text-center space-y-5">
+        <section className="relative z-10 max-w-4xl mx-auto px-4 py-1">
+          <div className="rounded-3xl bg-[#FFFDF9]/95 border border-[#F97316]/25 shadow-[0_20px_50px_rgba(225,29,72,0.12)] p-4 sm:p-7 text-center space-y-4">
             <div className="space-y-1">
               <p className="font-serif-romantic italic text-base text-[#C2410C]">
                 Make a Birthday Wish
@@ -2696,7 +2712,7 @@ export function CelebrationBirthdayExperience({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-center gap-2.5" data-story-no-swipe="true">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-center gap-2 sm:gap-2.5" data-story-no-swipe="true">
               {!allCandlesBlown ? (
                 <button
                   type="button"
@@ -2766,10 +2782,11 @@ export function CelebrationBirthdayExperience({
       id: 'bday-balloons',
       label: 'Balloons',
       title: 'Wish Balloons',
+      musicAtmosphere: 'lullaby',
       render: () => (
-        <section className="relative z-10 max-w-5xl mx-auto px-4 py-2 text-center space-y-5">
+        <section className="relative z-10 max-w-5xl mx-auto px-4 py-1 text-center space-y-4">
           <div>
-            <p className="font-serif-romantic italic text-base text-[#A80F43]">
+            <p className="font-serif-romantic italic text-sm sm:text-base text-[#A80F43]">
               Tap To Pop Each Wish
             </p>
             <h3
@@ -2778,43 +2795,62 @@ export function CelebrationBirthdayExperience({
             >
               Floating Birthday Wish Balloons
             </h3>
-            <p className="text-sm text-[#7A4A55] mt-1">
+            <p className="text-xs sm:text-sm text-[#7A4A55] mt-0.5 tabular-nums">
               {poppedBalloons.length} of {balloonMessages.length} wishes popped
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-story-no-swipe="true">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4" data-story-no-swipe="true">
             {balloonMessages.map((msg, idx) => {
               const popped = poppedBalloons.includes(idx);
               const grad = BALLOON_PALETTES[idx % BALLOON_PALETTES.length];
               return (
                 <div
                   key={idx}
-                  className="rounded-2xl bg-[#FFFCF9] border border-[#D4235C]/20 p-5 flex flex-col items-center justify-center min-h-[168px] shadow-xs"
+                  className="rounded-3xl bg-[#FFFCF9]/72 backdrop-blur-xs border border-[#D4235C]/15 p-3 sm:p-5 flex flex-col items-center justify-center min-h-[136px] sm:min-h-[172px] shadow-[0_12px_28px_rgba(225,29,72,0.08)]"
                 >
                   {!popped ? (
-                    <button
+                    <motion.button
                       type="button"
                       onClick={() => popBalloon(idx)}
-                      className="flex flex-col items-center gap-2 cursor-pointer group"
+                      animate={{ y: [0, -7 - (idx % 3) * 2, 0] }}
+                      transition={{
+                        duration: 3.1 + (idx % 3) * 0.6,
+                        repeat: Infinity,
+                        ease: 'easeInOut',
+                        delay: idx * 0.25,
+                      }}
+                      whileTap={{ scale: 0.9 }}
+                      className="flex flex-col items-center gap-0.5 cursor-pointer group focus-visible:outline-none"
                     >
+                      {/* 3D glossy balloon oval with specular shine */}
                       <div
-                        className={`w-18 h-22 rounded-full bg-gradient-to-br ${grad} border-2 shadow-lg flex items-center justify-center text-white font-bold text-lg group-hover:scale-105 transition-transform`}
+                        className={`relative w-[62px] h-[74px] sm:w-[74px] sm:h-[88px] rounded-[50%_50%_46%_46%] bg-gradient-to-br ${grad} border shadow-[inset_-8px_-10px_18px_rgba(0,0,0,0.18),0_14px_24px_rgba(168,15,67,0.22)] flex items-center justify-center text-white font-bold text-base sm:text-lg group-hover:scale-105 transition-transform`}
                         style={{ fontFamily: '"Fraunces", Georgia, serif' }}
                       >
-                        #{idx + 1}
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-2.5 left-3 w-3.5 h-6 rounded-full bg-white/45 blur-[1px] -rotate-24"
+                        />
+                        <span className="relative z-10">#{idx + 1}</span>
                       </div>
-                      <div className="w-0.5 h-6 bg-[#D4235C]/25" />
-                      <span className="text-xs font-semibold text-[#A80F43]">Tap to pop wish</span>
-                    </button>
+                      {/* Balloon knot */}
+                      <span className="w-2.5 h-1.5 rounded-b-sm bg-[#BE123C]/80 -mt-0.5" />
+                      {/* Gentle curved string */}
+                      <svg width="16" height="20" viewBox="0 0 16 20" fill="none" aria-hidden="true" className="opacity-55">
+                        <path d="M8 0 Q12 6 8 12 T8 20" stroke="#9F1239" strokeWidth="1.2" strokeLinecap="round" />
+                      </svg>
+                      <span className="text-[11px] font-semibold text-[#A80F43]">Pop wish</span>
+                    </motion.button>
                   ) : (
                     <motion.div
-                      initial={{ scale: 0.85, opacity: 0 }}
+                      initial={{ scale: 0.8, opacity: 0 }}
                       animate={{ scale: 1, opacity: 1 }}
-                      className="space-y-2 text-center"
+                      transition={{ type: 'spring', stiffness: 320, damping: 20 }}
+                      className="space-y-1.5 text-center px-1"
                     >
-                      <Sparkles className="w-5 h-5 text-[#E8A23D] mx-auto" />
-                      <p className="font-handwriting text-2xl sm:text-3xl text-[#3A1422] font-bold leading-snug">
+                      <Sparkles className="w-4 h-4 text-[#E8A23D] mx-auto" />
+                      <p className="font-handwriting text-lg sm:text-2xl text-[#3A1422] font-bold leading-snug">
                         “{msg}”
                       </p>
                     </motion.div>
@@ -2830,10 +2866,11 @@ export function CelebrationBirthdayExperience({
       id: 'bday-gift',
       label: 'Gift Box',
       title: 'Birthday Gift Reveal',
+      sfx: 'gift',
       render: () => (
-        <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 text-center space-y-5">
+        <section className="relative z-10 max-w-4xl mx-auto px-4 py-1 text-center space-y-4">
           <div>
-            <p className="font-serif-romantic italic text-base text-[#A80F43]">
+            <p className="font-serif-romantic italic text-sm sm:text-base text-[#A80F43]">
               Unwrap Your Birthday Present
             </p>
             <h3
@@ -2844,105 +2881,71 @@ export function CelebrationBirthdayExperience({
             </h3>
           </div>
 
-          {!giftOpened ? (
-            <button
-              type="button"
-              onClick={() => {
-                startMusicOnInteraction();
-                setGiftOpened(true);
-                sound.playCelebrationPop();
-                fireHeartConfetti();
-                setTimeout(() => fireFireworks(), 300);
-              }}
-              className="mx-auto w-72 max-w-full rounded-3xl bg-gradient-to-br from-[#FF2E63] via-[#F97316] to-[#F59E0B] p-8 text-white shadow-2xl cursor-pointer hover:scale-[1.02] transition-transform flex flex-col items-center gap-4 border border-[#FCD34D]/50"
-            >
-              <div className="w-16 h-16 rounded-2xl bg-white/20 flex items-center justify-center">
-                <Gift className="w-9 h-9" />
+          <CelebrationGiftBox3D
+            isOpen={giftOpened}
+            recipientName={personalized.recipient}
+            onOpen={() => {
+              startMusicOnInteraction();
+              setGiftOpened(true);
+              sound.playGiftUnwrap();
+              fireHeartConfetti();
+              setTimeout(() => fireFireworks(), 300);
+            }}
+            onClose={() => setGiftOpened(false)}
+          >
+            {config.surpriseBoxMediaType === 'image' && config.surpriseBoxMediaUrl && (
+              <div className="rounded-2xl overflow-hidden bg-[#FFF3EB]">
+                <img
+                  loading="lazy"
+                  decoding="async"
+                  src={resolveAssetUrl(
+                    config.surpriseBoxMediaUrl,
+                    DEFAULT_MEDIA_ASSETS.surpriseRosesImg
+                  )}
+                  alt="Birthday gift surprise"
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-[260px] sm:max-h-[320px] object-cover"
+                />
               </div>
-              <div
-                className="text-2xl font-bold"
-                style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-              >
-                Tap To Unwrap Gift
-              </div>
-              <span className="text-xs text-white/95">Ribboned with birthday surprises inside</span>
-            </button>
-          ) : (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.94 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="rounded-3xl bg-[#FFFCF9] border-2 border-[#E8A23D]/45 shadow-xl p-5 sm:p-8 text-left space-y-5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4235C]/15 pb-3">
-                <span
-                  className="text-xl font-bold text-[#A80F43]"
-                  style={{ fontFamily: '"Fraunces", Georgia, serif' }}
-                >
-                  Surprise Unlocked For {personalized.recipient}!
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setGiftOpened(false)}
-                  className="text-xs font-semibold text-[#7A4A55] hover:text-[#3A1422] cursor-pointer min-h-[36px] shrink-0"
-                >
-                  Wrap Again
-                </button>
-              </div>
+            )}
 
-              {config.surpriseBoxMediaType === 'image' && config.surpriseBoxMediaUrl && (
-                <div className="rounded-2xl overflow-hidden bg-[#FFF3EB]">
-                  <img
-                    loading="lazy"
-                    decoding="async"
-                    src={resolveAssetUrl(
-                      config.surpriseBoxMediaUrl,
-                      DEFAULT_MEDIA_ASSETS.surpriseRosesImg
-                    )}
-                    alt="Birthday gift surprise"
-                    referrerPolicy="no-referrer"
-                    className="w-full max-h-[320px] object-cover"
-                  />
-                </div>
+            {config.surpriseBoxMediaType === 'video' &&
+              config.surpriseBoxMediaUrl &&
+              !driveGiftUrl && (
+                <video
+                  src={dataUrlToBlobUrl(config.surpriseBoxMediaUrl)}
+                  controls
+                  playsInline
+                  className="w-full max-h-[260px] sm:max-h-[320px] rounded-2xl bg-black"
+                />
               )}
 
-              {config.surpriseBoxMediaType === 'video' &&
-                config.surpriseBoxMediaUrl &&
-                !driveGiftUrl && (
-                  <video
-                    src={dataUrlToBlobUrl(config.surpriseBoxMediaUrl)}
-                    controls
-                    playsInline
-                    className="w-full max-h-[320px] rounded-2xl bg-black"
-                  />
-                )}
+            {ytGiftUrl && (
+              <div className="aspect-video rounded-2xl overflow-hidden bg-black">
+                <iframe
+                  src={ytGiftUrl}
+                  title="Birthday Gift Video"
+                  allowFullScreen
+                  className="w-full h-full border-0"
+                />
+              </div>
+            )}
 
-              {ytGiftUrl && (
-                <div className="aspect-video rounded-2xl overflow-hidden bg-black">
-                  <iframe
-                    src={ytGiftUrl}
-                    title="Birthday Gift Video"
-                    allowFullScreen
-                    className="w-full h-full border-0"
-                  />
-                </div>
-              )}
+            {driveGiftUrl && (
+              <div className="aspect-video rounded-2xl overflow-hidden bg-black">
+                <iframe
+                  src={driveGiftUrl}
+                  title="Birthday Gift Drive Video"
+                  allowFullScreen
+                  className="w-full h-full border-0"
+                />
+              </div>
+            )}
 
-              {driveGiftUrl && (
-                <div className="aspect-video rounded-2xl overflow-hidden bg-black">
-                  <iframe
-                    src={driveGiftUrl}
-                    title="Birthday Gift Drive Video"
-                    allowFullScreen
-                    className="w-full h-full border-0"
-                  />
-                </div>
-              )}
-
-              <p className="font-serif-romantic text-lg text-[#3A1422] leading-relaxed">
-                {exp.giftBoxSurpriseNote || config.surpriseBoxMediaCaption}
-              </p>
-            </motion.div>
-          )}
+            <p className="font-serif-romantic text-base sm:text-lg text-[#3A1422] leading-relaxed">
+              {exp.giftBoxSurpriseNote || config.surpriseBoxMediaCaption}
+            </p>
+          </CelebrationGiftBox3D>
         </section>
       ),
     },

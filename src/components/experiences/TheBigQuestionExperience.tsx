@@ -10,7 +10,6 @@ import {
   Music,
   RotateCcw,
   Share2,
-  Sparkles,
   Stars,
   X,
 } from 'lucide-react';
@@ -26,7 +25,6 @@ import { generateProjectShareUrl, generateShareUrl } from '../../utils/storage';
 import { LivingLoveBook3D } from '../love-book/LivingLoveBook3D';
 import { CinematicVideoBackdrop } from '../cinematic/CinematicVideoBackdrop';
 import { RomanticTouchOverlayCanvas } from '../cinematic/RomanticTouchOverlayCanvas';
-import { InteractiveRomanticSymbols } from '../cinematic/InteractiveRomanticSymbols';
 import { AnimatedRecipientName, SceneTransitionStage } from '../cinematic/LiveAnimatedTypography';
 import { RomanticEnvelopeOpening } from '../RomanticEnvelopeOpening';
 import { copyTextToClipboard } from '../../utils/clipboard';
@@ -37,6 +35,7 @@ import {
 } from '../cinematic/CinematicStoryStage';
 import { PaginatedMessageView } from '../cinematic/PaginatedMessageView';
 import { MobileSlideDeck } from '../cinematic/MobileSlideDeck';
+import { ProposalRingBox3D } from './ProposalRingBox3D';
 
 interface TheBigQuestionExperienceProps {
   config: SurpriseConfig;
@@ -218,7 +217,7 @@ export function TheBigQuestionExperience({
     setRingBoxOpen((prev) => {
       const next = !prev;
       if (next) {
-        sound.playSparkleChime();
+        sound.playRingBoxOpen();
         fireHeartConfetti();
       }
       return next;
@@ -228,6 +227,7 @@ export function TheBigQuestionExperience({
   useEffect(() => {
     return () => {
       if (fireworksTimerRef.current) clearTimeout(fireworksTimerRef.current);
+      sound.stopAllThemeAudio();
     };
   }, []);
 
@@ -368,11 +368,12 @@ export function TheBigQuestionExperience({
       id: 'prop-constellation',
       label: 'Sky',
       title: 'Constellation Of Us',
+      musicAtmosphere: 'celestial',
       render: () => (
         <SceneTransitionStage mode="light-burst">
-          <section className="relative z-10 max-w-5xl mx-auto px-4 py-4 text-center space-y-6">
+          <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 text-center space-y-5">
             <div className="space-y-2.5">
-              <p className="text-xs uppercase tracking-[0.26em] text-[#C4B5FD] font-semibold">
+              <p className="text-[11px] uppercase tracking-[0.26em] text-[#C4B5FD] font-semibold">
                 Written In Tonight’s Sky · {config.birthdayDate}
               </p>
               <h1 className="font-serif-romantic text-3xl sm:text-6xl font-bold text-[#F8FAFF] leading-tight text-balance">
@@ -384,19 +385,19 @@ export function TheBigQuestionExperience({
                   className="italic"
                 />
               </h1>
-              <p className="text-sm sm:text-lg text-[#C7D2FE] max-w-2xl mx-auto leading-relaxed">
+              <p className="text-sm sm:text-lg text-[#C7D2FE] max-w-xl mx-auto leading-relaxed">
                 {config.occasionSubheadline}
               </p>
             </div>
 
-            <div className="max-w-3xl mx-auto rounded-2xl bg-[#121038]/88 border border-[#818CF8]/40 p-5 sm:p-8 shadow-xl space-y-3">
+            <div className="max-w-2xl mx-auto rounded-3xl bg-[#121038]/82 backdrop-blur-sm border border-[#818CF8]/40 p-5 sm:p-8 shadow-[0_24px_65px_rgba(0,0,0,0.45)] space-y-3">
               <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.22em] text-[#F2D29B] font-semibold">
                 <Stars className="w-4 h-4" />
                 <span>Constellation Of Us</span>
               </div>
               <svg
                 viewBox="0 0 600 130"
-                className="w-full max-w-xl mx-auto h-24 sm:h-28"
+                className="w-full max-w-xl mx-auto h-28 sm:h-32"
                 aria-label={`Constellation connecting ${config.senderName} and ${config.recipientName}`}
               >
                 <motion.path
@@ -436,13 +437,6 @@ export function TheBigQuestionExperience({
                 ))}
               </svg>
             </div>
-
-            <InteractiveRomanticSymbols
-              category="proposal"
-              recipientName={config.recipientName}
-              senderName={config.senderName}
-              enabled={exp.interactiveSymbolsEnabled !== false}
-            />
           </section>
         </SceneTransitionStage>
       ),
@@ -451,8 +445,9 @@ export function TheBigQuestionExperience({
       id: 'prop-hints',
       label: 'Whispers',
       title: 'Whispers Along The Way',
+      musicAtmosphere: 'cello',
       render: () => (
-        <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 space-y-5">
+        <section className="relative z-10 max-w-4xl mx-auto px-4 py-1 space-y-4">
           <div className="text-center space-y-1.5">
             <p className="text-xs uppercase tracking-[0.24em] text-[#FDA4AF] font-semibold">
               Before You Reach The Final Surprise
@@ -465,7 +460,7 @@ export function TheBigQuestionExperience({
             </p>
           </div>
 
-          <div className="space-y-3.5" data-story-no-swipe="true">
+          <div className="space-y-2.5 sm:space-y-3" data-story-no-swipe="true">
             {hints.map((hint, idx) => {
               const isRevealed = idx < revealedCount;
               const isNext = idx === revealedCount - 1 && revealedCount < hints.length;
@@ -474,7 +469,7 @@ export function TheBigQuestionExperience({
                   key={idx}
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className={`rounded-2xl border p-4 sm:p-6 transition-all ${
+                  className={`rounded-2xl border p-3.5 sm:p-5 transition-all ${
                     isRevealed
                       ? 'bg-[#1B154A]/92 border-[#C4B5FD]/45'
                       : 'bg-[#0B0924]/75 border-indigo-400/20'
@@ -521,10 +516,12 @@ export function TheBigQuestionExperience({
       id: 'prop-ring',
       label: 'Ring Box',
       title: 'Velvet Keepsake Box',
+      musicAtmosphere: 'cinema',
+      sfx: 'ring',
       render: () => (
-        <section className="relative z-10 max-w-4xl mx-auto px-4 py-2 text-center space-y-5">
-          <div className="space-y-1.5">
-            <p className="text-xs uppercase tracking-[0.24em] text-[#F2D29B] font-semibold">
+        <section className="relative z-10 max-w-4xl mx-auto px-4 py-1 text-center space-y-4">
+          <div className="space-y-1">
+            <p className="text-[11px] uppercase tracking-[0.24em] text-[#F2D29B] font-semibold">
               {ringBoxStyle.label}
             </p>
             <h2 className="font-serif-romantic text-3xl sm:text-5xl font-bold text-[#F8FAFF]">
@@ -532,113 +529,57 @@ export function TheBigQuestionExperience({
             </h2>
           </div>
 
-          {!ringBoxOpen ? (
-            <button
-              type="button"
-              onClick={handleOpenRingBox}
-              className={`mx-auto max-w-sm w-full rounded-3xl bg-gradient-to-br ${ringBoxStyle.outerGradient} border ${ringBoxStyle.border} p-8 sm:p-10 shadow-[0_24px_70px_rgba(30,27,75,0.75)] hover:scale-[1.02] transition-transform cursor-pointer flex flex-col items-center gap-5`}
-            >
-              <div className="w-20 h-20 rounded-full border border-[#F2D29B]/50 bg-black/25 flex items-center justify-center">
-                <Sparkles className="w-9 h-9 text-[#F2D29B]" />
-              </div>
-              <div className="space-y-1.5">
-                <div className="font-serif-romantic text-2xl font-bold text-[#F8FAFF]">
-                  Tap To Open Velvet Box
-                </div>
-                <p className="text-xs text-[#C7D2FE]">
-                  A promise crafted only for {config.recipientName}
-                </p>
-              </div>
-              <span className={`px-5 py-2 rounded-full text-xs font-bold ${ringBoxStyle.clasp}`}>
-                Unclasp Box
-              </span>
-            </button>
-          ) : (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.94 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className={`rounded-3xl bg-gradient-to-b ${ringBoxStyle.innerCushion} border ${ringBoxStyle.border} p-6 sm:p-8 shadow-[0_24px_80px_rgba(0,0,0,0.65)] space-y-5`}
-            >
-              <div className="flex items-center justify-between border-b border-white/15 pb-3">
-                <span className="text-xs uppercase tracking-[0.2em] text-[#F2D29B] font-semibold">
-                  Forever Promise Ring
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setRingBoxOpen(false)}
-                  className="text-xs text-[#C7D2FE] hover:text-white cursor-pointer min-h-[36px] px-2"
-                >
-                  Close Lid
-                </button>
-              </div>
-
-              <div className="flex justify-center py-1">
-                <svg width="124" height="124" viewBox="0 0 132 132" fill="none" aria-label="Glowing engagement ring">
-                  <defs>
-                    <radialGradient id="ringHalo" cx="50%" cy="35%" r="55%">
-                      <stop offset="0%" stopColor="rgba(242,210,155,0.45)" />
-                      <stop offset="100%" stopColor="rgba(242,210,155,0)" />
-                    </radialGradient>
-                    <linearGradient id="roseGoldBand" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor="#F2D29B" />
-                      <stop offset="50%" stopColor="#E09F98" />
-                      <stop offset="100%" stopColor="#C9887F" />
-                    </linearGradient>
-                  </defs>
-                  <circle cx="66" cy="54" r="52" fill="url(#ringHalo)" />
-                  <circle cx="66" cy="76" r="31" stroke="url(#roseGoldBand)" strokeWidth="7" />
-                  <polygon
-                    points="66,22 84,38 76,52 56,52 48,38"
-                    fill="#FAF6F0"
-                    stroke="#F2D29B"
-                    strokeWidth="2"
-                  />
-                  <polyline points="48,38 84,38" stroke="#E09F98" strokeWidth="1.3" />
-                  <polyline points="66,22 61,38 66,52 71,38 66,22" stroke="#D4AF37" strokeWidth="1.2" fill="none" />
-                </svg>
-              </div>
-
-              {config.surpriseBoxMediaType === 'image' && config.surpriseBoxMediaUrl && (
-                <div className="rounded-2xl overflow-hidden bg-black/40 border border-white/10 max-w-xl mx-auto">
-                  <img
-                    loading="lazy"
-                    decoding="async"
-                    src={resolveAssetUrl(config.surpriseBoxMediaUrl, DEFAULT_MEDIA_ASSETS.surpriseRosesImg)}
-                    alt="Proposal keepsake memory"
-                    referrerPolicy="no-referrer"
-                    className="w-full max-h-[280px] object-cover"
-                  />
-                </div>
-              )}
-
-              {config.surpriseBoxMediaType === 'video' && config.surpriseBoxMediaUrl && !driveGiftUrl && (
-                <video
-                  src={dataUrlToBlobUrl(config.surpriseBoxMediaUrl)}
-                  controls
-                  playsInline
-                  className="w-full max-w-xl mx-auto max-h-[280px] rounded-2xl bg-black"
+          <ProposalRingBox3D
+            isOpen={ringBoxOpen}
+            onOpen={handleOpenRingBox}
+            onClose={() => setRingBoxOpen(false)}
+            recipientName={config.recipientName}
+            outerGradient={ringBoxStyle.outerGradient}
+            borderClass={ringBoxStyle.border}
+            innerCushion={ringBoxStyle.innerCushion}
+            claspClass={ringBoxStyle.clasp}
+            boxLabel="Velvet Keepsake"
+          >
+            {config.surpriseBoxMediaType === 'image' && config.surpriseBoxMediaUrl && (
+              <div className="rounded-2xl overflow-hidden bg-black/40 border border-white/10 max-w-xl mx-auto">
+                <img
+                  loading="lazy"
+                  decoding="async"
+                  src={resolveAssetUrl(config.surpriseBoxMediaUrl, DEFAULT_MEDIA_ASSETS.surpriseRosesImg)}
+                  alt="Proposal keepsake memory"
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-[220px] sm:max-h-[260px] object-cover"
                 />
-              )}
+              </div>
+            )}
 
-              {ytGiftUrl && (
-                <div className="aspect-video max-w-xl mx-auto rounded-2xl overflow-hidden bg-black">
-                  <iframe src={ytGiftUrl} title="Proposal Video" allowFullScreen className="w-full h-full border-0" />
-                </div>
-              )}
+            {config.surpriseBoxMediaType === 'video' && config.surpriseBoxMediaUrl && !driveGiftUrl && (
+              <video
+                src={dataUrlToBlobUrl(config.surpriseBoxMediaUrl)}
+                controls
+                playsInline
+                className="w-full max-w-xl mx-auto max-h-[220px] sm:max-h-[260px] rounded-2xl bg-black"
+              />
+            )}
 
-              {driveGiftUrl && (
-                <div className="aspect-video max-w-xl mx-auto rounded-2xl overflow-hidden bg-black">
-                  <iframe src={driveGiftUrl} title="Proposal Video" allowFullScreen className="w-full h-full border-0" />
-                </div>
-              )}
+            {ytGiftUrl && (
+              <div className="aspect-video max-w-xl mx-auto rounded-2xl overflow-hidden bg-black">
+                <iframe src={ytGiftUrl} title="Proposal Video" allowFullScreen className="w-full h-full border-0" />
+              </div>
+            )}
 
-              {config.surpriseBoxMediaCaption && (
-                <p className="font-cormorant italic text-xl sm:text-2xl text-[#FAF6F0] max-w-xl mx-auto">
-                  "{config.surpriseBoxMediaCaption}"
-                </p>
-              )}
-            </motion.div>
-          )}
+            {driveGiftUrl && (
+              <div className="aspect-video max-w-xl mx-auto rounded-2xl overflow-hidden bg-black">
+                <iframe src={driveGiftUrl} title="Proposal Video" allowFullScreen className="w-full h-full border-0" />
+              </div>
+            )}
+
+            {config.surpriseBoxMediaCaption && (
+              <p className="font-cormorant italic text-lg sm:text-xl text-[#FAF6F0] max-w-xl mx-auto">
+                "{config.surpriseBoxMediaCaption}"
+              </p>
+            )}
+          </ProposalRingBox3D>
         </section>
       ),
     },
@@ -895,9 +836,18 @@ export function TheBigQuestionExperience({
       label: 'Question',
       title: 'The Big Question',
       transitionStyle: 'heart-petal-drift',
+      musicAtmosphere: 'cinema',
       render: () => (
         <section className="relative z-10 max-w-3xl mx-auto px-4 text-center">
-          <div className="rounded-3xl bg-gradient-to-br from-[#241254] via-[#170D3E] to-[#0B0726] border-2 border-[#C4B5FD]/55 p-6 sm:p-12 shadow-[0_28px_90px_rgba(79,70,229,0.45)] space-y-6">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-6 rounded-full blur-3xl opacity-55"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(242,210,155,0.28) 0%, rgba(196,181,253,0.18) 45%, transparent 74%)',
+            }}
+          />
+          <div className="relative rounded-3xl bg-gradient-to-br from-[#241254] via-[#170D3E] to-[#0B0726] border border-[#C4B5FD]/50 p-6 sm:p-11 shadow-[0_28px_90px_rgba(79,70,229,0.45)] space-y-5 sm:space-y-6">
             <Heart className="w-10 h-10 text-[#FDA4AF] fill-[#FDA4AF] mx-auto" />
 
             <div className="space-y-3">
