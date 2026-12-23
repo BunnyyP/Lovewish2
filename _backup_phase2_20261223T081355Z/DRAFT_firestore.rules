@@ -1,0 +1,672 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // DRAFT PROPOSED RULES — NOT DEPLOYED TO PRODUCTION
+    // Review and complete the migration plan (re-sync legacy docs + server-side private storage for locked surprises)
+    // before replacing firestore.rules and deploying.
+
+    // 0. Global Safety Net - Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 1. Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'cboydehradun@gmail.com' ||
+        request.auth.token.email == 'technochilde@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidBool(val) {
+      return val is bool;
+    }
+
+    function hasNoSensitiveConfigFields(cfg) {
+      return cfg is map
+        && !('siteLockPassword' in cfg)
+        && !('siteLockPasswordHash' in cfg)
+        && !('customizationPassword' in cfg)
+        && !('customizationPasswordHash' in cfg)
+        && !('mediaLibrary' in cfg)
+        && !('ownerUid' in cfg)
+        && !('customerEmail' in cfg)
+        && !('customerMobile' in cfg);
+    }
+
+    function isMinimalLockedPublicConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasOnly([
+          'recipientName',
+          'occasionTitle',
+          'occasionCategory',
+          'occasionHeadlinePrefix',
+          'theme',
+          'siteLockEnabled'
+        ])
+        && (!('recipientName' in cfg) || isValidString(cfg.recipientName, 0, 120))
+        && (!('occasionTitle' in cfg) || isValidString(cfg.occasionTitle, 0, 160))
+        && (!('occasionCategory' in cfg) || isValidString(cfg.occasionCategory, 0, 80))
+        && (!('occasionHeadlinePrefix' in cfg) || isValidString(cfg.occasionHeadlinePrefix, 0, 160))
+        && (!('theme' in cfg) || isValidString(cfg.theme, 0, 60))
+        && (!('siteLockEnabled' in cfg) || isValidBool(cfg.siteLockEnabled));
+    }
+
+    function isValidEncryptedPayload(payload) {
+      return payload is map
+        && payload.keys().hasAll(['version', 'alg', 'kdf', 'iterations', 'salt', 'iv', 'ciphertext'])
+        && payload.keys().hasOnly(['version', 'alg', 'kdf', 'iterations', 'salt', 'iv', 'ciphertext'])
+        && payload.version == 1
+        && payload.alg == 'AES-256-GCM'
+        && payload.kdf == 'PBKDF2-SHA256'
+        && payload.iterations is int && payload.iterations >= 600000 && payload.iterations <= 2000000
+        && isValidString(payload.salt, 16, 128)
+        && isValidString(payload.iv, 12, 64)
+        && isValidString(payload.ciphertext, 16, 900000);
+    }
+
+    function isValidPaymentProof(data) {
+      return data.keys().hasAll(['paymentId', 'customerUid', 'mimeType', 'dataUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['paymentId', 'customerUid', 'fileName', 'mimeType', 'dataUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.paymentId)
+        && isValidId(data.customerUid)
+        && (!('fileName' in data) || isValidString(data.fileName, 0, 120))
+        && (data.mimeType in ['image/jpeg', 'image/webp', 'image/png'])
+        && data.dataUrl is string && data.dataUrl.size() >= 32 && data.dataUrl.size() <= 350000
+        && (
+          (data.mimeType == 'image/jpeg' && data.dataUrl.matches('^data:image/jpeg;base64,.*'))
+          || (data.mimeType == 'image/webp' && data.dataUrl.matches('^data:image/webp;base64,.*'))
+          || (data.mimeType == 'image/png' && data.dataUrl.matches('^data:image/png;base64,.*'))
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 2. Entity Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'fullName', 'mobile', 'role', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidString(data.email, 3, 200)
+        && isValidString(data.fullName, 1, 120)
+        && (!('mobile' in data) || isValidString(data.mobile, 0, 30))
+        && data.role == 'customer'
+        && (data.status in ['pending', 'active', 'suspended', 'deactivated'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'role', 'createdAt'])
+        && isValidId(data.uid)
+        && isValidString(data.email, 3, 200)
+        && (!('name' in data) || isValidString(data.name, 1, 120))
+        && data.role == 'super_admin'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'slug', 'name', 'basePrice', 'isActive', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'slug', 'name', 'tagline', 'description', 'icon', 'basePrice', 'defaultTheme', 'isActive', 'sortOrder', 'features', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.slug)
+        && isValidString(data.name, 1, 120)
+        && (!('tagline' in data) || isValidString(data.tagline, 0, 200))
+        && (!('description' in data) || isValidString(data.description, 0, 1000))
+        && (!('icon' in data) || isValidString(data.icon, 0, 40))
+        && (!('defaultTheme' in data) || isValidString(data.defaultTheme, 0, 60))
+        && data.basePrice is number && data.basePrice >= 0 && data.basePrice <= 1000000
+        && data.isActive is bool
+        && (!('sortOrder' in data) || data.sortOrder is number)
+        && (!('features' in data) || (data.features is list && data.features.size() <= 20 && (data.features.size() == 0 || isValidString(data.features[0], 0, 200))))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPackage(data) {
+      return data.keys().hasAll(['id', 'name', 'price', 'isActive', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'categoryId', 'name', 'description', 'price', 'maxPhotos', 'maxVideos', 'customAudio', 'validityDays', 'isActive', 'isPopular', 'features', 'allowedThemes', 'maxOverlays', 'enable3DScenes', 'enableVoiceNotes', 'enablePhotoBooth', 'enableAllInteractiveModules', 'updatedAt'])
+        && isValidId(data.id)
+        && (!('categoryId' in data) || isValidId(data.categoryId))
+        && isValidString(data.name, 1, 120)
+        && (!('description' in data) || isValidString(data.description, 0, 500))
+        && data.price is number && data.price >= 0 && data.price <= 1000000
+        && (!('maxPhotos' in data) || data.maxPhotos is number)
+        && (!('maxVideos' in data) || data.maxVideos is number)
+        && (!('customAudio' in data) || isValidBool(data.customAudio))
+        && (!('validityDays' in data) || data.validityDays is number)
+        && data.isActive is bool
+        && (!('isPopular' in data) || isValidBool(data.isPopular))
+        && (!('features' in data) || (data.features is list && data.features.size() <= 20 && (data.features.size() == 0 || isValidString(data.features[0], 0, 200))))
+        && (!('allowedThemes' in data) || (data.allowedThemes is list && data.allowedThemes.size() <= 35 && (data.allowedThemes.size() == 0 || isValidString(data.allowedThemes[0], 1, 60))))
+        && (!('maxOverlays' in data) || (data.maxOverlays is number && data.maxOverlays >= 0 && data.maxOverlays <= 20))
+        && (!('enable3DScenes' in data) || isValidBool(data.enable3DScenes))
+        && (!('enableVoiceNotes' in data) || isValidBool(data.enableVoiceNotes))
+        && (!('enablePhotoBooth' in data) || isValidBool(data.enablePhotoBooth))
+        && (!('enableAllInteractiveModules' in data) || isValidBool(data.enableAllInteractiveModules))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'orderCode', 'customerUid', 'customerName', 'customerMobile', 'partnerName', 'categoryId', 'packageId', 'amount', 'status', 'paymentStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orderCode', 'customerUid', 'customerName', 'customerMobile', 'customerEmail', 'partnerName', 'categoryId', 'categorySlug', 'categoryName', 'packageId', 'packageName', 'occasionDate', 'relationshipNote', 'amount', 'currency', 'status', 'paymentStatus', 'projectId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.orderCode)
+        && isValidId(data.customerUid)
+        && isValidString(data.customerName, 1, 120)
+        && isValidString(data.customerMobile, 5, 30)
+        && (!('customerEmail' in data) || isValidString(data.customerEmail, 0, 200))
+        && isValidString(data.partnerName, 1, 120)
+        && isValidId(data.categoryId)
+        && (!('categorySlug' in data) || isValidString(data.categorySlug, 0, 80))
+        && (!('categoryName' in data) || isValidString(data.categoryName, 0, 120))
+        && isValidId(data.packageId)
+        && (!('packageName' in data) || isValidString(data.packageName, 0, 120))
+        && (!('occasionDate' in data) || isValidString(data.occasionDate, 0, 40))
+        && (!('relationshipNote' in data) || isValidString(data.relationshipNote, 0, 1000))
+        && data.amount is number && data.amount >= 0 && data.amount <= 1000000
+        && (!('currency' in data) || isValidString(data.currency, 1, 10))
+        && (data.status in ['pending_payment', 'payment_submitted', 'approved', 'rejected', 'cancelled'])
+        && (data.paymentStatus in ['pending', 'submitted', 'verified', 'rejected', 'refunded'])
+        && (!('projectId' in data) || isValidString(data.projectId, 0, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['id', 'orderId', 'customerUid', 'amount', 'method', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orderId', 'orderCode', 'customerUid', 'customerName', 'customerMobile', 'amount', 'method', 'upiId', 'utrNumber', 'screenshotUrl', 'status', 'adminNote', 'verifiedBy', 'verifiedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.orderId)
+        && (!('orderCode' in data) || isValidString(data.orderCode, 0, 40))
+        && isValidId(data.customerUid)
+        && (!('customerName' in data) || isValidString(data.customerName, 0, 120))
+        && (!('customerMobile' in data) || isValidString(data.customerMobile, 0, 30))
+        && data.amount is number && data.amount >= 0 && data.amount <= 1000000
+        && data.method == 'upi'
+        && (!('upiId' in data) || isValidString(data.upiId, 0, 120))
+        && (!('utrNumber' in data) || isValidString(data.utrNumber, 0, 100))
+        && (!('screenshotUrl' in data) || isValidString(data.screenshotUrl, 0, 2000))
+        && (data.status in ['pending', 'submitted', 'verified', 'rejected', 'refunded'])
+        && (!('adminNote' in data) || isValidString(data.adminNote, 0, 500))
+        && (!('verifiedBy' in data) || isValidString(data.verifiedBy, 0, 128))
+        && (!('verifiedAt' in data) || data.verifiedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSurpriseProject(data) {
+      return data.keys().hasAll(['id', 'shareId', 'ownerUid', 'orderId', 'categorySlug', 'isPublic', 'isActive', 'config', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'shareId', 'ownerUid', 'orderId', 'categoryId', 'categorySlug', 'title', 'isPublic', 'isActive', 'config', 'viewCount', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.shareId)
+        && isValidId(data.ownerUid)
+        && isValidId(data.orderId)
+        && (!('categoryId' in data) || isValidId(data.categoryId))
+        && isValidString(data.categorySlug, 1, 80)
+        && (!('title' in data) || isValidString(data.title, 0, 200))
+        && data.isPublic is bool
+        && data.isActive is bool
+        && hasNoSensitiveConfigFields(data.config)
+        && (!('viewCount' in data) || data.viewCount is number)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Hardened PublicShare schema: forbids siteLockPasswordHash on writes, blocks sensitive nested fields,
+    // requires valid AES-256-GCM lockedPayload ciphertext and teaser-only config whenever siteLockEnabled == true,
+    // and bounds viewCount to non-negative values.
+    function isValidPublicShare(data) {
+      return data.keys().hasAll(['id', 'shareId', 'projectId', 'categorySlug', 'isPublic', 'isActive', 'config', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'shareId', 'projectId', 'categoryId', 'categorySlug', 'title', 'isPublic', 'isActive', 'siteLockEnabled', 'lockedPayload', 'config', 'viewCount', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.shareId)
+        && isValidId(data.projectId)
+        && (!('categoryId' in data) || isValidId(data.categoryId))
+        && isValidString(data.categorySlug, 1, 80)
+        && (!('title' in data) || isValidString(data.title, 0, 200))
+        && data.isPublic is bool
+        && data.isActive is bool
+        && (!('siteLockEnabled' in data) || isValidBool(data.siteLockEnabled))
+        && hasNoSensitiveConfigFields(data.config)
+        && (
+          (
+            (!('siteLockEnabled' in data) || data.siteLockEnabled == false)
+            && (!('lockedPayload' in data) || isValidEncryptedPayload(data.lockedPayload))
+          )
+          || (
+            data.siteLockEnabled == true
+            && isMinimalLockedPublicConfig(data.config)
+            && ('lockedPayload' in data)
+            && isValidEncryptedPayload(data.lockedPayload)
+          )
+        )
+        && (!('viewCount' in data) || (data.viewCount is number && data.viewCount >= 0 && data.viewCount <= 1000000000))
+        && data.updatedAt is timestamp;
+    }
+
+    function matchesActivePackagePrice(packageId, amount) {
+      let pkg = get(/databases/$(database)/documents/packages/$(packageId)).data;
+      return pkg != null && pkg.isActive == true && amount == pkg.price;
+    }
+
+    function matchesExistingOrderForPayment(orderId, amount) {
+      let ord = get(/databases/$(database)/documents/orders/$(orderId)).data;
+      return ord != null && ord.customerUid == request.auth.uid && amount == ord.amount;
+    }
+
+    function matchesAfterOrderForPayment(orderId, amount) {
+      let ord = getAfter(/databases/$(database)/documents/orders/$(orderId)).data;
+      return ord != null && ord.customerUid == request.auth.uid && amount == ord.amount;
+    }
+
+    function isPendingPaymentOwner(paymentId) {
+      let pay = get(/databases/$(database)/documents/payments/$(paymentId)).data;
+      return pay != null && pay.customerUid == request.auth.uid && pay.status == 'pending';
+    }
+
+    function canCreateCustomerPublicShare(projectId, shareId, incomingIsActive) {
+      let proj = get(/databases/$(database)/documents/surpriseProjects/$(projectId)).data;
+      return proj != null
+        && proj.ownerUid == request.auth.uid
+        && proj.isActive == true
+        && incomingIsActive == proj.isActive
+        && (
+          proj.shareId == shareId
+          || getAfter(/databases/$(database)/documents/surpriseProjects/$(projectId)).data.shareId == shareId
+        );
+    }
+
+    function canManageCustomerPublicShare(projectId) {
+      let proj = get(/databases/$(database)/documents/surpriseProjects/$(projectId)).data;
+      return proj != null && proj.ownerUid == request.auth.uid && proj.isActive == true;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['brandName', 'upiId', 'updatedAt'])
+        && data.keys().hasOnly(['brandName', 'tagline', 'upiId', 'upiMerchantName', 'upiQrUrl', 'paymentInstructions', 'supportEmail', 'supportPhone', 'whatsappNumber', 'heroBannerTitle', 'heroBannerSubtitle', 'disabledThemes', 'enableNewExperienceEngine', 'updatedAt'])
+        && isValidString(data.brandName, 1, 100)
+        && (!('tagline' in data) || isValidString(data.tagline, 0, 200))
+        && isValidString(data.upiId, 3, 120)
+        && (!('upiMerchantName' in data) || isValidString(data.upiMerchantName, 0, 120))
+        && (!('upiQrUrl' in data) || isValidString(data.upiQrUrl, 0, 2000))
+        && (!('paymentInstructions' in data) || isValidString(data.paymentInstructions, 0, 2000))
+        && (!('supportEmail' in data) || isValidString(data.supportEmail, 0, 150))
+        && (!('supportPhone' in data) || isValidString(data.supportPhone, 0, 40))
+        && (!('whatsappNumber' in data) || isValidString(data.whatsappNumber, 0, 40))
+        && (!('heroBannerTitle' in data) || isValidString(data.heroBannerTitle, 0, 200))
+        && (!('heroBannerSubtitle' in data) || isValidString(data.heroBannerSubtitle, 0, 400))
+        && (!('disabledThemes' in data) || (data.disabledThemes is list && data.disabledThemes.size() <= 35 && (data.disabledThemes.size() == 0 || isValidString(data.disabledThemes[0], 1, 60))))
+        && (!('enableNewExperienceEngine' in data) || isValidBool(data.enableNewExperienceEngine))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'action', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'details', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.actorUid)
+        && (!('actorEmail' in data) || isValidString(data.actorEmail, 0, 200))
+        && (!('actorRole' in data) || isValidString(data.actorRole, 0, 40))
+        && isValidString(data.action, 1, 120)
+        && (!('targetType' in data) || isValidString(data.targetType, 0, 80))
+        && (!('targetId' in data) || isValidString(data.targetId, 0, 128))
+        && (!('details' in data) || isValidString(data.details, 0, 1000))
+        && data.createdAt is timestamp;
+    }
+
+    // 3. Collection Rules
+
+    // Connection health check doc (read-only)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Users (PII isolated to owner or Super Admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && isOwner(userId)
+            && incoming().role == 'customer'
+            && incoming().status == 'pending'
+          )
+        );
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && isOwner(userId)
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobile', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Admins Registry (Strictly Super Admin only)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(adminId)
+        && isAdmin()
+        && isValidAdminUser(incoming());
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+
+    // Categories (Public catalog read, Super Admin write)
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isValidId(categoryId)
+        && isAdmin()
+        && isValidCategory(incoming())
+        && incoming().id == categoryId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId)
+        && isAdmin()
+        && isValidCategory(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    // Packages (Public catalog read, Super Admin write)
+    match /packages/{packageId} {
+      allow get: if isValidId(packageId);
+      allow list: if true;
+      allow create: if isValidId(packageId)
+        && isAdmin()
+        && isValidPackage(incoming())
+        && incoming().id == packageId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(packageId)
+        && isAdmin()
+        && isValidPackage(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(packageId) && isAdmin();
+    }
+
+    // Orders (Customer isolated, verified email required, server package price verified)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid);
+      allow create: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().id == orderId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && incoming().customerUid == request.auth.uid
+            && incoming().status == 'pending_payment'
+            && incoming().paymentStatus == 'pending'
+            && matchesActivePackagePrice(incoming().packageId, incoming().amount)
+          )
+        );
+      allow update: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().orderCode == existing().orderCode
+        && incoming().customerUid == existing().customerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && existing().customerUid == request.auth.uid
+            && existing().status == 'pending_payment'
+            && incoming().status == 'payment_submitted'
+            && incoming().paymentStatus == 'submitted'
+            && incoming().amount == existing().amount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Payments (Manual Admin Verification enforced, amount locked to linked order)
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid);
+      allow create: if isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().id == paymentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && incoming().customerUid == request.auth.uid
+            && (incoming().status in ['pending', 'submitted'])
+            && !('verifiedBy' in incoming())
+            && !('verifiedAt' in incoming())
+            && (
+              matchesExistingOrderForPayment(incoming().orderId, incoming().amount)
+              || matchesAfterOrderForPayment(incoming().orderId, incoming().amount)
+            )
+          )
+        );
+      allow update: if isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().id == existing().id
+        && incoming().orderId == existing().orderId
+        && incoming().customerUid == existing().customerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && existing().customerUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'submitted'
+            && incoming().amount == existing().amount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['utrNumber', 'screenshotUrl', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(paymentId) && isAdmin();
+
+      // Private compressed UPI proof screenshot (Spark free-tier storage, owner/admin only)
+      match /proof/{proofId} {
+        allow get: if isValidId(paymentId) && isValidId(proofId) && (
+          isAdmin()
+          || (isVerifiedUser() && existing().customerUid == request.auth.uid)
+        );
+        allow list: if isAdmin();
+        allow create: if isValidId(paymentId)
+          && isValidId(proofId)
+          && proofId == 'latest'
+          && isValidPaymentProof(incoming())
+          && incoming().paymentId == paymentId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() || (
+              isVerifiedUser()
+              && incoming().customerUid == request.auth.uid
+              && isPendingPaymentOwner(paymentId)
+            )
+          );
+        allow update: if isValidId(paymentId)
+          && isValidId(proofId)
+          && proofId == 'latest'
+          && isValidPaymentProof(incoming())
+          && incoming().paymentId == existing().paymentId
+          && incoming().customerUid == existing().customerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() || (
+              isVerifiedUser()
+              && existing().customerUid == request.auth.uid
+              && isPendingPaymentOwner(paymentId)
+            )
+          );
+        allow delete: if isValidId(paymentId) && isValidId(proofId) && isAdmin();
+      }
+    }
+
+    // Private Surprise Projects (Strictly isolated to verified owner or Super Admin)
+    match /surpriseProjects/{projectId} {
+      allow get: if isValidId(projectId) && (
+        isAdmin()
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(projectId)
+        && isAdmin()
+        && isValidSurpriseProject(incoming())
+        && incoming().id == projectId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(projectId)
+        && isValidSurpriseProject(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().orderId == existing().orderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && existing().ownerUid == request.auth.uid
+            && existing().isActive == true
+            && incoming().isActive == existing().isActive
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'shareId', 'isPublic', 'config', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(projectId) && isAdmin();
+    }
+
+    // Hardened Public Recipient Shares (Single-doc get by shareId only; NO hashes, NO sensitive config, encrypted payload required when locked)
+    match /publicShares/{shareId} {
+      allow get: if isValidId(shareId) && (
+        isAdmin() || (
+          existing().isPublic == true
+          && existing().isActive == true
+          && (!('siteLockPasswordHash' in existing()) || existing().siteLockPasswordHash == '')
+          && hasNoSensitiveConfigFields(existing().config)
+          && (
+            (!('siteLockEnabled' in existing()) || existing().siteLockEnabled == false)
+            || (
+              isMinimalLockedPublicConfig(existing().config)
+              && ('lockedPayload' in existing())
+              && isValidEncryptedPayload(existing().lockedPayload)
+            )
+          )
+        )
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(shareId)
+        && isValidPublicShare(incoming())
+        && incoming().id == shareId
+        && incoming().shareId == shareId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && (!('viewCount' in incoming()) || incoming().viewCount == 0)
+            && canCreateCustomerPublicShare(incoming().projectId, shareId, incoming().isActive)
+          )
+        );
+      allow update: if isValidId(shareId)
+        && isValidPublicShare(incoming())
+        && incoming().id == existing().id
+        && incoming().shareId == existing().shareId
+        && incoming().projectId == existing().projectId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && incoming().isActive == existing().isActive
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'categoryId', 'categorySlug', 'isPublic', 'siteLockEnabled', 'lockedPayload', 'config', 'updatedAt'])
+            && canManageCustomerPublicShare(existing().projectId)
+          )
+        );
+      allow delete: if isValidId(shareId) && (
+        isAdmin() || (
+          isVerifiedUser()
+          && canManageCustomerPublicShare(existing().projectId)
+        )
+      );
+    }
+
+    // Platform Settings (Public read for UPI & Branding, Super Admin write only)
+    match /platformSettings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId)
+        && isAdmin()
+        && isValidPlatformSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // Activity Logs (Super Admin audit trail, immutable — customers CANNOT forge admin logs)
+    match /activityLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() || (
+            isVerifiedUser()
+            && (!('actorRole' in incoming()) || incoming().actorRole == 'customer')
+            && (incoming().action in ['ORDER_CREATED', 'UPI_PROOF_SUBMITTED', 'PROJECT_UPDATED'])
+          )
+        );
+      allow update, delete: if false;
+    }
+  }
+}

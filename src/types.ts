@@ -356,7 +356,7 @@ export interface MediaLibraryItem {
   url: string;
   size?: number;
   uploadedAt: string;
-  storageProvider?: 'firebase' | 'server' | 'local';
+  storageProvider?: 'firebase' | 'firestore' | 'server' | 'local';
 }
 
 export interface SurpriseConfig {
@@ -467,6 +467,8 @@ export interface UserProfile {
   mobile?: string;
   role: UserRole;
   status: AccountStatus;
+  linkedFromUids?: string[];
+  linkedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -519,6 +521,7 @@ export type OrderStatus =
 export type PaymentStatus =
   | 'pending'
   | 'submitted'
+  | 'paid'
   | 'verified'
   | 'rejected'
   | 'refunded';
@@ -543,10 +546,16 @@ export interface OrderRecord {
   status: OrderStatus;
   paymentStatus: PaymentStatus;
   projectId?: string;
+  isGuestOrder?: boolean;
   orderAccessToken?: string;
+  orderAccessTokenHash?: string;
+  orderAccessTokenExpiresAt?: string;
+  linkedFromUid?: string;
   createdAt: string;
   updatedAt: string;
 }
+
+export type CloudSyncStatus = 'synced' | 'pending' | 'local_only' | 'failed';
 
 export interface PaymentRecord {
   id: string;
@@ -634,4 +643,6 @@ export interface AuthSessionUser {
   mobile?: string;
   role: UserRole;
   status: AccountStatus;
+  hasSyntheticEmail?: boolean;
+  firebaseLinked?: boolean;
 }

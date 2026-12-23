@@ -25,6 +25,11 @@ import {
   updateFirebasePassword,
 } from '../services/firebaseClient';
 import {
+  fetchCustomerOrdersFromFirestore,
+  fetchCustomerPaymentsFromFirestore,
+  fetchCustomerProjectsFromFirestore,
+  pickFresherProject,
+  pickFresherTimestamped,
   saveUserProfileToFirestore,
   subscribeCustomerOrdersFromFirestore,
   syncProjectToFirestore,
@@ -33,6 +38,11 @@ import { usePlatform } from '../context/PlatformContext';
 import { OrderRecord, PaymentRecord, SurpriseProject } from '../types';
 import { generateProjectShareUrl } from '../utils/storage';
 import { getCanonicalSpec, isCanonicalOccasionSlug } from '../utils/catalogLock';
+import {
+  formatOrderStatusBadge,
+  formatPaymentStatusBadge,
+  isPaidPaymentStatus,
+} from '../utils/paymentStatus';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { isValidPhone } from '../utils/validation';
 import { navigateTo } from '../utils/router';
@@ -75,6 +85,8 @@ export function CustomerDashboard() {
   const [linkingCloud, setLinkingCloud] = useState(false);
   const [resendingVerification, setResendingVerification] = useState(false);
 
+  const [checkingVerification, setCheckingVerification] = useState(false);
+
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
@@ -89,9 +101,54 @@ export function CustomerDashboard() {
       setError(null);
       const res = await api.getCustomerDashboard();
       setCustomerSession(getCustomerToken(), res.user);
-      setOrders(res.orders || []);
-      setPayments(res.payments || []);
-      setProjects(res.projects || []);
+
+      // Merge fresher cloud records when Firebase Auth identity matches this customer
+      const activeFbUid =
+        firebaseUser?.uid && firebaseUser.uid === res.user.uid ? firebaseUser.uid : null;
+      const [fsOrders, fsPayments, fsProjects] = activeFbUid
+        ? await Promise.all([
+            fetchCustomerOrdersFromFirestore(activeFbUid).catch(() => [] as OrderRecord[]),
+            fetchCustomerPaymentsFromFirestore(activeFbUid).catch(() => [] as PaymentRecord[]),
+            fetchCustomerProjectsFromFirestore(activeFbUid).catch(() => [] as SurpriseProject[]),
+          ])
+        : [[] as OrderRecord[], [] as PaymentRecord[], [] as SurpriseProject[]];
+
+      const mergedOrders = new Map<string, OrderRecord>();
+      (res.orders || []).forEach((o) => mergedOrders.set(o.id, o));
+      fsOrders.forEach((fo) => {
+        const chosen = pickFresherTimestamped(mergedOrders.get(fo.id), fo);
+        if (chosen) mergedOrders.set(fo.id, chosen);
+      });
+
+      const mergedPayments = new Map<string, PaymentRecord>();
+      (res.payments || []).forEach((p) => mergedPayments.set(p.id, p));
+      fsPayments.forEach((fp) => {
+        const chosen = pickFresherTimestamped(mergedPayments.get(fp.id), fp);
+        if (chosen) mergedPayments.set(fp.id, chosen);
+      });
+
+      const mergedProjects = new Map<string, SurpriseProject>();
+      (res.projects || []).forEach((p) => mergedProjects.set(p.id, p));
+      fsProjects.forEach((fp) => {
+        const chosen = pickFresherProject(mergedProjects.get(fp.id), fp);
+        if (chosen) mergedProjects.set(fp.id, chosen);
+      });
+
+      setOrders(
+        Array.from(mergedOrders.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        )
+      );
+      setPayments(
+        Array.from(mergedPayments.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        )
+      );
+      setProjects(
+        Array.from(mergedProjects.values()).sort(
+          (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+        )
+      );
       setFullName(res.user.fullName || '');
       setMobile(res.user.mobile || '');
       setLoadFailed(false);
@@ -115,7 +172,7 @@ export function CustomerDashboard() {
       setLoading(false);
       if (isManualRefresh) setRefreshing(false);
     }
-  }, [sessionLoading, setCustomerSession, logoutCustomer]);
+  }, [sessionLoading, setCustomerSession, logoutCustomer, firebaseUser?.uid]);
 
   useEffect(() => {
     fetchDashboard(false);
@@ -172,17 +229,27 @@ export function CustomerDashboard() {
         isPublic: !project.isPublic,
       });
       setProjects((prev) => prev.map((p) => (p.id === project.id ? res.project : p)));
+      let cloudSyncError: string | null = null;
       if (firebaseUser && firebaseUser.uid === customerUser?.uid && firebaseUser.emailVerified) {
-        await syncProjectToFirestore(res.project).catch((syncErr: any) => {
-          console.warn('Firestore visibility sync warning:', syncErr?.message || syncErr);
+        try {
+          const syncRes = await syncProjectToFirestore(res.project);
+          if (!syncRes.synced) {
+            cloudSyncError = 'Link updated locally, but cloud sync did not finish. Please refresh and retry.';
+          }
+        } catch (syncErr: any) {
+          cloudSyncError = `Link updated in studio, but cloud sync failed (${syncErr?.message || 'retry shortly'}).`;
+        }
+      }
+      if (cloudSyncError) {
+        setProjectNotice({ type: 'error', text: cloudSyncError });
+      } else {
+        setProjectNotice({
+          type: 'success',
+          text: res.project.isPublic
+            ? 'Sharing link activated and live for your recipient.'
+            : 'Sharing link paused. Visitors will see a paused message until you reactivate it.',
         });
       }
-      setProjectNotice({
-        type: 'success',
-        text: res.project.isPublic
-          ? 'Sharing link activated and live for your recipient.'
-          : 'Sharing link paused. Visitors will see a paused message until you reactivate it.',
-      });
     } catch (err: any) {
       setError(err?.message || 'Unable to update sharing link visibility.');
     } finally {
@@ -200,17 +267,25 @@ export function CustomerDashboard() {
       const prevShareId = project.shareId;
       const res = await api.regenerateProjectShareId(project.id);
       setProjects((prev) => prev.map((p) => (p.id === project.id ? res.project : p)));
+      let cloudSyncError: string | null = null;
       if (firebaseUser && firebaseUser.uid === customerUser?.uid && firebaseUser.emailVerified) {
-        await syncProjectToFirestore(res.project, { previousShareId: prevShareId }).catch(
-          (syncErr: any) => {
-            console.warn('Firestore share regeneration sync warning:', syncErr?.message || syncErr);
+        try {
+          const syncRes = await syncProjectToFirestore(res.project, { previousShareId: prevShareId });
+          if (!syncRes.synced) {
+            cloudSyncError = 'New share link generated, but cloud sync did not finish. Please refresh and retry.';
           }
-        );
+        } catch (syncErr: any) {
+          cloudSyncError = `New share link generated in studio, but cloud sync failed (${syncErr?.message || 'retry shortly'}).`;
+        }
       }
-      setProjectNotice({
-        type: 'success',
-        text: 'New recipient share link generated. The previous link has been retired.',
-      });
+      if (cloudSyncError) {
+        setProjectNotice({ type: 'error', text: cloudSyncError });
+      } else {
+        setProjectNotice({
+          type: 'success',
+          text: 'New recipient share link generated. The previous link has been retired.',
+        });
+      }
     } catch (err: any) {
       setError(err?.message || 'Unable to regenerate sharing link.');
     } finally {
@@ -317,7 +392,7 @@ export function CustomerDashboard() {
       await reloadFirebaseUser();
       setProfileFeedback({
         type: 'success',
-        text: 'Verification email sent. Check your inbox and click the verification link.',
+        text: 'Verification email sent. Open your inbox, click the link, then tap "I Verified — Refresh Status".',
       });
     } catch (err: any) {
       setProfileFeedback({
@@ -326,6 +401,37 @@ export function CustomerDashboard() {
       });
     } finally {
       setResendingVerification(false);
+    }
+  };
+
+  const handleCheckVerificationStatus = async () => {
+    if (checkingVerification) return;
+    setCheckingVerification(true);
+    setProfileFeedback(null);
+    try {
+      const refreshed = await reloadFirebaseUser();
+      if (refreshed?.emailVerified) {
+        const idToken = await refreshed.getIdToken(true);
+        const linked = await api.firebaseLink(idToken);
+        setCustomerSession(linked.token, linked.user);
+        await fetchDashboard(false);
+        setProfileFeedback({
+          type: 'success',
+          text: 'Email verified! Direct Firebase Cloud Sync is now active for your account.',
+        });
+      } else {
+        setProfileFeedback({
+          type: 'error',
+          text: 'Your email is not marked verified yet. Please click the verification link in your inbox (or Spam folder) and try again.',
+        });
+      }
+    } catch (err: any) {
+      setProfileFeedback({
+        type: 'error',
+        text: err?.message || 'Could not check verification status right now.',
+      });
+    } finally {
+      setCheckingVerification(false);
     }
   };
 
@@ -740,8 +846,18 @@ export function CustomerDashboard() {
                                 </div>
                               </td>
                               <td className="py-3.5 px-4 font-semibold tabular-nums">₹{ord.amount}</td>
-                              <td className="py-3.5 px-4 text-xs font-semibold capitalize">
-                                {ord.status.replace(/_/g, ' ')}
+                              <td className="py-3.5 px-4 text-xs font-semibold">
+                                <span
+                                  className={
+                                    isPaidPaymentStatus(ord.paymentStatus) || ord.status === 'approved'
+                                      ? 'text-emerald-700'
+                                      : ord.status === 'rejected' || ord.status === 'cancelled'
+                                      ? 'text-rose-700'
+                                      : 'text-amber-700'
+                                  }
+                                >
+                                  {formatOrderStatusBadge(ord.status, ord.paymentStatus)}
+                                </span>
                               </td>
                               <td className="py-3.5 px-4">
                                 {ord.projectId ? (
@@ -808,8 +924,18 @@ export function CustomerDashboard() {
                                 </div>
                               </td>
                               <td className="py-3.5 px-4 font-semibold tabular-nums">₹{pay.amount}</td>
-                              <td className="py-3.5 px-4 text-xs font-semibold capitalize">
-                                {pay.status}
+                              <td className="py-3.5 px-4 text-xs font-semibold">
+                                <span
+                                  className={
+                                    isPaidPaymentStatus(pay.status)
+                                      ? 'text-emerald-700'
+                                      : pay.status === 'rejected' || pay.status === 'refunded'
+                                      ? 'text-rose-700'
+                                      : 'text-amber-700'
+                                  }
+                                >
+                                  {formatPaymentStatusBadge(pay.status)}
+                                </span>
                               </td>
                               <td className="py-3.5 px-4 text-xs text-stone-500 tabular-nums">
                                 {new Date(pay.createdAt).toLocaleDateString()}
@@ -820,7 +946,7 @@ export function CustomerDashboard() {
                                   onClick={() => navigateTo(`/pay/${encodeURIComponent(pay.orderId)}`)}
                                   className="inline-flex items-center gap-1 text-xs font-semibold text-stone-700 hover:text-rose-700 hover:underline cursor-pointer"
                                 >
-                                  <span>{pay.status === 'verified' ? 'Receipt' : 'Payment Page'}</span>
+                                  <span>{isPaidPaymentStatus(pay.status) ? 'Receipt' : 'Payment Page'}</span>
                                   <ExternalLink className="w-3 h-3" />
                                 </button>
                               </td>
@@ -978,7 +1104,9 @@ export function CustomerDashboard() {
                         Cloud Sync &amp; Email Verification
                       </h3>
                       <p className="text-xs text-stone-600">
-                        {firebaseUser && firebaseUser.uid === customerUser?.uid
+                        {customerUser?.hasSyntheticEmail || customerUser?.email?.endsWith('@customer.lovewish.local')
+                          ? 'Your account uses a placeholder login email (no real email was provided on order). Link a verified Google account to enable permanent cross-device cloud sync.'
+                          : firebaseUser && firebaseUser.uid === customerUser?.uid
                           ? firebaseUser.emailVerified
                             ? `Connected to Firebase Cloud (${firebaseUser.email}). Projects & order status sync live.`
                             : `Connected as ${firebaseUser.email}. Verify your email to enable direct cloud writes.`
@@ -987,14 +1115,24 @@ export function CustomerDashboard() {
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {firebaseUser && firebaseUser.uid === customerUser?.uid && !firebaseUser.emailVerified && (
-                        <button
-                          type="button"
-                          disabled={resendingVerification}
-                          onClick={handleResendVerification}
-                          className="px-4 py-2 rounded-xl border border-amber-300 bg-amber-50 disabled:opacity-50 text-amber-900 text-xs font-semibold cursor-pointer"
-                        >
-                          {resendingVerification ? 'Sending...' : 'Send Verification Email'}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={resendingVerification || checkingVerification}
+                            onClick={handleResendVerification}
+                            className="px-4 py-2 rounded-xl border border-amber-300 bg-amber-50 disabled:opacity-50 text-amber-900 text-xs font-semibold cursor-pointer"
+                          >
+                            {resendingVerification ? 'Sending...' : 'Send Verification Email'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={checkingVerification || resendingVerification}
+                            onClick={handleCheckVerificationStatus}
+                            className="px-4 py-2 rounded-xl bg-amber-800 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {checkingVerification ? 'Checking...' : 'I Verified — Refresh Status'}
+                          </button>
+                        </>
                       )}
                       {(!firebaseUser || firebaseUser.uid !== customerUser?.uid) && (
                         <button

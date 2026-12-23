@@ -105,12 +105,46 @@ export async function uploadMediaToServer(
   fileName: string,
   mimeType?: string,
   orderAuth?: { orderId: string; orderAccessToken?: string; purpose?: 'payment_proof' },
-  options?: { allowBlobFallback?: boolean }
-): Promise<{ url: string; item?: MediaLibraryItem; provider: 'firebase' | 'server' | 'local' }> {
+  options?: { allowBlobFallback?: boolean; preferInlineImages?: boolean }
+): Promise<{ url: string; item?: MediaLibraryItem; provider: 'firebase' | 'firestore' | 'server' | 'local' }> {
+  const storageEnabled = import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true';
+
   // Firebase Storage is only attempted when explicitly enabled on Blaze tier
-  if (!orderAuth && import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true') {
+  if (!orderAuth && storageEnabled) {
     const fbResult = await uploadMediaToFirebaseStorage(source, fileName, mimeType);
     if (fbResult) return fbResult;
+  }
+
+  // On Spark free tier, keep customization images compact inline inside Firestore documents
+  // so they survive Render restarts and deployments instead of relying on ephemeral /api/media/ disk.
+  if (!orderAuth && !storageEnabled && options?.preferInlineImages) {
+    const effectiveMime = mimeType || (source instanceof Blob ? source.type : '');
+    const detectedType = detectMediaType(fileName, effectiveMime);
+    if (detectedType === 'image') {
+      const rawDataUrl =
+        source instanceof Blob
+          ? await blobToDataUrl(source)
+          : typeof source === 'string' && source.startsWith('data:image')
+          ? source
+          : '';
+      if (rawDataUrl) {
+        let compact = await compressBase64Image(rawDataUrl, 600, 0.68);
+        if (compact.length > 90_000) {
+          compact = await compressBase64Image(compact, 420, 0.56);
+        }
+        const item: MediaLibraryItem = {
+          id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: fileName || 'image.jpg',
+          type: 'image',
+          mimeType: compact.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg',
+          url: compact,
+          size: Math.round((compact.length * 3) / 4),
+          uploadedAt: new Date().toISOString(),
+          storageProvider: 'firestore',
+        };
+        return { url: compact, item, provider: 'firestore' };
+      }
+    }
   }
 
   let base64Payload = '';

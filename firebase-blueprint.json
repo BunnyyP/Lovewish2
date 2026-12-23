@@ -90,8 +90,12 @@
         "occasionDate": { "type": "string", "maxLength": 40 },
         "amount": { "type": "number" },
         "status": { "type": "string", "enum": ["pending_payment", "payment_submitted", "approved", "rejected", "cancelled"] },
-        "paymentStatus": { "type": "string", "enum": ["pending", "submitted", "verified", "rejected", "refunded"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "submitted", "paid", "verified", "rejected", "refunded"] },
         "projectId": { "type": "string", "maxLength": 128 },
+        "isGuestOrder": { "type": "boolean" },
+        "orderAccessTokenHash": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "orderAccessTokenExpiresAt": { "type": "string", "maxLength": 60 },
+        "linkedFromUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -110,7 +114,7 @@
         "upiId": { "type": "string", "maxLength": 120 },
         "utrNumber": { "type": "string", "maxLength": 100 },
         "screenshotUrl": { "type": "string", "maxLength": 2000 },
-        "status": { "type": "string", "enum": ["pending", "submitted", "verified", "rejected", "refunded"] },
+        "status": { "type": "string", "enum": ["pending", "submitted", "paid", "verified", "rejected", "refunded"] },
         "adminNote": { "type": "string", "maxLength": 500 },
         "verifiedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -182,7 +186,7 @@
         "tagline": { "type": "string", "maxLength": 200 },
         "upiId": { "type": "string", "maxLength": 120 },
         "upiMerchantName": { "type": "string", "maxLength": 120 },
-        "upiQrUrl": { "type": "string", "maxLength": 2000 },
+        "upiQrUrl": { "type": "string", "maxLength": 250000 },
         "paymentInstructions": { "type": "string", "maxLength": 2000 },
         "supportEmail": { "type": "string", "maxLength": 150 },
         "supportPhone": { "type": "string", "maxLength": 40 },
@@ -228,11 +232,11 @@
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/CustomerOrder" },
-      "description": "Customer orders isolated by customerUid"
+      "description": "Customer orders isolated by customerUid (immutable for customers; Super Admin may migrate legacy guest cust_ UIDs)"
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/PaymentRecord" },
-      "description": "UPI and payment proof records requiring Super Admin verification"
+      "description": "UPI and payment proof records requiring Super Admin verification (Super Admin may migrate legacy guest cust_ UIDs)"
     },
     "/payments/{paymentId}/proof/{proofId}": {
       "schema": { "$ref": "#/entities/PaymentProof" },
@@ -240,11 +244,11 @@
     },
     "/surpriseProjects/{projectId}": {
       "schema": { "$ref": "#/entities/SurpriseProject" },
-      "description": "Private owner-isolated customer surprise projects"
+      "description": "Private owner-isolated customer surprise projects (Super Admin may migrate legacy guest cust_ ownerUid)"
     },
     "/publicShares/{shareId}": {
       "schema": { "$ref": "#/entities/PublicShare" },
-      "description": "Sanitized public recipient view of active surprises keyed by shareId"
+      "description": "Sanitized public recipient view of active surprises keyed by shareId (blocks PII, order/payment fields, tokens, and plaintext passwords)"
     },
     "/platformSettings/{settingId}": {
       "schema": { "$ref": "#/entities/PlatformSettings" },

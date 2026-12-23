@@ -138,7 +138,9 @@ export function MediaFolderManager({
 
       try {
         const detectedType = detectMediaType(file.name, file.type);
-        const result = await uploadMediaToServer(file, file.name, file.type);
+        const result = await uploadMediaToServer(file, file.name, file.type, undefined, {
+          preferInlineImages: detectedType === 'image',
+        });
 
         if (result && result.url && !result.url.startsWith('blob:')) {
           const item: MediaLibraryItem = result.item || {
@@ -327,12 +329,16 @@ export function MediaFolderManager({
             <div>
               <h3 className="font-serif-romantic text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
                 Media Folder & Storage Vault
-                <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-sans-clean font-medium border border-emerald-500/30">
-                  Global Sync Active
+                <span className="text-xs px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 font-sans-clean font-medium border border-amber-500/30">
+                  {import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true'
+                    ? 'Cloud Storage Active'
+                    : 'Cloud Images • Ephemeral Large Media'}
                 </span>
               </h3>
               <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">
-                Yahan apne saare songs, birthday celebration videos aur images upload karein. Save hone par ye sabhi visitors ke mobile/PC par 100% same chalengi.
+                {import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true'
+                  ? 'Upload songs, celebration videos, and photos to cloud storage for all visitors.'
+                  : 'Compact images are stored durably with your cloud project. Large uploaded audio/video files use temporary server storage on free hosting — use external HTTPS links (YouTube/Drive) for permanent video/music.'}
               </p>
             </div>
           </div>

@@ -3,6 +3,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInAnonymously,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
@@ -265,6 +266,86 @@ export async function signOutFirebase() {
   } catch {
     // Ignore sign-out errors
   }
+}
+
+export async function getCurrentFirebaseIdToken(forceRefresh = false): Promise<string | null> {
+  try {
+    const { auth } = getFirebaseClient();
+    const user = auth?.currentUser;
+    if (!user || user.isAnonymous) return null;
+    return await user.getIdToken(forceRefresh);
+  } catch {
+    return null;
+  }
+}
+
+export async function getFirebaseIdTokenAllowAnonymous(forceRefresh = false): Promise<string | null> {
+  try {
+    const { auth } = getFirebaseClient();
+    const user = auth?.currentUser;
+    if (!user) return null;
+    return await user.getIdToken(forceRefresh);
+  } catch {
+    return null;
+  }
+}
+
+export async function signInFirebaseAnonymously(): Promise<{
+  user: FirebaseUser;
+  idToken: string;
+  errorCode?: string;
+} | null> {
+  try {
+    const { auth } = getFirebaseClient();
+    if (!auth) return null;
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken();
+      return { user: auth.currentUser, idToken };
+    }
+    const cred = await signInAnonymously(auth);
+    const idToken = await cred.user.getIdToken();
+    return { user: cred.user, idToken };
+  } catch (err) {
+    const errObj = err as { code?: unknown } | null;
+    const code = String(errObj?.code || '');
+    console.warn('Anonymous Firebase Auth unavailable:', code || err);
+    return null;
+  }
+}
+
+export function formatFirebaseAuthError(error: unknown): {
+  code: string;
+  message: string;
+  providerDisabled?: boolean;
+} {
+  const errObj = error as { code?: unknown; message?: unknown } | null;
+  const code = String(errObj?.code || '');
+  if (code === 'auth/operation-not-allowed') {
+    return {
+      code,
+      providerDisabled: true,
+      message: 'Email/Password sign-in is not yet enabled in Firebase Console. Contact support or use Google Sign-In.',
+    };
+  }
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+    return { code, message: 'Invalid email or password.' };
+  }
+  if (code === 'auth/email-already-in-use') {
+    return { code, message: 'An account with this email already exists. Try signing in or resetting your password.' };
+  }
+  if (code === 'auth/weak-password') {
+    return { code, message: 'Password is too weak. Please use at least 6 characters.' };
+  }
+  if (code === 'auth/too-many-requests') {
+    return { code, message: 'Too many attempts. Please wait a minute and try again.' };
+  }
+  if (code === 'auth/network-request-failed') {
+    return { code, message: 'Network error while connecting to Firebase Auth. Check your internet connection.' };
+  }
+  return {
+    code,
+    message: error instanceof Error ? error.message : String(error || 'Authentication error.'),
+  };
 }
 
 export function subscribeFirebaseAuth(cb: (user: FirebaseUser | null) => void) {

@@ -91,7 +91,12 @@ interface CustomizerModalProps {
   onSaveAsync?: (
     newConfig: BirthdayConfig,
     options?: { clearCustomizationPassword?: boolean; clearSiteLockPassword?: boolean }
-  ) => Promise<{ success: boolean; message?: string }>;
+  ) => Promise<{
+    success: boolean;
+    cloudSynced?: boolean;
+    cloudStatus?: 'synced' | 'pending' | 'local_only' | 'failed';
+    message?: string;
+  }>;
 }
 
 export function CustomizerModal({
@@ -514,6 +519,34 @@ export function CustomizerModal({
         setClearSiteLockPassword(false);
         onSave(cleanSnapshot);
         sound.playSparkleChime();
+        const cloudStatus = 'cloudStatus' in syncRes ? syncRes.cloudStatus : undefined;
+        if (cloudStatus === 'failed') {
+          setSaveSuccess(false);
+          setCloudSyncStatus({
+            type: 'error',
+            message:
+              syncRes.message ||
+              'Saved in your studio, but direct cloud backup failed. Tap Retry Cloud Sync.',
+          });
+          return true;
+        }
+        if (cloudStatus === 'pending') {
+          setSaveSuccess(false);
+          setCloudSyncStatus({
+            type: 'error',
+            message: 'Changes saved in studio; cloud sync is still pending.',
+          });
+          return true;
+        }
+        if (cloudStatus === 'local_only') {
+          setSaveSuccess(true);
+          setCloudSyncStatus({
+            type: 'error',
+            message:
+              'Saved to your studio only. Link & verify your email or Google account in your dashboard for permanent cloud sync.',
+          });
+          return true;
+        }
         setSaveSuccess(true);
         setCloudSyncStatus({
           type: 'success',
@@ -609,7 +642,7 @@ export function CustomizerModal({
   const uploadMediaToServerAsync = async (
     file: File,
     type: string
-  ): Promise<{ url: string; provider: 'firebase' | 'server' | 'local' }> => {
+  ): Promise<{ url: string; provider: 'firebase' | 'firestore' | 'server' | 'local' }> => {
     return uploadMediaToCloudStorage(file, file.name, type);
   };
 

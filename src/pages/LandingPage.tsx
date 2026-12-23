@@ -26,6 +26,7 @@ import {
 import { PublicNavbar } from '../components/PublicNavbar';
 import { OccasionLivePreview } from '../components/OccasionLivePreview';
 import { usePlatform } from '../context/PlatformContext';
+import type { EntitledProjectSummary } from '../services/apiClient';
 import { DEFAULT_MEDIA_ASSETS, getCategoryCoverImage } from '../utils/defaultAssets';
 import { getCanonicalSpec } from '../utils/catalogLock';
 import { navigateTo } from '../utils/router';
@@ -183,12 +184,97 @@ const FAQS = [
 ];
 
 export function LandingPage() {
-  const { categories, packages, settings, bootstrapLoading, bootstrapError, refreshBootstrap } = usePlatform();
+  const {
+    categories,
+    packages,
+    settings,
+    bootstrapLoading,
+    bootstrapError,
+    refreshBootstrap,
+    customerUser,
+    customerEntitlements,
+  } = usePlatform();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [activeHeroWorld, setActiveHeroWorld] = useState<number>(0);
   const [retryingCatalog, setRetryingCatalog] = useState(false);
   const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({});
+  const [projectPicker, setProjectPicker] = useState<{
+    label: string;
+    projects: EntitledProjectSummary[];
+    orderNewUrl: string;
+  } | null>(null);
   const reducedMotion = useReducedMotion();
+
+  const getApprovedProjectsForCategory = (categorySlug?: string, categoryId?: string): EntitledProjectSummary[] => {
+    if (!customerUser || !customerEntitlements?.approvedProjects?.length) return [];
+    const normSlug = String(categorySlug || '').trim().toLowerCase();
+    const normId = String(categoryId || '').trim();
+    return customerEntitlements.approvedProjects.filter(
+      (p) =>
+        (normSlug && String(p.categorySlug || '').trim().toLowerCase() === normSlug) ||
+        (normId && String(p.categoryId || '').trim() === normId)
+    );
+  };
+
+  const getPendingOrderForCategory = (categorySlug?: string, categoryId?: string) => {
+    if (!customerUser || !customerEntitlements?.pendingOrders?.length) return null;
+    const normSlug = String(categorySlug || '').trim().toLowerCase();
+    const normId = String(categoryId || '').trim();
+    return (
+      customerEntitlements.pendingOrders.find(
+        (o) =>
+          (normSlug && String(o.categorySlug || '').trim().toLowerCase() === normSlug) ||
+          (normId && String(o.categoryId || '').trim() === normId)
+      ) || null
+    );
+  };
+
+  const handleCustomizeCategory = (
+    cat: { id: string; slug: string; name: string },
+    fallbackOrderUrl: string
+  ) => {
+    const owned = getApprovedProjectsForCategory(cat.slug, cat.id);
+    if (owned.length === 1) {
+      navigateTo(`/customize/${encodeURIComponent(owned[0].id)}`);
+      return;
+    }
+    if (owned.length > 1) {
+      setProjectPicker({
+        label: cat.name,
+        projects: owned,
+        orderNewUrl: fallbackOrderUrl,
+      });
+      return;
+    }
+    const pendingOrder = getPendingOrderForCategory(cat.slug, cat.id);
+    if (pendingOrder) {
+      navigateTo(`/pay/${encodeURIComponent(pendingOrder.id)}`);
+      return;
+    }
+    navigateTo(fallbackOrderUrl);
+  };
+
+  const handleSelectPackage = (pkg: { id: string; name: string; categoryId?: string }) => {
+    const fallbackOrderUrl = `/order?package=${encodeURIComponent(pkg.id)}`;
+    if (customerUser && customerEntitlements?.approvedProjects?.length) {
+      const matchedByPkg = customerEntitlements.approvedProjects.filter(
+        (p) => p.packageId === pkg.id && (!pkg.categoryId || p.categoryId === pkg.categoryId)
+      );
+      if (matchedByPkg.length === 1) {
+        navigateTo(`/customize/${encodeURIComponent(matchedByPkg[0].id)}`);
+        return;
+      }
+      if (matchedByPkg.length > 1) {
+        setProjectPicker({
+          label: pkg.name,
+          projects: matchedByPkg,
+          orderNewUrl: fallbackOrderUrl,
+        });
+        return;
+      }
+    }
+    navigateTo(fallbackOrderUrl);
+  };
 
   const handleRetryCatalog = async () => {
     if (retryingCatalog) return;
@@ -498,17 +584,34 @@ export function LandingPage() {
                     </div>
 
                     <div className="px-2.5 pb-3 sm:px-4 sm:pb-4 pt-1">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigateTo(`/order?category=${encodeURIComponent(cat.slug)}`);
-                        }}
-                        className={`w-full min-h-[42px] px-2 py-2 sm:px-3 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-semibold leading-tight text-center flex items-center justify-center gap-1 cursor-pointer transition-colors ${meta.buttonClass}`}
-                      >
-                        <span>Customize Your Surprise</span>
-                        <ArrowRight className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
-                      </button>
+                      {(() => {
+                        const owned = getApprovedProjectsForCategory(cat.slug, cat.id);
+                        const pending = owned.length === 0 ? getPendingOrderForCategory(cat.slug, cat.id) : null;
+                        const label =
+                          owned.length > 1
+                            ? `Open Purchased (${owned.length})`
+                            : owned.length === 1
+                            ? 'Open Your Studio'
+                            : pending
+                            ? 'Complete Payment'
+                            : 'Customize Your Surprise';
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCustomizeCategory(
+                                cat,
+                                `/order?category=${encodeURIComponent(cat.slug)}`
+                              );
+                            }}
+                            className={`w-full min-h-[42px] px-2 py-2 sm:px-3 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-semibold leading-tight text-center flex items-center justify-center gap-1 cursor-pointer transition-colors ${meta.buttonClass}`}
+                          >
+                            <span>{label}</span>
+                            <ArrowRight className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
+                          </button>
+                        );
+                      })()}
                     </div>
                   </article>
                 );
@@ -644,13 +747,30 @@ export function LandingPage() {
                     </div>
 
                     <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-2 border-t border-rose-100 flex flex-col sm:flex-row gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => navigateTo(`/order?category=${encodeURIComponent(cat.id)}`)}
-                        className="w-full sm:flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
-                      >
-                        Order This Theme
-                      </button>
+                      {(() => {
+                        const owned = getApprovedProjectsForCategory(cat.slug, cat.id);
+                        const pending = owned.length === 0 ? getPendingOrderForCategory(cat.slug, cat.id) : null;
+                        const label =
+                          owned.length > 0
+                            ? 'Open Purchased Studio'
+                            : pending
+                            ? 'Check Payment Status'
+                            : 'Order This Theme';
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCustomizeCategory(
+                                cat,
+                                `/order?category=${encodeURIComponent(cat.id)}`
+                              )
+                            }
+                            className="w-full sm:flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
+                          >
+                            {label}
+                          </button>
+                        );
+                      })()}
                       <button
                         type="button"
                         onClick={() => navigateTo(`/demo/${encodeURIComponent(cat.slug)}`)}
@@ -763,17 +883,28 @@ export function LandingPage() {
                       </ul>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => navigateTo(`/order?package=${encodeURIComponent(pkg.id)}`)}
-                      className={`mt-6 w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold cursor-pointer transition-colors ${
-                        pkg.isPopular
-                          ? 'bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white'
-                          : 'bg-[#2B0D18] hover:bg-[#3F1324] text-white'
-                      }`}
-                    >
-                      Select {pkg.name}
-                    </button>
+                    {(() => {
+                      const hasPkgProject =
+                        Boolean(customerUser) &&
+                        Boolean(
+                          customerEntitlements?.approvedProjects?.some(
+                            (p) => p.packageId === pkg.id && (!pkg.categoryId || p.categoryId === pkg.categoryId)
+                          )
+                        );
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectPackage(pkg)}
+                          className={`mt-6 w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold cursor-pointer transition-colors ${
+                            pkg.isPopular
+                              ? 'bg-gradient-to-r from-rose-700 to-rose-600 hover:from-rose-600 hover:to-rose-500 text-white'
+                              : 'bg-[#2B0D18] hover:bg-[#3F1324] text-white'
+                          }`}
+                        >
+                          {hasPkgProject ? `Open ${pkg.name} Studio` : `Select ${pkg.name}`}
+                        </button>
+                      );
+                    })()}
                   </div>
                 ))}
               </div>
@@ -1019,6 +1150,76 @@ export function LandingPage() {
           © {new Date().getFullYear()} {brandName}. Personalized surprises are hosted on private, non-indexable share links.
         </div>
       </footer>
+
+      {projectPicker && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setProjectPicker(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white border border-rose-200 p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h3 className="font-fraunces text-xl font-bold text-[#2B0D18]">
+                Choose Your {projectPicker.label} Project
+              </h3>
+              <p className="text-xs text-[#5C444D]">
+                You already own {projectPicker.projects.length} purchased surprises in this category. Open one to continue customizing without paying again.
+              </p>
+            </div>
+
+            <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+              {projectPicker.projects.map((proj) => (
+                <button
+                  key={proj.id}
+                  type="button"
+                  onClick={() => {
+                    setProjectPicker(null);
+                    navigateTo(`/customize/${encodeURIComponent(proj.id)}`);
+                  }}
+                  className="w-full text-left p-3.5 rounded-xl border border-rose-200 hover:border-rose-500 hover:bg-rose-50/60 transition-colors cursor-pointer space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sm text-[#2B0D18] truncate">
+                      {proj.title}
+                    </span>
+                    <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
+                      PAID
+                    </span>
+                  </div>
+                  <div className="text-xs text-[#5C444D]">
+                    {proj.orderCode ? `${proj.orderCode} • ` : ''}
+                    For {proj.partnerName || 'Loved One'}
+                    {proj.packageName ? ` • ${proj.packageName}` : ''}
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-rose-100">
+              <button
+                type="button"
+                onClick={() => {
+                  const url = projectPicker.orderNewUrl;
+                  setProjectPicker(null);
+                  navigateTo(url);
+                }}
+                className="text-xs font-semibold text-rose-700 hover:underline cursor-pointer"
+              >
+                + Order another new surprise
+              </button>
+              <button
+                type="button"
+                onClick={() => setProjectPicker(null)}
+                className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -4,8 +4,16 @@ import { PublicNavbar } from '../components/PublicNavbar';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { usePlatform } from '../context/PlatformContext';
 import { api } from '../services/apiClient';
-import { signInWithGooglePopup, formatFriendlyAppError } from '../services/firebaseClient';
-import { createOrderAndPaymentInFirestore } from '../services/firestoreService';
+import {
+  signInWithGooglePopup,
+  signInFirebaseAnonymously,
+  formatFriendlyAppError,
+} from '../services/firebaseClient';
+import {
+  createOrderAndPaymentInFirestore,
+  createGuestOrderAndPaymentInFirestore,
+  sha256HexClient,
+} from '../services/firestoreService';
 import { getCanonicalSpec } from '../utils/catalogLock';
 import { isValidEmail, isValidPhone } from '../utils/validation';
 import { navigateBack, navigateTo, useAppRoute } from '../utils/router';
@@ -162,10 +170,23 @@ export function OrderCheckoutPage() {
 
     setSubmitting(true);
     try {
-      const firebaseIdToken =
-        isVerifiedGoogleCustomer && firebaseUser
-          ? await firebaseUser.getIdToken()
-          : undefined;
+      let activeFbUser = isVerifiedGoogleCustomer && firebaseUser ? firebaseUser : null;
+      let isAnonSession = false;
+      let firebaseIdToken: string | undefined;
+
+      if (activeFbUser) {
+        firebaseIdToken = await activeFbUser.getIdToken();
+      } else {
+        // Attempt silent Firebase Anonymous Auth so guest orders persist durably in Firestore
+        // even if Render restarts before Admin approval. Gracefully falls back if not enabled yet.
+        const anon = await signInFirebaseAnonymously();
+        if (anon?.user && anon.idToken) {
+          activeFbUser = anon.user;
+          isAnonSession = Boolean(anon.user.isAnonymous);
+          firebaseIdToken = anon.idToken;
+        }
+      }
+
       const res = await api.createOrder({
         customerName: customerName.trim(),
         customerMobile: customerMobile.trim(),
@@ -180,26 +201,54 @@ export function OrderCheckoutPage() {
         firebaseIdToken,
       });
 
-      if (isVerifiedGoogleCustomer && firebaseUser) {
+      let persistedToCloud = false;
+      if (activeFbUser && res.order.customerUid === activeFbUser.uid) {
         const nowIso = new Date().toISOString();
+        const tokenHash = res.orderAccessToken
+          ? await sha256HexClient(res.orderAccessToken)
+          : undefined;
+        const userProfile = {
+          uid: activeFbUser.uid,
+          email: (
+            (isVerifiedGoogleCustomer && activeFbUser.email) ||
+            res.order.customerEmail ||
+            customerEmail.trim()
+          ).toLowerCase(),
+          fullName: customerName.trim(),
+          mobile: customerMobile.trim(),
+          role: 'customer' as const,
+          status: 'pending' as const,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
         try {
-          await createOrderAndPaymentInFirestore(
-            {
-              uid: firebaseUser.uid,
-              email: (firebaseUser.email || customerEmail.trim()).toLowerCase(),
-              fullName: customerName.trim(),
-              mobile: customerMobile.trim(),
-              role: 'customer',
-              status: 'pending',
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            },
-            res.order,
-            res.payment
-          );
+          if (isAnonSession) {
+            await createGuestOrderAndPaymentInFirestore(
+              userProfile,
+              { ...res.order, isGuestOrder: true },
+              res.payment,
+              tokenHash
+            );
+          } else {
+            await createOrderAndPaymentInFirestore(userProfile, res.order, res.payment, {
+              orderAccessTokenHash: tokenHash,
+            });
+          }
+          persistedToCloud = true;
         } catch (syncErr) {
           // Server order already succeeded; proceed to payment page so user doesn't create duplicate orders
           console.warn('Firestore initial order sync warning:', syncErr);
+        }
+      }
+
+      if (!persistedToCloud && typeof window !== 'undefined') {
+        try {
+          sessionStorage.setItem(
+            `lovewish_order_cloud_warn_${res.order.id}`,
+            'Your order was created safely on the server, though cloud database sync is waiting on Anonymous Sign-In / updated rules.'
+          );
+        } catch {
+          // Ignore storage restrictions
         }
       }
 
@@ -583,7 +632,7 @@ export function OrderCheckoutPage() {
                 <div className="flex items-start gap-2 text-xs text-emerald-950">
                   <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                   <span>
-                    No sign-up required! Place your order and pay via UPI — we will send your Login ID &amp; Password on WhatsApp once payment is verified.
+                    No sign-up required! Place your order and pay via UPI — after verification, your account setup link permanently attaches this order to your LoveWish login.
                   </span>
                 </div>
                 {firebaseAuthReady && (

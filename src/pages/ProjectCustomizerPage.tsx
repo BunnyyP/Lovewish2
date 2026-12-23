@@ -2,13 +2,20 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api, isAuthApiError } from '../services/apiClient';
 import { usePlatform } from '../context/PlatformContext';
-import { SurpriseConfig, LoveCoupon, SurpriseProject } from '../types';
+import { SurpriseConfig, LoveCoupon, SurpriseProject, CloudSyncStatus } from '../types';
 import { SurpriseExperienceViewer } from '../components/SurpriseExperienceViewer';
 
 const CustomizerModal = lazy(() =>
   import('../components/CustomizerModal').then((m) => ({ default: m.CustomizerModal }))
 );
-import { sanitizeConfigMediaForCloud, syncProjectToFirestore } from '../services/firestoreService';
+import {
+  fetchCustomerProjectByIdFromFirestore,
+  getMediaDurabilityWarnings,
+  getProjectCustomizationVersion,
+  pickFresherProject,
+  sanitizeConfigMediaForCloud,
+  syncProjectToFirestore,
+} from '../services/firestoreService';
 import { uploadMediaToCloudStorage } from '../services/mediaCloudService';
 import { hydrateSurpriseConfig } from '../utils/defaultAssets';
 import { navigateTo } from '../utils/router';
@@ -23,6 +30,8 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus | null>(null);
+  const [retryingCloud, setRetryingCloud] = useState(false);
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(true);
   const [customizationToken, setCustomizationToken] = useState<string | null>(null);
   const [isCustomizationUnlocked, setIsCustomizationUnlocked] = useState<boolean>(true);
@@ -32,12 +41,21 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
     setLoading(true);
     setError(null);
     try {
-      const res = await api.getCustomerProject(projectId);
+      const [apiRes, fsProj] = await Promise.all([
+        api.getCustomerProject(projectId),
+        firebaseUser?.uid
+          ? fetchCustomerProjectByIdFromFirestore(projectId).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      const chosen =
+        fsProj && fsProj.ownerUid === apiRes.project.ownerUid
+          ? pickFresherProject(apiRes.project, fsProj) || apiRes.project
+          : apiRes.project;
       setProject({
-        ...res.project,
-        config: hydrateSurpriseConfig(res.project.config),
+        ...chosen,
+        config: hydrateSurpriseConfig(chosen.config),
       });
-      setIsCustomizationUnlocked(!res.project.hasCustomizationPassword);
+      setIsCustomizationUnlocked(!apiRes.project.hasCustomizationPassword);
     } catch (err: any) {
       if (isAuthApiError(err)) {
         await logoutCustomer();
@@ -48,21 +66,67 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
     } finally {
       setLoading(false);
     }
-  }, [projectId, sessionLoading, logoutCustomer]);
+  }, [projectId, sessionLoading, logoutCustomer, firebaseUser?.uid]);
 
   useEffect(() => {
     loadProject();
   }, [loadProject]);
 
+  const handleRetryCloudSync = async () => {
+    if (!project || retryingCloud) return;
+    setRetryingCloud(true);
+    setCloudStatus('pending');
+    try {
+      if (!firebaseUser?.emailVerified) {
+        setCloudStatus('local_only');
+        setSaveNotice(
+          'Saved to LoveWish studio only. Connect & verify your email/Google account in your dashboard for permanent cloud sync.'
+        );
+        return;
+      }
+      const syncRes = await syncProjectToFirestore(project, {
+        clearSiteLock: !project.config?.siteLockEnabled,
+      });
+      if (syncRes.synced) {
+        const mediaWarnings = getMediaDurabilityWarnings(project.config);
+        setCloudStatus('synced');
+        if (syncRes.needsPassphraseForUpdate && project.config?.siteLockEnabled) {
+          setSaveNotice(
+            'Synced to cloud. Re-enter your 12+ character Site Lock passphrase and save again to update the encrypted recipient link.'
+          );
+        } else if (mediaWarnings.length > 0) {
+          setSaveNotice(mediaWarnings[0]);
+        } else {
+          setSaveNotice(null);
+        }
+      } else {
+        setCloudStatus(syncRes.reason === 'unverified' || syncRes.reason === 'unauthenticated' ? 'local_only' : 'failed');
+        setSaveNotice('Could not complete cloud sync. Please try again.');
+      }
+    } catch (syncErr: any) {
+      setCloudStatus('failed');
+      setSaveNotice(`Cloud sync failed: ${syncErr?.message || 'Please retry shortly.'}`);
+    } finally {
+      setRetryingCloud(false);
+    }
+  };
+
   const handleSaveCloud = async (
     nextConfig: SurpriseConfig,
     options?: { clearCustomizationPassword?: boolean; clearSiteLockPassword?: boolean }
-  ): Promise<{ success: boolean; message?: string }> => {
-    if (!project) return { success: false, message: 'Project not loaded' };
+  ): Promise<{
+    success: boolean;
+    cloudSynced?: boolean;
+    cloudStatus?: CloudSyncStatus;
+    message?: string;
+  }> => {
+    if (!project) return { success: false, cloudSynced: false, cloudStatus: 'failed', message: 'Project not loaded' };
     setSaveNotice(null);
+    setCloudStatus('pending');
     try {
       const sanitized = await sanitizeConfigMediaForCloud(nextConfig);
       const updatedTitle = `${sanitized.occasionTitle || 'Surprise'} for ${sanitized.recipientName}`;
+      const expectedVersion = getProjectCustomizationVersion(project);
       const res = await api.saveCustomerProject(
         project.id,
         {
@@ -70,6 +134,7 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
           config: sanitized,
           clearCustomizationPassword: options?.clearCustomizationPassword,
           clearSiteLockPassword: options?.clearSiteLockPassword,
+          expectedVersion,
         },
         customizationToken
       );
@@ -85,6 +150,9 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
         config: hydrateSurpriseConfig(res.project.config),
       });
       const incomingPassphrase = (sanitized.siteLockPassword || '').trim();
+      let syncedToCloud = false;
+      let nextCloudStatus: CloudSyncStatus = 'local_only';
+
       if (firebaseUser?.emailVerified) {
         try {
           const syncRes = await syncProjectToFirestore(
@@ -94,23 +162,58 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
               clearSiteLock: options?.clearSiteLockPassword || !sanitized.siteLockEnabled,
             }
           );
-          if (syncRes?.needsPassphraseForUpdate && sanitized.siteLockEnabled) {
+          if (syncRes.synced) {
+            syncedToCloud = true;
+            nextCloudStatus = 'synced';
+            const mediaWarnings = getMediaDurabilityWarnings(sanitized);
+            if (syncRes.needsPassphraseForUpdate && sanitized.siteLockEnabled) {
+              setSaveNotice(
+                'Changes synced to cloud. Re-enter your 12+ character Site Lock passphrase and save again to update the encrypted recipient link.'
+              );
+            } else if (mediaWarnings.length > 0) {
+              setSaveNotice(mediaWarnings[0]);
+            }
+          } else {
+            nextCloudStatus =
+              syncRes.reason === 'unverified' || syncRes.reason === 'unauthenticated'
+                ? 'local_only'
+                : 'failed';
             setSaveNotice(
-              'Changes saved to your studio. Re-enter your 12+ character Site Lock passphrase and save again to update the encrypted recipient link.'
+              'Saved to your studio, but direct cloud backup did not complete. Tap Retry Cloud Sync.'
             );
           }
         } catch (syncErr: any) {
-          console.warn('Firestore project sync notice:', syncErr?.message || syncErr);
+          nextCloudStatus = 'failed';
+          setSaveNotice(
+            `Saved to studio only — cloud sync failed (${syncErr?.message || 'network or permission error'}). Tap Retry Cloud Sync.`
+          );
         }
+      } else {
+        nextCloudStatus = 'local_only';
+        setSaveNotice(
+          'Saved to LoveWish studio only. Link & verify your email or Google account in your dashboard for permanent cloud sync.'
+        );
       }
-      return { success: true };
+
+      setCloudStatus(nextCloudStatus);
+      return {
+        success: true,
+        cloudSynced: syncedToCloud,
+        cloudStatus: nextCloudStatus,
+        ...(nextCloudStatus === 'failed'
+          ? { message: 'Saved locally, but cloud sync failed. Please retry cloud sync.' }
+          : {}),
+      };
     } catch (err: any) {
       if (err?.status === 403 && String(err?.message || '').toLowerCase().includes('unlock customization')) {
         setIsCustomizationUnlocked(false);
         setCustomizationToken(null);
       }
+      setCloudStatus('failed');
       return {
         success: false,
+        cloudSynced: false,
+        cloudStatus: 'failed',
         message: err?.message || 'Failed to save changes to cloud.',
       };
     }
@@ -167,17 +270,19 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
   }) => {
     if (!project) return;
     let persistedUrl = strip.url;
-    try {
-      const uploaded = await uploadMediaToCloudStorage(
-        strip.url,
-        `photobooth_${Date.now()}.png`,
-        'image/png'
-      );
-      if (uploaded?.url && !uploaded.url.startsWith('blob:')) {
-        persistedUrl = uploaded.url;
+    if (import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true') {
+      try {
+        const uploaded = await uploadMediaToCloudStorage(
+          strip.url,
+          `photobooth_${Date.now()}.png`,
+          'image/png'
+        );
+        if (uploaded?.url && !uploaded.url.startsWith('blob:')) {
+          persistedUrl = uploaded.url;
+        }
+      } catch {
+        // Keep original data URL fallback for sanitizer if upload failed
       }
-    } catch {
-      // Keep original data URL fallback for sanitizer if upload failed
     }
     const savedStrip = { ...strip, url: persistedUrl };
     const existingStrips = project.config.experience?.photoBoothStrips || [];
@@ -208,7 +313,9 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
       <div className="min-h-screen bg-[#FFFDFB] flex items-center justify-center p-6 text-center font-sans-clean">
         <div className="max-w-md w-full bg-white rounded-2xl border border-stone-200 p-8 space-y-4 shadow-sm">
           <h2 className="font-serif-romantic text-2xl font-bold text-stone-950">
-            Unable to Open Studio
+            {error && /access denied|pending|rejected|cancelled|inactive|linked/i.test(error)
+              ? 'Studio Access Locked'
+              : 'Unable to Open Studio'}
           </h2>
           <p className="text-sm text-stone-600">{error || 'Project not found.'}</p>
           <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
@@ -235,16 +342,42 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
 
   return (
     <>
-      {saveNotice && (
-        <div className="fixed bottom-4 right-4 z-50 max-w-sm px-4 py-3 rounded-xl bg-rose-700 text-white text-xs font-semibold shadow-lg flex items-center justify-between gap-3">
-          <span>{saveNotice}</span>
-          <button
-            type="button"
-            onClick={() => setSaveNotice(null)}
-            className="underline cursor-pointer shrink-0"
-          >
-            Dismiss
-          </button>
+      {(saveNotice || cloudStatus === 'failed' || cloudStatus === 'pending') && (
+        <div
+          className={`fixed bottom-4 right-4 z-50 max-w-sm px-4 py-3 rounded-xl text-white text-xs font-semibold shadow-lg flex flex-col gap-2 ${
+            cloudStatus === 'failed'
+              ? 'bg-rose-800'
+              : cloudStatus === 'local_only'
+              ? 'bg-amber-800'
+              : cloudStatus === 'pending'
+              ? 'bg-sky-800'
+              : 'bg-stone-900'
+          }`}
+        >
+          <span>
+            {cloudStatus === 'pending'
+              ? 'Syncing changes to cloud...'
+              : saveNotice || 'Cloud sync failed. Please retry.'}
+          </span>
+          <div className="flex items-center justify-end gap-3">
+            {cloudStatus === 'failed' && (
+              <button
+                type="button"
+                disabled={retryingCloud}
+                onClick={handleRetryCloudSync}
+                className="px-2.5 py-1 rounded-lg bg-white text-rose-900 hover:bg-rose-50 disabled:opacity-60 cursor-pointer shrink-0"
+              >
+                {retryingCloud ? 'Retrying...' : 'Retry Cloud Sync'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSaveNotice(null)}
+              className="underline cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 

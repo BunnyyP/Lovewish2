@@ -13,6 +13,7 @@ import {
 
 let customerTokenMemory: string | null = null;
 let adminTokenMemory: string | null = null;
+let firebaseIdTokenProvider: (() => Promise<string | null>) | null = null;
 
 export function getCustomerToken(): string | null {
   return customerTokenMemory;
@@ -28,6 +29,10 @@ export function getAdminToken(): string | null {
 
 export function setAdminToken(token: string | null) {
   adminTokenMemory = token || null;
+}
+
+export function setFirebaseIdTokenProvider(fn: (() => Promise<string | null>) | null) {
+  firebaseIdTokenProvider = fn;
 }
 
 export class ApiError extends Error {
@@ -92,6 +97,21 @@ async function apiRequest<T>(
 
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  if (
+    (tokenType === 'customer' || tokenType === 'customer_or_admin') &&
+    firebaseIdTokenProvider &&
+    !headers['X-Firebase-Id-Token']
+  ) {
+    try {
+      const fbToken = await firebaseIdTokenProvider();
+      if (fbToken) {
+        headers['X-Firebase-Id-Token'] = fbToken;
+      }
+    } catch {
+      // Ignore transient Firebase token fetch failures
+    }
   }
 
   const controller = new AbortController();
@@ -175,6 +195,40 @@ export interface BootstrapData {
   settings: PlatformSettings;
 }
 
+export interface EntitledProjectSummary {
+  id: string;
+  title: string;
+  shareId: string;
+  categoryId: string;
+  categorySlug: string;
+  packageId: string;
+  packageName: string;
+  orderId: string;
+  orderCode: string;
+  partnerName: string;
+  paymentStatus: 'paid';
+  updatedAt: string;
+}
+
+export interface PendingOrderSummary {
+  id: string;
+  orderCode: string;
+  categoryId: string;
+  categorySlug: string;
+  packageId: string;
+  packageName: string;
+  partnerName: string;
+  status: string;
+  paymentStatus: string;
+  amount: number;
+}
+
+export interface CustomerEntitlements {
+  approvedProjects: EntitledProjectSummary[];
+  pendingOrders: PendingOrderSummary[];
+  rejectedOrders: PendingOrderSummary[];
+}
+
 export const api = {
   // Public endpoints
   getBootstrap: () => apiRequest<BootstrapData>('/api/public/bootstrap'),
@@ -214,7 +268,7 @@ export const api = {
       payload.firebaseIdToken ? 'none' : 'customer'
     ),
 
-  getOrderForPayment: (orderId: string, accessToken?: string) => {
+  getOrderForPayment: (orderId: string, accessToken?: string, firebaseIdToken?: string | null) => {
     const query = accessToken ? `?token=${encodeURIComponent(accessToken)}` : '';
     return apiRequest<{
       success: boolean;
@@ -223,7 +277,9 @@ export const api = {
       settings: PlatformSettings;
     }>(
       `/api/public/orders/${encodeURIComponent(orderId)}${query}`,
-      {},
+      {
+        headers: firebaseIdToken ? { 'X-Firebase-Id-Token': firebaseIdToken } : undefined,
+      },
       'customer_or_admin'
     );
   },
@@ -234,9 +290,11 @@ export const api = {
       accessToken?: string;
       utrNumber?: string;
       screenshotUrl?: string;
+      firebaseIdToken?: string | null;
     }
-  ) =>
-    apiRequest<{
+  ) => {
+    const { firebaseIdToken, ...body } = payload;
+    return apiRequest<{
       success: boolean;
       order: OrderRecord;
       payment: PaymentRecord;
@@ -244,10 +302,12 @@ export const api = {
       `/api/public/orders/${encodeURIComponent(orderId)}/payment-proof`,
       {
         method: 'POST',
-        body: JSON.stringify(payload),
+        headers: firebaseIdToken ? { 'X-Firebase-Id-Token': firebaseIdToken } : undefined,
+        body: JSON.stringify(body),
       },
       'customer_or_admin'
-    ),
+    );
+  },
 
   getPublicSurprise: (shareId: string, unlockToken?: string | null) =>
     apiRequest<{
@@ -347,12 +407,16 @@ export const api = {
       mobile: string;
       fullName: string;
       orderCode: string;
+      purpose?: 'setup' | 'reset';
+      hasSyntheticEmail?: boolean;
     }>(`/api/auth/setup-info?token=${encodeURIComponent(token)}`),
 
   completeSetup: (token: string, password: string, firebaseIdToken?: string) =>
     apiRequest<{
       success: boolean;
       sessionToken: string;
+      firebaseLinked?: boolean;
+      emailVerificationRequired?: boolean;
       user: AuthSessionUser;
     }>('/api/auth/complete-setup', {
       method: 'POST',
@@ -384,6 +448,12 @@ export const api = {
       payments: PaymentRecord[];
       projects: SurpriseProject[];
     }>('/api/customer/dashboard', {}, 'customer'),
+
+  getCustomerEntitlements: () =>
+    apiRequest<{
+      success: boolean;
+      entitlements: CustomerEntitlements;
+    }>('/api/customer/entitlements', {}, 'customer'),
 
   updateCustomerProfile: (payload: { fullName: string; mobile?: string }) =>
     apiRequest<{ success: boolean; user: AuthSessionUser }>(
@@ -432,6 +502,7 @@ export const api = {
       config: SurpriseConfig;
       clearCustomizationPassword?: boolean;
       clearSiteLockPassword?: boolean;
+      expectedVersion?: number;
     },
     customizationToken?: string | null
   ) =>
@@ -559,6 +630,22 @@ export const api = {
     }>(
       `/api/admin/customers/${encodeURIComponent(uid)}/reset-password`,
       { method: 'POST' },
+      'admin'
+    ),
+
+  linkGuestCustomerAdmin: (payload: { sourceUid: string; targetUid: string }) =>
+    apiRequest<{
+      success: boolean;
+      mergedOrders: number;
+      mergedPayments: number;
+      mergedProjects: number;
+      targetCustomer: UserProfile;
+    }>(
+      '/api/admin/customers/link-guest',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
       'admin'
     ),
 

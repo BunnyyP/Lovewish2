@@ -1,0 +1,322 @@
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  updatePassword,
+  updateProfile,
+  signOut,
+  onAuthStateChanged,
+  User as FirebaseUser,
+  Auth,
+} from 'firebase/auth';
+import {
+  getFirestore,
+  initializeFirestore,
+  doc,
+  getDocFromServer,
+  Firestore,
+} from 'firebase/firestore';
+import { getStorage, FirebaseStorage } from 'firebase/storage';
+import firebaseConfig from '../../firebase-applet-config.json';
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+let cachedApp: FirebaseApp | null = null;
+let cachedAuth: Auth | null = null;
+let cachedDb: Firestore | null = null;
+let cachedStorage: FirebaseStorage | null = null;
+
+export function getFirebaseClient() {
+  if (typeof window === 'undefined') {
+    return { app: null, auth: null, db: null, storage: null };
+  }
+
+  if (!cachedApp) {
+    cachedApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  }
+  if (!cachedAuth && cachedApp) {
+    cachedAuth = getAuth(cachedApp);
+  }
+  if (!cachedDb && cachedApp) {
+    const dbId = firebaseConfig.firestoreDatabaseId || undefined;
+    try {
+      // Auto-detect long polling avoids 10s WebChannel stalls inside sandboxed iframes/proxies
+      cachedDb = dbId
+        ? initializeFirestore(
+            cachedApp,
+            { experimentalAutoDetectLongPolling: true, ignoreUndefinedProperties: true },
+            dbId
+          )
+        : initializeFirestore(cachedApp, {
+            experimentalAutoDetectLongPolling: true,
+            ignoreUndefinedProperties: true,
+          });
+    } catch {
+      cachedDb = dbId ? getFirestore(cachedApp, dbId) : getFirestore(cachedApp);
+    }
+  }
+  if (!cachedStorage && cachedApp) {
+    cachedStorage = getStorage(cachedApp);
+  }
+
+  return { app: cachedApp, auth: cachedAuth, db: cachedDb, storage: cachedStorage };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const { auth } = getFirebaseClient();
+  const currentUser = auth?.currentUser;
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: currentUser?.uid ?? null,
+      email: currentUser?.email ?? null,
+      emailVerified: currentUser?.emailVerified ?? null,
+      isAnonymous: currentUser?.isAnonymous ?? null,
+      tenantId: currentUser?.tenantId ?? null,
+      providerInfo:
+        currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export function formatFriendlyAppError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  if (!raw.trim()) return fallback;
+  if (raw.trim().startsWith('{') && raw.includes('"operationType"')) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+      const inner = String(parsed?.error || '').toLowerCase();
+      if (inner.includes('permission') || inner.includes('insufficient')) {
+        return 'Cloud sync permission was denied. Please sign in again with the same account and retry.';
+      }
+      if (inner.includes('unavailable') || inner.includes('offline') || inner.includes('network')) {
+        return 'Cloud storage is temporarily unreachable. Please check your connection and try again.';
+      }
+      if (parsed?.error) {
+        return String(parsed.error);
+      }
+    } catch {
+      return fallback;
+    }
+  }
+  return raw;
+}
+
+export function isTransientFirestoreError(error: unknown): boolean {
+  const errObj = error as { code?: unknown; message?: unknown } | null;
+  const code = String(errObj?.code || '').toLowerCase();
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    code === 'cancelled' ||
+    msg.includes('offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('network') ||
+    msg.includes('from server') ||
+    msg.includes('could not reach') ||
+    msg.includes('timeout') ||
+    msg.includes('deadline') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('transport')
+  );
+}
+
+let connectionCheckInFlight: Promise<boolean> | null = null;
+let connectionVerified = false;
+
+export async function testConnection(): Promise<boolean> {
+  if (connectionVerified) return true;
+  if (connectionCheckInFlight) return connectionCheckInFlight;
+
+  const { db } = getFirebaseClient();
+  if (!db) return false;
+
+  connectionCheckInFlight = (async () => {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+      connectionVerified = true;
+      return true;
+    } catch (error) {
+      if (isTransientFirestoreError(error)) {
+        console.warn('Firestore is temporarily unreachable; using server API fallback until connected.');
+      } else {
+        console.warn('Firestore connectivity check failed:', error instanceof Error ? error.message : String(error));
+      }
+      return false;
+    } finally {
+      connectionCheckInFlight = null;
+    }
+  })();
+
+  return connectionCheckInFlight;
+}
+
+export async function signInWithGooglePopup(): Promise<{
+  user: FirebaseUser;
+  idToken: string;
+}> {
+  const { auth } = getFirebaseClient();
+  if (!auth) throw new Error('Firebase Auth is unavailable');
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const cred = await signInWithPopup(auth, provider);
+  const idToken = await cred.user.getIdToken();
+  return { user: cred.user, idToken };
+}
+
+export async function signInFirebaseEmail(email: string, password: string) {
+  const { auth } = getFirebaseClient();
+  if (!auth) throw new Error('Firebase Auth unavailable');
+  const cred = await signInWithEmailAndPassword(auth, email, password);
+  const idToken = await cred.user.getIdToken();
+  return { user: cred.user, idToken };
+}
+
+export async function signUpFirebaseEmail(
+  email: string,
+  password: string,
+  displayName?: string
+) {
+  const { auth } = getFirebaseClient();
+  if (!auth) throw new Error('Firebase Auth unavailable');
+  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  if (displayName) {
+    await updateProfile(cred.user, { displayName }).catch(() => {});
+  }
+  await sendEmailVerification(cred.user).catch(() => {});
+  const idToken = await cred.user.getIdToken();
+  return { user: cred.user, idToken };
+}
+
+export async function sendFirebaseVerificationEmail() {
+  const { auth } = getFirebaseClient();
+  if (!auth?.currentUser) return false;
+  await sendEmailVerification(auth.currentUser);
+  return true;
+}
+
+export async function updateFirebasePassword(newPassword: string) {
+  const { auth } = getFirebaseClient();
+  if (!auth?.currentUser) return false;
+  await updatePassword(auth.currentUser, newPassword);
+  return true;
+}
+
+export async function reloadFirebaseUser(): Promise<FirebaseUser | null> {
+  const { auth } = getFirebaseClient();
+  if (!auth?.currentUser) return null;
+  await auth.currentUser.reload();
+  return auth.currentUser;
+}
+
+export async function resetFirebasePassword(email: string) {
+  const { auth } = getFirebaseClient();
+  if (!auth) throw new Error('Firebase Auth unavailable');
+  await sendPasswordResetEmail(auth, email);
+}
+
+export async function signOutFirebase() {
+  const { auth } = getFirebaseClient();
+  if (!auth) return;
+  try {
+    await signOut(auth);
+  } catch {
+    // Ignore sign-out errors
+  }
+}
+
+export async function getCurrentFirebaseIdToken(forceRefresh = false): Promise<string | null> {
+  try {
+    const { auth } = getFirebaseClient();
+    const user = auth?.currentUser;
+    if (!user || user.isAnonymous) return null;
+    return await user.getIdToken(forceRefresh);
+  } catch {
+    return null;
+  }
+}
+
+export function formatFirebaseAuthError(error: unknown): {
+  code: string;
+  message: string;
+  providerDisabled?: boolean;
+} {
+  const errObj = error as { code?: unknown; message?: unknown } | null;
+  const code = String(errObj?.code || '');
+  if (code === 'auth/operation-not-allowed') {
+    return {
+      code,
+      providerDisabled: true,
+      message: 'Email/Password sign-in is not yet enabled in Firebase Console. Contact support or use Google Sign-In.',
+    };
+  }
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+    return { code, message: 'Invalid email or password.' };
+  }
+  if (code === 'auth/email-already-in-use') {
+    return { code, message: 'An account with this email already exists. Try signing in or resetting your password.' };
+  }
+  if (code === 'auth/weak-password') {
+    return { code, message: 'Password is too weak. Please use at least 6 characters.' };
+  }
+  if (code === 'auth/too-many-requests') {
+    return { code, message: 'Too many attempts. Please wait a minute and try again.' };
+  }
+  if (code === 'auth/network-request-failed') {
+    return { code, message: 'Network error while connecting to Firebase Auth. Check your internet connection.' };
+  }
+  return {
+    code,
+    message: error instanceof Error ? error.message : String(error || 'Authentication error.'),
+  };
+}
+
+export function subscribeFirebaseAuth(cb: (user: FirebaseUser | null) => void) {
+  const { auth } = getFirebaseClient();
+  if (!auth) return () => {};
+  return onAuthStateChanged(auth, cb);
+}
+
+export { firebaseConfig };

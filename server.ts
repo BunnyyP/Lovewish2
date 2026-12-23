@@ -258,6 +258,7 @@ export function verifyFirebaseJwtClaimsAndSignature(
   uid: string;
   email?: string;
   emailVerified: boolean;
+  isAnonymous: boolean;
   aud: string;
   iss: string;
   exp: number;
@@ -314,6 +315,7 @@ export function verifyFirebaseJwtClaimsAndSignature(
     uid: payload.sub,
     email: typeof payload.email === "string" ? payload.email.toLowerCase() : undefined,
     emailVerified: payload.email_verified === true,
+    isAnonymous: payload?.firebase?.sign_in_provider === "anonymous",
     aud: payload.aud,
     iss: payload.iss,
     exp: payload.exp,
@@ -362,6 +364,57 @@ async function verifyFirebaseIdTokenWithGoogle(idToken: string): Promise<{
 
     return {
       uid: user.localId,
+      email: lookupEmail,
+      emailVerified: Boolean(user.emailVerified) && jwtClaims.emailVerified,
+      displayName: user.displayName,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verifies a Firebase ID token allowing anonymous sessions strictly for guest-order checkout,
+ * status lookup, and pending payment-proof submission.
+ * NEVER use this helper to authorize verified customer dashboards, customization, or admin routes.
+ */
+async function verifyFirebaseIdTokenAllowAnonymous(idToken: string): Promise<{
+  uid: string;
+  isAnonymous: boolean;
+  email?: string;
+  emailVerified: boolean;
+  displayName?: string;
+} | null> {
+  if (typeof idToken !== "string" || !idToken || !FIREBASE_API_KEY || !FIREBASE_PROJECT_ID) return null;
+  try {
+    let certs = await getGoogleSecureTokenCerts(false);
+    let jwtClaims = certs ? verifyFirebaseJwtClaimsAndSignature(idToken, certs, FIREBASE_PROJECT_ID) : null;
+    if (!jwtClaims && certs) {
+      certs = await getGoogleSecureTokenCerts(true);
+      jwtClaims = certs ? verifyFirebaseJwtClaimsAndSignature(idToken, certs, FIREBASE_PROJECT_ID) : null;
+    }
+    if (!jwtClaims) return null;
+
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_API_KEY)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(4000),
+      }
+    );
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as any;
+    const user = json?.users?.[0];
+    if (!user || !user.localId || user.disabled === true || user.localId !== jwtClaims.uid) return null;
+    const lookupEmail = typeof user.email === "string" && user.email ? user.email.toLowerCase() : undefined;
+    if (!lookupEmail && !jwtClaims.isAnonymous) return null;
+    if (jwtClaims.email && lookupEmail && jwtClaims.email !== lookupEmail) return null;
+
+    return {
+      uid: user.localId,
+      isAnonymous: jwtClaims.isAnonymous,
       email: lookupEmail,
       emailVerified: Boolean(user.emailVerified) && jwtClaims.emailVerified,
       displayName: user.displayName,
@@ -793,6 +846,40 @@ function sanitizeSafeUrl(url: unknown): string {
     lower.startsWith("data:video/") ||
     trimmed.startsWith("default:")
   ) {
+    return trimmed;
+  }
+  return "";
+}
+
+const MAX_SERVER_QR_DATA_URL_LENGTH = 250_000;
+const SAFE_SERVER_QR_DATA_URL_REGEX =
+  /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function isPaidStatus(status?: string | null): boolean {
+  const s = String(status || "").trim().toLowerCase();
+  return s === "paid" || s === "verified";
+}
+
+function isSafeQrImageUrlServer(url: unknown): string {
+  if (typeof url !== "string") return "";
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
+    lower.startsWith("data:text/") ||
+    lower.startsWith("data:image/svg")
+  ) {
+    return "";
+  }
+  if (trimmed.length <= MAX_SERVER_QR_DATA_URL_LENGTH && SAFE_SERVER_QR_DATA_URL_REGEX.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith("/api/media/") && trimmed.length <= 500) {
+    return trimmed;
+  }
+  if ((trimmed.startsWith("https://") || trimmed.startsWith("http://")) && trimmed.length <= 2000) {
     return trimmed;
   }
   return "";
@@ -1290,6 +1377,8 @@ interface StoreData {
     role: "customer" | "super_admin";
     status: "pending" | "active" | "suspended" | "deactivated";
     passwordHash?: string;
+    linkedFromUids?: string[];
+    linkedAt?: string;
     createdAt: string;
     updatedAt: string;
   }>;
@@ -1300,7 +1389,10 @@ interface StoreData {
   surpriseProjects: any[];
   platformSettings: any;
   activityLogs: any[];
-  setupTokens: Record<string, { uid: string; orderCode?: string; expiresAt: number }>;
+  setupTokens: Record<
+    string,
+    { uid: string; orderCode?: string; purpose?: "setup" | "reset"; expiresAt: number }
+  >;
   mediaOwners: Record<string, string>; // filename -> ownerUid
   privateMedia: Record<string, { ownerUid: string; orderId?: string }>; // payment proof screenshots gated by auth/order token
 }
@@ -1878,15 +1970,13 @@ async function startServer() {
         if (fsSettingsRes.status === 200 && fsSettingsRes.data) {
           const fsSet = fsSettingsRes.data;
           if (toEpochMs(fsSet.updatedAt) > toEpochMs(store.platformSettings?.updatedAt)) {
-            const incomingQr = typeof fsSet.upiQrUrl === "string" ? sanitizeSafeUrl(fsSet.upiQrUrl) : "";
+            const incomingQr =
+              typeof fsSet.upiQrUrl === "string" ? isSafeQrImageUrlServer(fsSet.upiQrUrl) : "";
+            const existingQr = isSafeQrImageUrlServer(store.platformSettings?.upiQrUrl);
             store.platformSettings = {
               ...store.platformSettings,
               ...fsSet,
-              upiQrUrl:
-                incomingQr ||
-                (store.platformSettings?.upiQrUrl?.startsWith("data:")
-                  ? store.platformSettings.upiQrUrl
-                  : ""),
+              upiQrUrl: incomingQr || existingQr || "",
             };
             changed = true;
           }
@@ -1967,29 +2057,258 @@ async function startServer() {
     return null;
   }
 
-  function migrateCustomerUid(oldUid: string, newUid: string, verifiedEmail?: string) {
-    if (!oldUid || !newUid || oldUid === newUid) return false;
-    const customer = store.users.find((u) => u.uid === oldUid);
-    if (!customer) return false;
-    customer.uid = newUid;
-    if (verifiedEmail && customer.email.endsWith("@customer.lovewish.local")) {
-      customer.email = verifiedEmail.toLowerCase();
+  const ORDER_ACCESS_TOKEN_TTL_MS = 30 * 24 * 3600 * 1000;
+
+  function normalizePhoneDigits(raw?: string): string {
+    return String(raw || "").replace(/\D+/g, "");
+  }
+
+  function phonesMatch(a?: string, b?: string): boolean {
+    const dA = normalizePhoneDigits(a);
+    const dB = normalizePhoneDigits(b);
+    if (!dA || !dB || dA.length < 8 || dB.length < 8) return false;
+    if (dA === dB) return true;
+    return dA.length >= 10 && dB.length >= 10 && dA.slice(-10) === dB.slice(-10);
+  }
+
+  function isSyntheticEmail(email?: string): boolean {
+    return String(email || "").toLowerCase().endsWith("@customer.lovewish.local");
+  }
+
+  function isGuestOrderAccessTokenValid(order: any, providedToken?: string): boolean {
+    if (!providedToken || !order) return false;
+    if (order.orderAccessTokenExpiresAt) {
+      const expMs = toEpochMs(order.orderAccessTokenExpiresAt);
+      if (expMs > 0 && Date.now() > expMs) return false;
     }
-    customer.updatedAt = new Date().toISOString();
+    const tokenStr = String(providedToken).trim();
+    if (!tokenStr) return false;
+    if (typeof order.orderAccessTokenHash === "string" && /^[a-f0-9]{64}$/.test(order.orderAccessTokenHash)) {
+      return timingSafeStringEqual(sha256Hex(tokenStr), order.orderAccessTokenHash);
+    }
+    // Backward compatibility for pre-Phase-4 local records that stored raw orderAccessToken
+    if (typeof order.orderAccessToken === "string" && order.orderAccessToken) {
+      return timingSafeStringEqual(tokenStr, order.orderAccessToken);
+    }
+    return false;
+  }
+
+  function stripSensitiveOrderFields(order: any) {
+    if (!order || typeof order !== "object") return order;
+    const { orderAccessToken: _raw, orderAccessTokenHash: _hash, ...safe } = order;
+    return safe;
+  }
+
+  function stripSensitivePaymentFields(payment: any) {
+    if (!payment || typeof payment !== "object") return payment;
+    const { setupToken: _st, setupTokenHash: _sth, ...safe } = payment;
+    return safe;
+  }
+
+  function findSetupTokenEntry(rawToken: string): { key: string; entry: StoreData["setupTokens"][string] } | null {
+    if (!rawToken || typeof rawToken !== "string") return null;
+    const hashedKey = sha256Hex(rawToken);
+    if (store.setupTokens[hashedKey]) {
+      return { key: hashedKey, entry: store.setupTokens[hashedKey] };
+    }
+    // Backward compatibility for pre-Phase-4 local tokens
+    if (store.setupTokens[rawToken]) {
+      return { key: rawToken, entry: store.setupTokens[rawToken] };
+    }
+    return null;
+  }
+
+  function isLegacyGuestUid(uid?: string): boolean {
+    return /^cust_[a-zA-Z0-9_-]+$/.test(String(uid || ""));
+  }
+
+  async function resolveGuestOrderFirebaseAuth(req: express.Request): Promise<{
+    uid: string;
+    isAnonymous: boolean;
+    email?: string;
+    emailVerified: boolean;
+  } | null> {
+    const rawHeader = req.headers["x-firebase-id-token"];
+    const fbToken = typeof rawHeader === "string" ? rawHeader.trim() : "";
+    if (!fbToken) return null;
+    return verifyFirebaseIdTokenAllowAnonymous(fbToken);
+  }
+
+  async function recoverGuestOrderFromFirestoreIfNeeded(
+    orderIdOrCode: string,
+    req: express.Request
+  ): Promise<boolean> {
+    const rawHeader = req.headers["x-firebase-id-token"];
+    const fbToken = typeof rawHeader === "string" ? rawHeader.trim() : "";
+    if (!fbToken) return false;
+
+    const verified = await verifyFirebaseIdTokenAllowAnonymous(fbToken);
+    if (!verified) return false;
+
+    const existingLocal = store.orders.find((o) => o.id === orderIdOrCode || o.orderCode === orderIdOrCode);
+    if (existingLocal) return false;
+
+    let recoveredOrder: any = null;
+    const directRes = await fetchAuthenticatedFirestoreDoc("orders", orderIdOrCode, fbToken);
+    if (directRes.status === 200 && directRes.data?.customerUid === verified.uid) {
+      recoveredOrder = directRes.data;
+    } else {
+      const scopedOrders = await fetchCustomerScopedDocsFromFirestore(
+        "orders",
+        "customerUid",
+        verified.uid,
+        fbToken
+      );
+      if (Array.isArray(scopedOrders)) {
+        recoveredOrder =
+          scopedOrders.find((o) => o?.id === orderIdOrCode || o?.orderCode === orderIdOrCode) || null;
+      }
+    }
+
+    if (!recoveredOrder || !recoveredOrder.id || recoveredOrder.customerUid !== verified.uid) {
+      return false;
+    }
+
+    const { orderAccessToken: _rawTok, ...safeCloudOrder } = recoveredOrder;
+    const orderIdx = store.orders.findIndex((o) => o.id === safeCloudOrder.id);
+    if (orderIdx < 0) {
+      store.orders.push({
+        ...safeCloudOrder,
+        orderAccessTokenHash:
+          typeof safeCloudOrder.orderAccessTokenHash === "string" &&
+          /^[a-f0-9]{64}$/.test(safeCloudOrder.orderAccessTokenHash)
+            ? safeCloudOrder.orderAccessTokenHash
+            : undefined,
+      });
+    }
+
+    const scopedPayments = await fetchCustomerScopedDocsFromFirestore(
+      "payments",
+      "customerUid",
+      verified.uid,
+      fbToken
+    );
+    if (Array.isArray(scopedPayments)) {
+      for (const pay of scopedPayments) {
+        if (!pay?.id || pay.customerUid !== verified.uid) continue;
+        if (store.payments.some((p) => p.id === pay.id)) continue;
+        store.payments.push(stripSensitivePaymentFields(pay));
+      }
+    }
+
+    persistStore();
+    return true;
+  }
+
+  function migrateCustomerUid(
+    oldUid: string,
+    newUid: string,
+    verifiedEmail?: string
+  ): {
+    changed: boolean;
+    mergedOrders: number;
+    mergedPayments: number;
+    mergedProjects: number;
+    targetUser: StoreData["users"][number] | null;
+  } {
+    if (!oldUid || !newUid || oldUid === newUid) {
+      const existing = store.users.find((u) => u.uid === newUid) || null;
+      return {
+        changed: false,
+        mergedOrders: 0,
+        mergedPayments: 0,
+        mergedProjects: 0,
+        targetUser: existing,
+      };
+    }
+
+    const sourceUser = store.users.find((u) => u.uid === oldUid);
+    const existingTarget = store.users.find((u) => u.uid === newUid);
+    if (!sourceUser) {
+      return {
+        changed: false,
+        mergedOrders: 0,
+        mergedPayments: 0,
+        mergedProjects: 0,
+        targetUser: existingTarget || null,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const safeVerifiedEmail = verifiedEmail ? verifiedEmail.toLowerCase() : undefined;
+    let targetUser: StoreData["users"][number];
+
+    if (existingTarget) {
+      // Collision-safe merge: move all records to existingTarget and remove duplicate source record
+      targetUser = existingTarget;
+      const lineage = new Set(targetUser.linkedFromUids || []);
+      lineage.add(oldUid);
+      (sourceUser.linkedFromUids || []).forEach((prev) => lineage.add(prev));
+      targetUser.linkedFromUids = Array.from(lineage);
+      targetUser.linkedAt = nowIso;
+      if (!targetUser.mobile && sourceUser.mobile) targetUser.mobile = sourceUser.mobile;
+      if (!targetUser.fullName && sourceUser.fullName) targetUser.fullName = sourceUser.fullName;
+      if (!targetUser.passwordHash && sourceUser.passwordHash) {
+        targetUser.passwordHash = sourceUser.passwordHash;
+      }
+      if (isSyntheticEmail(targetUser.email) && safeVerifiedEmail) {
+        targetUser.email = safeVerifiedEmail;
+      } else if (isSyntheticEmail(targetUser.email) && !isSyntheticEmail(sourceUser.email)) {
+        targetUser.email = sourceUser.email.toLowerCase();
+      }
+      if (sourceUser.status === "active" && targetUser.status === "pending") {
+        targetUser.status = "active";
+      }
+      targetUser.updatedAt = nowIso;
+      const srcIdx = store.users.findIndex((u) => u.uid === oldUid);
+      if (srcIdx >= 0) {
+        store.users.splice(srcIdx, 1);
+      }
+    } else {
+      // Safe in-place UID upgrade with lineage preserved
+      sourceUser.linkedFromUids = Array.from(
+        new Set([...(sourceUser.linkedFromUids || []), oldUid])
+      );
+      sourceUser.linkedAt = nowIso;
+      sourceUser.uid = newUid;
+      if (safeVerifiedEmail && isSyntheticEmail(sourceUser.email)) {
+        sourceUser.email = safeVerifiedEmail;
+      }
+      sourceUser.updatedAt = nowIso;
+      targetUser = sourceUser;
+    }
+
+    let mergedOrders = 0;
     store.orders.forEach((o) => {
       if (o.customerUid === oldUid) {
+        o.linkedFromUid = o.linkedFromUid || oldUid;
         o.customerUid = newUid;
-        if (verifiedEmail && (!o.customerEmail || o.customerEmail.endsWith("@customer.lovewish.local"))) {
-          o.customerEmail = verifiedEmail.toLowerCase();
+        if (safeVerifiedEmail && (!o.customerEmail || isSyntheticEmail(o.customerEmail))) {
+          o.customerEmail = safeVerifiedEmail;
         }
+        o.updatedAt = o.updatedAt || nowIso;
+        mergedOrders += 1;
       }
     });
+
+    let mergedPayments = 0;
     store.payments.forEach((p) => {
-      if (p.customerUid === oldUid) p.customerUid = newUid;
+      if (p.customerUid === oldUid) {
+        p.customerUid = newUid;
+        p.updatedAt = p.updatedAt || nowIso;
+        mergedPayments += 1;
+      }
     });
+
+    let mergedProjects = 0;
     store.surpriseProjects.forEach((p) => {
-      if (p.ownerUid === oldUid) p.ownerUid = newUid;
+      if (p.ownerUid === oldUid) {
+        p.ownerUid = newUid;
+        p.updatedAt = p.updatedAt || nowIso;
+        mergedProjects += 1;
+      }
     });
+
     Object.keys(store.mediaOwners).forEach((fn) => {
       if (store.mediaOwners[fn] === oldUid) store.mediaOwners[fn] = newUid;
     });
@@ -2001,7 +2320,170 @@ async function startServer() {
     Object.keys(store.setupTokens).forEach((tk) => {
       if (store.setupTokens[tk]?.uid === oldUid) store.setupTokens[tk].uid = newUid;
     });
-    return true;
+
+    return {
+      changed: true,
+      mergedOrders,
+      mergedPayments,
+      mergedProjects,
+      targetUser,
+    };
+  }
+
+  function formatSessionUserPayload(user: StoreData["users"][number]) {
+    return {
+      uid: user.uid,
+      email: user.email,
+      fullName: user.fullName,
+      mobile: user.mobile,
+      role: user.role,
+      status: user.status,
+      hasSyntheticEmail: isSyntheticEmail(user.email),
+      firebaseLinked: !isLegacyGuestUid(user.uid),
+    };
+  }
+
+  function revokeUserSetupTokens(uid: string) {
+    Object.keys(store.setupTokens).forEach((tk) => {
+      if (store.setupTokens[tk]?.uid === uid) {
+        delete store.setupTokens[tk];
+      }
+    });
+  }
+
+  function linkMatchingPendingGuestOrdersByVerifiedEmail(targetUid: string, verifiedEmail: string): number {
+    const emailLower = verifiedEmail.toLowerCase();
+    if (!emailLower || isSyntheticEmail(emailLower)) return 0;
+    const candidates = store.users.filter(
+      (u) =>
+        u.uid !== targetUid &&
+        isLegacyGuestUid(u.uid) &&
+        u.role === "customer" &&
+        u.email.toLowerCase() === emailLower
+    );
+    let totalOrdersLinked = 0;
+    for (const guest of candidates) {
+      const result = migrateCustomerUid(guest.uid, targetUid, emailLower);
+      if (result.changed) {
+        totalOrdersLinked += result.mergedOrders;
+      }
+    }
+    return totalOrdersLinked;
+  }
+
+  async function recoverCustomerFromFirestoreIfNeeded(
+    authUser: TokenPayload,
+    req: express.Request
+  ): Promise<boolean> {
+    if (authUser.role !== "customer") return false;
+    const rawFbHeader = req.headers["x-firebase-id-token"];
+    const fbToken = typeof rawFbHeader === "string" ? rawFbHeader.trim() : "";
+    if (!fbToken) return false;
+
+    const verified = await verifyFirebaseIdTokenWithGoogle(fbToken);
+    if (!verified || !verified.emailVerified || verified.uid !== authUser.uid) {
+      return false;
+    }
+
+    const [fsUserRes, fsOrders, fsPayments, fsProjects] = await Promise.all([
+      fetchAuthenticatedFirestoreDoc("users", verified.uid, fbToken),
+      fetchCustomerScopedDocsFromFirestore("orders", "customerUid", verified.uid, fbToken),
+      fetchCustomerScopedDocsFromFirestore("payments", "customerUid", verified.uid, fbToken),
+      fetchCustomerScopedDocsFromFirestore("surpriseProjects", "ownerUid", verified.uid, fbToken),
+    ]);
+
+    let changed = false;
+    if (fsUserRes.status === 200 && fsUserRes.data && fsUserRes.data.uid === verified.uid) {
+      const u = fsUserRes.data;
+      const existingUser = store.users.find((x) => x.uid === verified.uid);
+      const safeStatus = (["pending", "active", "suspended", "deactivated"].includes(u.status)
+        ? u.status
+        : "pending") as StoreData["users"][number]["status"];
+      if (!existingUser) {
+        store.users.push({
+          uid: verified.uid,
+          email: String(u.email || verified.email).toLowerCase(),
+          fullName: sanitizeText(u.fullName || verified.displayName || "Customer", 120),
+          mobile: sanitizeText(u.mobile || "", 30),
+          role: "customer",
+          status: safeStatus,
+          createdAt: String(u.createdAt || new Date().toISOString()),
+          updatedAt: String(u.updatedAt || new Date().toISOString()),
+        });
+        changed = true;
+      } else if (toEpochMs(u.updatedAt) > toEpochMs(existingUser.updatedAt)) {
+        existingUser.fullName = sanitizeText(u.fullName, 120) || existingUser.fullName;
+        existingUser.mobile = sanitizeText(u.mobile, 30) || existingUser.mobile;
+        existingUser.status = safeStatus;
+        existingUser.updatedAt = String(u.updatedAt || existingUser.updatedAt);
+        changed = true;
+      }
+    }
+
+    if (Array.isArray(fsOrders)) {
+      for (const ord of fsOrders) {
+        if (!ord?.id || ord.customerUid !== verified.uid) continue;
+        const idx = store.orders.findIndex((o) => o.id === ord.id);
+        if (idx < 0) {
+          // Do NOT fabricate a new guest orderAccessToken for cloud-hydrated orders;
+          // preserve any existing orderAccessTokenHash and enforce ownership via verified Firebase UID.
+          const { orderAccessToken: _rawTok, ...safeOrd } = ord;
+          store.orders.push(safeOrd);
+          changed = true;
+        } else if (toEpochMs(ord.updatedAt) > toEpochMs(store.orders[idx].updatedAt)) {
+          const { orderAccessToken: _rawOrdTok, ...safeOrd } = ord;
+          store.orders[idx] = {
+            ...store.orders[idx],
+            ...safeOrd,
+            orderAccessTokenHash:
+              store.orders[idx].orderAccessTokenHash || safeOrd.orderAccessTokenHash,
+            orderAccessTokenExpiresAt:
+              store.orders[idx].orderAccessTokenExpiresAt || safeOrd.orderAccessTokenExpiresAt,
+          };
+          changed = true;
+        }
+      }
+    }
+
+    if (Array.isArray(fsPayments)) {
+      for (const pay of fsPayments) {
+        if (!pay?.id || pay.customerUid !== verified.uid) continue;
+        const cleanPay = stripSensitivePaymentFields(pay);
+        const idx = store.payments.findIndex((p) => p.id === cleanPay.id);
+        if (idx < 0) {
+          store.payments.push(cleanPay);
+          changed = true;
+        } else if (toEpochMs(cleanPay.updatedAt) > toEpochMs(store.payments[idx].updatedAt)) {
+          store.payments[idx] = {
+            ...store.payments[idx],
+            ...cleanPay,
+          };
+          changed = true;
+        }
+      }
+    }
+
+    if (Array.isArray(fsProjects)) {
+      for (const proj of fsProjects) {
+        if (!proj?.id || proj.ownerUid !== verified.uid) continue;
+        const idx = store.surpriseProjects.findIndex((p) => p.id === proj.id);
+        if (idx < 0) {
+          store.surpriseProjects.push(proj);
+          changed = true;
+        } else if (isIncomingProjectNewer(store.surpriseProjects[idx], proj)) {
+          store.surpriseProjects[idx] = {
+            ...store.surpriseProjects[idx],
+            ...proj,
+          };
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      persistStore();
+    }
+    return changed;
   }
 
   // Never cache dynamic JSON / API responses across mobile/desktop browsers or CDNs
@@ -2204,7 +2686,7 @@ async function startServer() {
       let isCheckoutScreenshot = false;
       let privateOrderId = "";
       if (!authPayload) {
-        if (linkedOrder && orderAccessToken && linkedOrder.orderAccessToken && timingSafeStringEqual(String(orderAccessToken), linkedOrder.orderAccessToken)) {
+        if (linkedOrder && isGuestOrderAccessTokenValid(linkedOrder, orderAccessToken)) {
           ownerUid = linkedOrder.customerUid;
           isCheckoutScreenshot = true;
           privateOrderId = linkedOrder.id;
@@ -2320,7 +2802,7 @@ async function startServer() {
 
         const authorized =
           (authUser && (authUser.role === "super_admin" || authUser.uid === privateMeta.ownerUid)) ||
-          (linkedOrder && qToken && linkedOrder.orderAccessToken && timingSafeStringEqual(qToken, linkedOrder.orderAccessToken));
+          (linkedOrder && isGuestOrderAccessTokenValid(linkedOrder, qToken));
 
         if (!authorized) {
           return res.status(403).send("Authentication required to view private payment proof");
@@ -2508,8 +2990,12 @@ async function startServer() {
     const verifiedGoogleUser = idTokenToVerify
       ? await verifyFirebaseIdTokenWithGoogle(idTokenToVerify)
       : null;
+    const anonGuestUser =
+      !verifiedGoogleUser && idTokenToVerify
+        ? await verifyFirebaseIdTokenAllowAnonymous(idTokenToVerify)
+        : null;
     const expressCustomer =
-      !verifiedGoogleUser ? authenticateRequest(req, "customer") : null;
+      !verifiedGoogleUser && !anonGuestUser ? authenticateRequest(req, "customer") : null;
 
     await syncPublicCatalogFromFirestoreIfStale();
     const customerName = sanitizeText(req.body.customerName, 120);
@@ -2574,17 +3060,37 @@ async function startServer() {
     const authoritativeAmount = Number(pkg.price);
     const now = new Date().toISOString();
 
-    // Bind to verified Google UID or active Express session when present; otherwise create a fresh pending customer record (NEVER auto-activate or hijack existing accounts).
+    // Bind to verified Google UID or active Express session when present.
+    // For unauthenticated repeat guest orders, reuse an EXISTING pending unactivated guest record ONLY
+    // when BOTH real email and mobile match exactly (never touch or expose active accounts).
     let customer = verifiedGoogleUser?.emailVerified
       ? store.users.find((u) => u.uid === verifiedGoogleUser.uid)
       : expressCustomer
         ? store.users.find((u) => u.uid === expressCustomer.uid)
-        : undefined;
+        : anonGuestUser
+          ? store.users.find((u) => u.uid === anonGuestUser.uid)
+          : undefined;
+
+    const isGuestCheckout = !verifiedGoogleUser?.emailVerified && !expressCustomer;
+
+    if (!customer && !anonGuestUser && rawEmailInput && !isSyntheticEmail(rawEmailInput)) {
+      customer = store.users.find(
+        (u) =>
+          u.role === "customer" &&
+          u.status === "pending" &&
+          !u.passwordHash &&
+          isLegacyGuestUid(u.uid) &&
+          u.email.toLowerCase() === rawEmailInput &&
+          phonesMatch(u.mobile, customerMobile)
+      );
+    }
 
     if (!customer) {
       const assignedUid = verifiedGoogleUser?.emailVerified
         ? verifiedGoogleUser.uid
-        : `cust_${crypto.randomBytes(6).toString("hex")}`;
+        : anonGuestUser
+          ? anonGuestUser.uid
+          : `cust_${crypto.randomBytes(6).toString("hex")}`;
       customer = {
         uid: assignedUid,
         email: customerEmail,
@@ -2599,7 +3105,7 @@ async function startServer() {
     } else {
       customer.fullName = customerName || customer.fullName;
       customer.mobile = customerMobile || customer.mobile;
-      if (rawEmailInput && customer.email.endsWith("@customer.lovewish.local")) {
+      if (rawEmailInput && isSyntheticEmail(customer.email)) {
         customer.email = rawEmailInput;
       }
       customer.updatedAt = now;
@@ -2608,6 +3114,8 @@ async function startServer() {
     const orderId = `ord_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
     const orderCode = `LW-${new Date().getFullYear()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const orderAccessToken = crypto.randomBytes(24).toString("hex");
+    const orderAccessTokenHash = sha256Hex(orderAccessToken);
+    const orderAccessTokenExpiresAt = new Date(Date.now() + ORDER_ACCESS_TOKEN_TTL_MS).toISOString();
     const paymentId = `pay_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
 
     const order = {
@@ -2629,7 +3137,9 @@ async function startServer() {
       currency: "INR",
       status: "pending_payment",
       paymentStatus: "pending",
-      orderAccessToken,
+      isGuestOrder: isGuestCheckout,
+      orderAccessTokenHash,
+      orderAccessTokenExpiresAt,
       createdAt: now,
       updatedAt: now,
     };
@@ -2664,19 +3174,23 @@ async function startServer() {
     });
     persistStore();
 
-    const { orderAccessToken: _hiddenToken, ...safeOrder } = order;
     return res.json({
       success: true,
-      order: safeOrder,
-      payment,
+      order: stripSensitiveOrderFields(order),
+      payment: stripSensitivePaymentFields(payment),
       orderAccessToken,
     });
   });
 
-  app.get("/api/public/orders/:orderId", (req, res) => {
+  app.get("/api/public/orders/:orderId", async (req, res) => {
     const orderId = sanitizeText(req.params.orderId, 128);
     const tokenParam = sanitizeText(req.query.token, 128);
     const authUser = authenticateRequest(req);
+    const guestFbUser = await resolveGuestOrderFirebaseAuth(req);
+
+    if (!store.orders.some((o) => o.id === orderId || o.orderCode === orderId)) {
+      await recoverGuestOrderFromFirestoreIfNeeded(orderId, req);
+    }
 
     const order = store.orders.find((o) => o.id === orderId || o.orderCode === orderId);
     if (!order) {
@@ -2685,23 +3199,23 @@ async function startServer() {
 
     const isOwnerOrAdmin =
       (authUser && (authUser.role === "super_admin" || authUser.uid === order.customerUid)) ||
-      (tokenParam && order.orderAccessToken && timingSafeStringEqual(tokenParam, order.orderAccessToken));
+      (guestFbUser && guestFbUser.uid === order.customerUid) ||
+      isGuestOrderAccessTokenValid(order, tokenParam);
 
     if (!isOwnerOrAdmin) {
-      return res.status(403).json({ success: false, error: "Invalid order access token" });
+      return res.status(403).json({ success: false, error: "Invalid or expired order access token" });
     }
 
     const payment = store.payments.find((p) => p.orderId === order.id);
-    const { orderAccessToken: _hidden, ...safeOrder } = order;
     return res.json({
       success: true,
-      order: safeOrder,
-      payment,
+      order: stripSensitiveOrderFields(order),
+      payment: stripSensitivePaymentFields(payment),
       settings: store.platformSettings,
     });
   });
 
-  app.post("/api/public/orders/:orderId/payment-proof", (req, res) => {
+  app.post("/api/public/orders/:orderId/payment-proof", async (req, res) => {
     const orderId = sanitizeText(req.params.orderId, 128);
     const accessToken = sanitizeText(req.body.accessToken, 128);
     const utrNumber = sanitizeText(req.body.utrNumber, 100);
@@ -2714,6 +3228,11 @@ async function startServer() {
       ? rawScreenshotUrl
       : sanitizeSafeUrl(rawScreenshotUrl);
     const authUser = authenticateRequest(req);
+    const guestFbUser = await resolveGuestOrderFirebaseAuth(req);
+
+    if (!store.orders.some((o) => o.id === orderId || o.orderCode === orderId)) {
+      await recoverGuestOrderFromFirestoreIfNeeded(orderId, req);
+    }
 
     const order = store.orders.find((o) => o.id === orderId || o.orderCode === orderId);
     if (!order) {
@@ -2722,7 +3241,8 @@ async function startServer() {
 
     const isAuthorized =
       (authUser && (authUser.role === "super_admin" || authUser.uid === order.customerUid)) ||
-      (accessToken && order.orderAccessToken && timingSafeStringEqual(accessToken, order.orderAccessToken));
+      (guestFbUser && guestFbUser.uid === order.customerUid) ||
+      isGuestOrderAccessTokenValid(order, accessToken);
 
     if (!isAuthorized) {
       return res.status(403).json({ success: false, error: "Not authorized to submit proof for this order" });
@@ -2746,7 +3266,7 @@ async function startServer() {
       return res.status(404).json({ success: false, error: "Payment record not found" });
     }
 
-    if (payment.status === "verified" || order.status === "approved" || order.status === "cancelled") {
+    if (isPaidStatus(payment.status) || order.status === "approved" || order.status === "cancelled") {
       return res.status(400).json({ success: false, error: "This order cannot accept new payment proofs." });
     }
 
@@ -2772,11 +3292,10 @@ async function startServer() {
     });
     persistStore();
 
-    const { orderAccessToken: _hiddenToken, ...safeOrder } = order;
     return res.json({
       success: true,
-      order: safeOrder,
-      payment,
+      order: stripSensitiveOrderFields(order),
+      payment: stripSensitivePaymentFields(payment),
     });
   });
 
@@ -3189,14 +3708,7 @@ async function startServer() {
     return res.json({
       success: true,
       token,
-      user: {
-        uid: user.uid,
-        email: user.email,
-        fullName: user.fullName,
-        mobile: user.mobile,
-        role: user.role,
-        status: user.status,
-      },
+      user: formatSessionUserPayload(user),
     });
   });
 
@@ -3207,14 +3719,7 @@ async function startServer() {
     if (custPayload && custPayload.role === "customer") {
       const u = store.users.find((x) => x.uid === custPayload.uid);
       if (u && u.status === "active") {
-        customerUser = {
-          uid: u.uid,
-          email: u.email,
-          fullName: u.fullName,
-          mobile: u.mobile,
-          role: u.role,
-          status: u.status,
-        };
+        customerUser = formatSessionUserPayload(u);
       }
     }
     let adminUser = null;
@@ -3315,9 +3820,14 @@ async function startServer() {
         if (Array.isArray(fsOrders)) {
           for (const ord of fsOrders) {
             if (ord?.id && ord.customerUid === verified.uid && !store.orders.some((o) => o.id === ord.id)) {
+              const { orderAccessToken: _rawTok, ...safeOrd } = ord;
               store.orders.push({
-                ...ord,
-                orderAccessToken: ord.orderAccessToken || crypto.randomBytes(24).toString("hex"),
+                ...safeOrd,
+                orderAccessTokenHash:
+                  typeof safeOrd.orderAccessTokenHash === "string" &&
+                  /^[a-f0-9]{64}$/.test(safeOrd.orderAccessTokenHash)
+                    ? safeOrd.orderAccessTokenHash
+                    : undefined,
               });
             }
           }
@@ -3325,7 +3835,8 @@ async function startServer() {
         if (Array.isArray(fsPayments)) {
           for (const pay of fsPayments) {
             if (pay?.id && pay.customerUid === verified.uid && !store.payments.some((p) => p.id === pay.id)) {
-              store.payments.push(pay);
+              const { setupToken: _rawSt, setupTokenHash: _rawSth, ...safePay } = pay;
+              store.payments.push(safePay);
             }
           }
         }
@@ -3343,21 +3854,27 @@ async function startServer() {
         persistStore();
       }
     } else {
-      // Backfill any orders/payments missing in memory after a partial hydration or restart
+      // Backfill any orders/payments/projects missing in memory after a partial hydration or restart
       const userOrders = store.orders.filter((o) => o.customerUid === verified.uid);
       const missingPayment = userOrders.some((o) => !store.payments.some((p) => p.orderId === o.id));
       if (missingPayment || userOrders.length === 0) {
-        const [fsOrders, fsPayments] = await Promise.all([
+        const [fsOrders, fsPayments, fsProjects] = await Promise.all([
           fetchCustomerScopedDocsFromFirestore("orders", "customerUid", verified.uid, idToken),
           fetchCustomerScopedDocsFromFirestore("payments", "customerUid", verified.uid, idToken),
+          fetchCustomerScopedDocsFromFirestore("surpriseProjects", "ownerUid", verified.uid, idToken),
         ]);
         let changed = false;
         if (Array.isArray(fsOrders)) {
           for (const ord of fsOrders) {
             if (ord?.id && ord.customerUid === verified.uid && !store.orders.some((o) => o.id === ord.id)) {
+              const { orderAccessToken: _rawTok, ...safeOrd } = ord;
               store.orders.push({
-                ...ord,
-                orderAccessToken: ord.orderAccessToken || crypto.randomBytes(24).toString("hex"),
+                ...safeOrd,
+                orderAccessTokenHash:
+                  typeof safeOrd.orderAccessTokenHash === "string" &&
+                  /^[a-f0-9]{64}$/.test(safeOrd.orderAccessTokenHash)
+                    ? safeOrd.orderAccessTokenHash
+                    : undefined,
               });
               changed = true;
             }
@@ -3366,7 +3883,20 @@ async function startServer() {
         if (Array.isArray(fsPayments)) {
           for (const pay of fsPayments) {
             if (pay?.id && pay.customerUid === verified.uid && !store.payments.some((p) => p.id === pay.id)) {
-              store.payments.push(pay);
+              const { setupToken: _rawSt, setupTokenHash: _rawSth, ...safePay } = pay;
+              store.payments.push(safePay);
+              changed = true;
+            }
+          }
+        }
+        if (Array.isArray(fsProjects)) {
+          for (const proj of fsProjects) {
+            if (
+              proj?.id &&
+              proj.ownerUid === verified.uid &&
+              !store.surpriseProjects.some((p) => p.id === proj.id)
+            ) {
+              store.surpriseProjects.push(proj);
               changed = true;
             }
           }
@@ -3392,8 +3922,14 @@ async function startServer() {
       });
     }
 
+    let uidMigrated = false;
     if (existingCustomer.uid !== verified.uid) {
-      migrateCustomerUid(existingCustomer.uid, verified.uid, emailLower);
+      const mig = migrateCustomerUid(existingCustomer.uid, verified.uid, emailLower);
+      if (mig.targetUser) existingCustomer = mig.targetUser;
+      uidMigrated = mig.changed;
+    }
+    const extraGuestLinked = linkMatchingPendingGuestOrdersByVerifiedEmail(verified.uid, emailLower);
+    if (uidMigrated || extraGuestLinked > 0) {
       persistStore();
     }
 
@@ -3423,19 +3959,28 @@ async function startServer() {
     }
     const { idToken } = req.body;
     const verified = await verifyFirebaseIdTokenWithGoogle(idToken);
-    if (!verified) {
-      return res.status(401).json({ success: false, error: "Invalid Firebase credential" });
+    if (!verified || !verified.emailVerified) {
+      return res.status(401).json({
+        success: false,
+        error: "A verified Firebase/Google credential is required to link cloud sync.",
+      });
     }
-    const customer = store.users.find((u) => u.uid === authUser.uid);
+    let customer = store.users.find((u) => u.uid === authUser.uid);
     if (!customer) {
       return res.status(404).json({ success: false, error: "Customer account not found" });
     }
-    const isSyntheticEmail = customer.email.endsWith("@customer.lovewish.local");
-    if (!isSyntheticEmail && customer.email.toLowerCase() !== verified.email.toLowerCase()) {
+    const synthetic = isSyntheticEmail(customer.email);
+    if (!synthetic && customer.email.toLowerCase() !== verified.email.toLowerCase()) {
       return res.status(403).json({ success: false, error: "Firebase email does not match account email" });
     }
+    let changed = false;
     if (customer.uid !== verified.uid) {
-      migrateCustomerUid(customer.uid, verified.uid, verified.email);
+      const mig = migrateCustomerUid(customer.uid, verified.uid, verified.email);
+      if (mig.targetUser) customer = mig.targetUser;
+      changed = mig.changed;
+    }
+    const extraLinked = linkMatchingPendingGuestOrdersByVerifiedEmail(verified.uid, verified.email);
+    if (changed || extraLinked > 0) {
       persistStore();
     }
     const token = signSessionToken({ uid: customer.uid, email: customer.email, role: "customer" }, HMAC_SECRET);
@@ -3443,26 +3988,23 @@ async function startServer() {
     return res.json({
       success: true,
       token,
-      user: {
-        uid: customer.uid,
-        email: customer.email,
-        fullName: customer.fullName,
-        mobile: customer.mobile,
-        role: customer.role,
-        status: customer.status,
-      },
+      user: formatSessionUserPayload(customer),
     });
   });
 
   app.get("/api/auth/setup-info", (req, res) => {
     const token = sanitizeText(req.query.token, 128);
-    const entry = store.setupTokens[token];
+    const found = findSetupTokenEntry(token);
+    const entry = found?.entry;
     if (!entry || entry.expiresAt < Date.now()) {
       return res.status(404).json({ success: false, error: "This password setup link is invalid or has expired." });
     }
     const user = store.users.find((u) => u.uid === entry.uid);
-    if (!user) {
-      return res.status(404).json({ success: false, error: "Customer account not found." });
+    if (!user || user.status !== "active") {
+      return res.status(403).json({
+        success: false,
+        error: "This account is not active or the setup link is unavailable.",
+      });
     }
     return res.json({
       success: true,
@@ -3470,6 +4012,8 @@ async function startServer() {
       mobile: user.mobile || "",
       fullName: user.fullName,
       orderCode: entry.orderCode || "",
+      purpose: entry.purpose || "setup",
+      hasSyntheticEmail: isSyntheticEmail(user.email),
     });
   });
 
@@ -3482,12 +4026,13 @@ async function startServer() {
       return res.status(400).json({ success: false, error: "Password must be at least 6 non-space characters long." });
     }
 
-    const entry = store.setupTokens[token];
+    const found = findSetupTokenEntry(token);
+    const entry = found?.entry;
     if (!entry || entry.expiresAt < Date.now()) {
       return res.status(400).json({ success: false, error: "Setup link is invalid or expired." });
     }
 
-    const user = store.users.find((u) => u.uid === entry.uid);
+    let user = store.users.find((u) => u.uid === entry.uid);
     if (!user) {
       return res.status(404).json({ success: false, error: "Customer account not found." });
     }
@@ -3495,19 +4040,39 @@ async function startServer() {
       return res.status(403).json({ success: false, error: "Account is not active." });
     }
 
+    let firebaseLinked = !isLegacyGuestUid(user.uid);
+    let emailVerificationRequired = false;
+
     if (firebaseIdToken) {
       const verified = await verifyFirebaseIdTokenWithGoogle(firebaseIdToken);
-      const isMatchingEmail = verified && user.email.toLowerCase() === verified.email.toLowerCase();
-      const canUpgradeSynthetic =
-        verified && verified.emailVerified && user.email.endsWith("@customer.lovewish.local");
-      if (verified && (isMatchingEmail || canUpgradeSynthetic)) {
-        migrateCustomerUid(user.uid, verified.uid, verified.email);
+      if (verified) {
+        const isMatchingEmail = user.email.toLowerCase() === verified.email.toLowerCase();
+        const canUpgradeSynthetic = verified.emailVerified && isSyntheticEmail(user.email);
+        if (isMatchingEmail && verified.emailVerified) {
+          const mig = migrateCustomerUid(user.uid, verified.uid, verified.email);
+          if (mig.targetUser) user = mig.targetUser;
+          linkMatchingPendingGuestOrdersByVerifiedEmail(verified.uid, verified.email);
+          firebaseLinked = true;
+        } else if (isMatchingEmail && !verified.emailVerified) {
+          // Do not migrate UID before email ownership is verified — prevents verification hijack
+          // and keeps customer out of a broken login loop via Express scrypt session.
+          emailVerificationRequired = true;
+        } else if (canUpgradeSynthetic) {
+          const mig = migrateCustomerUid(user.uid, verified.uid, verified.email);
+          if (mig.targetUser) user = mig.targetUser;
+          linkMatchingPendingGuestOrdersByVerifiedEmail(verified.uid, verified.email);
+          firebaseLinked = true;
+        }
       }
     }
 
     user.passwordHash = hashPassword(password);
     user.updatedAt = new Date().toISOString();
-    delete store.setupTokens[token];
+    // Revoke ALL setup/reset tokens for this user to prevent replay of older links
+    revokeUserSetupTokens(user.uid);
+    if (entry.uid !== user.uid) {
+      revokeUserSetupTokens(entry.uid);
+    }
     persistStore();
 
     const sessionToken = signSessionToken({ uid: user.uid, email: user.email, role: "customer" }, HMAC_SECRET);
@@ -3515,14 +4080,9 @@ async function startServer() {
     return res.json({
       success: true,
       sessionToken,
-      user: {
-        uid: user.uid,
-        email: user.email,
-        fullName: user.fullName,
-        mobile: user.mobile,
-        role: user.role,
-        status: user.status,
-      },
+      firebaseLinked,
+      emailVerificationRequired,
+      user: formatSessionUserPayload(user),
     });
   });
 
@@ -3544,6 +4104,7 @@ async function startServer() {
 
     user.passwordHash = hashPassword(newPassword);
     user.updatedAt = new Date().toISOString();
+    revokeUserSetupTokens(user.uid);
     persistStore();
 
     return res.json({ success: true, message: "Password updated successfully." });
@@ -3552,7 +4113,9 @@ async function startServer() {
   app.post("/api/auth/request-reset", authRateLimiter, (req, res) => {
     const identifier = sanitizeText(req.body.identifier, 200).toLowerCase();
     const user = store.users.find(
-      (u) => u.email.toLowerCase() === identifier || (u.mobile && u.mobile === identifier)
+      (u) =>
+        u.email.toLowerCase() === identifier ||
+        (u.mobile && phonesMatch(u.mobile, identifier))
     );
     if (user) {
       logActivity({
@@ -3576,31 +4139,135 @@ async function startServer() {
   // =========================================================================
   // CUSTOMER DASHBOARD & PROJECT ROUTES (Strict Tenant Isolation)
   // =========================================================================
-  app.get("/api/customer/dashboard", requireCustomerOrAdmin, (req, res) => {
+  function checkProjectEntitlement(
+    project: any,
+    authUser: TokenPayload
+  ): { allowed: boolean; status: number; error?: string; order?: any } {
+    if (authUser.role === "super_admin") {
+      const order = store.orders.find((o) => o.id === project.orderId);
+      return { allowed: true, status: 200, order };
+    }
+    if (project.ownerUid !== authUser.uid) {
+      return { allowed: false, status: 403, error: "Access denied to another customer's project." };
+    }
+    if (!project.isActive) {
+      return {
+        allowed: false,
+        status: 403,
+        error: "This surprise project is currently inactive. Please contact support.",
+      };
+    }
+    const order = store.orders.find((o) => o.id === project.orderId);
+    if (!order || order.customerUid !== authUser.uid) {
+      return {
+        allowed: false,
+        status: 403,
+        error: "No valid purchased order is linked to this project.",
+      };
+    }
+    if (order.status !== "approved") {
+      const msg =
+        order.status === "rejected" || order.status === "cancelled"
+          ? "This order was rejected or cancelled and customization is locked."
+          : "Payment for this order is still pending admin approval. Customization unlocks once marked PAID.";
+      return { allowed: false, status: 403, error: msg, order };
+    }
+    const payment = store.payments.find((p) => p.orderId === order.id);
+    if (payment && !isPaidStatus(payment.status)) {
+      const msg =
+        payment.status === "rejected" || payment.status === "refunded"
+          ? "Payment was rejected or refunded. Customization is locked."
+          : "Payment verification is still pending. Customization unlocks once marked PAID.";
+      return { allowed: false, status: 403, error: msg, order };
+    }
+    return { allowed: true, status: 200, order };
+  }
+
+  app.get("/api/customer/entitlements", requireCustomerOrAdmin, async (req, res) => {
     const authUser = (req as any).authUser as TokenPayload;
+    await recoverCustomerFromFirestoreIfNeeded(authUser, req);
+    const customerOrders = store.orders.filter((o) => o.customerUid === authUser.uid);
+
+    const approvedProjects = store.surpriseProjects
+      .filter((p) => checkProjectEntitlement(p, authUser).allowed && p.ownerUid === authUser.uid)
+      .map((p) => {
+        const order = customerOrders.find((o) => o.id === p.orderId);
+        return {
+          id: p.id,
+          title: p.title,
+          shareId: p.shareId,
+          categoryId: p.categoryId,
+          categorySlug: p.categorySlug,
+          packageId: order?.packageId || "",
+          packageName: order?.packageName || "",
+          orderId: p.orderId,
+          orderCode: order?.orderCode || "",
+          partnerName: order?.partnerName || p.config?.recipientName || "",
+          paymentStatus: "paid" as const,
+          updatedAt: p.updatedAt,
+        };
+      })
+      .sort((a, b) => toEpochMs(b.updatedAt) - toEpochMs(a.updatedAt));
+
+    const pendingOrders = customerOrders
+      .filter((o) => o.status === "pending_payment" || o.status === "payment_submitted")
+      .map((o) => ({
+        id: o.id,
+        orderCode: o.orderCode,
+        categoryId: o.categoryId,
+        categorySlug: o.categorySlug,
+        packageId: o.packageId,
+        packageName: o.packageName,
+        partnerName: o.partnerName,
+        status: o.status,
+        paymentStatus: o.paymentStatus,
+        amount: o.amount,
+      }));
+
+    const rejectedOrders = customerOrders
+      .filter((o) => o.status === "rejected" || o.status === "cancelled")
+      .map((o) => ({
+        id: o.id,
+        orderCode: o.orderCode,
+        categoryId: o.categoryId,
+        categorySlug: o.categorySlug,
+        packageId: o.packageId,
+        packageName: o.packageName,
+        partnerName: o.partnerName,
+        status: o.status,
+        paymentStatus: o.paymentStatus,
+        amount: o.amount,
+      }));
+
+    return res.json({
+      success: true,
+      entitlements: {
+        approvedProjects,
+        pendingOrders,
+        rejectedOrders,
+      },
+    });
+  });
+
+  app.get("/api/customer/dashboard", requireCustomerOrAdmin, async (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    await recoverCustomerFromFirestoreIfNeeded(authUser, req);
     const user = store.users.find((u) => u.uid === authUser.uid);
     if (!user) return res.status(404).json({ success: false, error: "Profile not found" });
 
     const orders = store.orders
       .filter((o) => o.customerUid === authUser.uid)
-      .map(({ orderAccessToken: _t, ...rest }) => rest);
+      .map(stripSensitiveOrderFields);
     const payments = store.payments
       .filter((p) => p.customerUid === authUser.uid)
-      .map(({ setupToken: _s, ...rest }) => rest);
+      .map(stripSensitivePaymentFields);
     const projects = store.surpriseProjects
-      .filter((p) => p.ownerUid === authUser.uid)
+      .filter((p) => p.ownerUid === authUser.uid && checkProjectEntitlement(p, authUser).allowed)
       .map(sanitizeProjectForOwner);
 
     return res.json({
       success: true,
-      user: {
-        uid: user.uid,
-        email: user.email,
-        fullName: user.fullName,
-        mobile: user.mobile,
-        role: user.role,
-        status: user.status,
-      },
+      user: formatSessionUserPayload(user),
       orders,
       payments,
       projects,
@@ -3671,12 +4338,14 @@ async function startServer() {
     return false;
   }
 
-  app.get("/api/customer/projects/:projectId", requireCustomerOrAdmin, (req, res) => {
+  app.get("/api/customer/projects/:projectId", requireCustomerOrAdmin, async (req, res) => {
     const authUser = (req as any).authUser as TokenPayload;
+    await recoverCustomerFromFirestoreIfNeeded(authUser, req);
     const project = store.surpriseProjects.find((p) => p.id === req.params.projectId);
     if (!project) return res.status(404).json({ success: false, error: "Project not found" });
-    if (project.ownerUid !== authUser.uid && authUser.role !== "super_admin") {
-      return res.status(403).json({ success: false, error: "Access denied to another customer's project" });
+    const entitlement = checkProjectEntitlement(project, authUser);
+    if (!entitlement.allowed) {
+      return res.status(entitlement.status).json({ success: false, error: entitlement.error });
     }
     return res.json({ success: true, project: sanitizeProjectForOwner(project) });
   });
@@ -3689,11 +4358,9 @@ async function startServer() {
       const authUser = (req as any).authUser as TokenPayload;
       const project = store.surpriseProjects.find((p) => p.id === req.params.projectId);
       if (!project) return res.status(404).json({ success: false, error: "Project not found" });
-      if (project.ownerUid !== authUser.uid && authUser.role !== "super_admin") {
-        return res.status(403).json({ success: false, error: "Access denied to another customer's project" });
-      }
-      if (!project.isActive && authUser.role !== "super_admin") {
-        return res.status(403).json({ success: false, error: "This project has been deactivated by admin." });
+      const entitlement = checkProjectEntitlement(project, authUser);
+      if (!entitlement.allowed) {
+        return res.status(entitlement.status).json({ success: false, error: entitlement.error });
       }
 
       const hasPassword = isProjectCustomizationLocked(project);
@@ -3761,11 +4428,9 @@ async function startServer() {
     const authUser = (req as any).authUser as TokenPayload;
     const project = store.surpriseProjects.find((p) => p.id === req.params.projectId);
     if (!project) return res.status(404).json({ success: false, error: "Project not found" });
-    if (project.ownerUid !== authUser.uid && authUser.role !== "super_admin") {
-      return res.status(403).json({ success: false, error: "Access denied" });
-    }
-    if (!project.isActive && authUser.role !== "super_admin") {
-      return res.status(403).json({ success: false, error: "This project has been deactivated by admin." });
+    const entitlement = checkProjectEntitlement(project, authUser);
+    if (!entitlement.allowed) {
+      return res.status(entitlement.status).json({ success: false, error: entitlement.error });
     }
 
     if (
@@ -3779,7 +4444,28 @@ async function startServer() {
       });
     }
 
-    const { title, isPublic, config, clearCustomizationPassword, clearSiteLockPassword } = req.body;
+    const {
+      title,
+      isPublic,
+      config,
+      clearCustomizationPassword,
+      clearSiteLockPassword,
+      expectedVersion,
+    } = req.body;
+    const currentVersion = getConfigCustomizationVersion(project.config);
+    if (
+      typeof expectedVersion === "number" &&
+      Number.isFinite(expectedVersion) &&
+      expectedVersion > 0 &&
+      Math.floor(expectedVersion) < currentVersion
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "A newer version of this project was saved in another tab or device. Please reload before saving again.",
+        currentVersion,
+        currentProject: sanitizeProjectForOwner(project),
+      });
+    }
     let issuedCustomizationToken: string | undefined;
     const nextTitle = typeof title === "string" && title.trim() ? sanitizeText(title, 200) : undefined;
     const nextIsPublic = typeof isPublic === "boolean" ? isPublic : undefined;
@@ -4080,7 +4766,7 @@ async function startServer() {
   app.get("/api/admin/overview", requireAdmin, (req, res) => {
     const authUser = (req as any).authUser as TokenPayload;
     const totalRevenue = store.payments
-      .filter((p) => p.status === "verified")
+      .filter((p) => isPaidStatus(p.status))
       .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
     const kpis = {
@@ -4088,13 +4774,14 @@ async function startServer() {
       totalOrders: store.orders.length,
       totalRevenue,
       pendingPayments: store.payments.filter((p) => p.status === "pending" || p.status === "submitted").length,
-      approvedPayments: store.payments.filter((p) => p.status === "verified").length,
+      approvedPayments: store.payments.filter((p) => isPaidStatus(p.status)).length,
       rejectedPayments: store.payments.filter((p) => p.status === "rejected" || p.status === "refunded").length,
       activeSurpriseLinks: store.surpriseProjects.filter((p) => p.isActive && p.isPublic).length,
     };
 
     const safeCustomers = store.users.map(({ passwordHash: _pw, ...rest }) => rest);
-    const safeOrders = store.orders.map(({ orderAccessToken: _t, ...rest }) => rest);
+    const safeOrders = store.orders.map(stripSensitiveOrderFields);
+    const safePayments = store.payments.map(stripSensitivePaymentFields);
 
     return res.json({
       success: true,
@@ -4108,7 +4795,7 @@ async function startServer() {
       kpis,
       customers: safeCustomers,
       orders: safeOrders,
-      payments: store.payments,
+      payments: safePayments,
       categories: store.categories.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
       packages: store.packages.sort((a, b) => a.price - b.price),
       projects: store.surpriseProjects.map(sanitizeProjectForOwner),
@@ -4137,7 +4824,9 @@ async function startServer() {
     payment.updatedAt = now;
 
     if (action === "verify") {
-      const wasAlreadyVerified = payment.status === "verified";
+      const wasAlreadyVerified = isPaidStatus(payment.status);
+      // Keep wire status 'verified' until updated Firestore rules allowing 'paid' are deployed;
+      // API responses and UI treat both 'paid' and 'verified' identically as PAID.
       payment.status = "verified";
       order.status = "approved";
       order.paymentStatus = "verified";
@@ -4190,24 +4879,18 @@ async function startServer() {
         order.projectId = projectId;
       }
 
-      const existingSetupToken =
-        wasAlreadyVerified &&
-        payment.setupToken &&
-        store.setupTokens[payment.setupToken] &&
-        store.setupTokens[payment.setupToken].expiresAt > Date.now()
-          ? payment.setupToken
-          : "";
-
-      const setupToken = existingSetupToken || crypto.randomBytes(20).toString("hex");
-      if (!existingSetupToken) {
-        store.setupTokens[setupToken] = {
+      let setupLink: string | undefined;
+      if (!wasAlreadyVerified) {
+        const rawSetupToken = crypto.randomBytes(20).toString("hex");
+        store.setupTokens[sha256Hex(rawSetupToken)] = {
           uid: order.customerUid,
           orderCode: order.orderCode,
+          purpose: "setup",
           expiresAt: Date.now() + 72 * 3600 * 1000,
         };
-        payment.setupToken = setupToken;
+        delete payment.setupToken;
+        setupLink = `/setup-password?token=${rawSetupToken}`;
       }
-      const setupLink = `/setup-password?token=${setupToken}`;
 
       const shouldGenerateTempPassword =
         req.body.generateTempPassword === true ||
@@ -4239,10 +4922,12 @@ async function startServer() {
 
       return res.json({
         success: true,
-        payment,
-        order,
+        isPaid: true,
+        paymentDisplayStatus: "PAID",
+        payment: stripSensitivePaymentFields(payment),
+        order: stripSensitiveOrderFields(order),
         project,
-        setupLink,
+        ...(setupLink ? { setupLink } : {}),
         loginId,
         ...(issuedTempPassword ? { tempPassword: issuedTempPassword } : {}),
       });
@@ -4316,14 +5001,82 @@ async function startServer() {
     return res.json({ success: true, customer: safeCustomer });
   });
 
+  app.post("/api/admin/customers/link-guest", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const sourceUid = sanitizeText(req.body?.sourceUid, 128);
+    const targetUid = sanitizeText(req.body?.targetUid, 128);
+
+    if (!sourceUid || !targetUid || sourceUid === targetUid) {
+      return res.status(400).json({
+        success: false,
+        error: "Valid distinct sourceUid and targetUid are required.",
+      });
+    }
+    if (!isLegacyGuestUid(sourceUid)) {
+      return res.status(400).json({
+        success: false,
+        error: "Only legacy guest records (cust_...) can be merged into a verified account.",
+      });
+    }
+
+    const target = store.users.find((u) => u.uid === targetUid);
+    if (!target || target.role !== "customer") {
+      return res.status(404).json({ success: false, error: "Target customer account not found." });
+    }
+
+    const source = store.users.find((u) => u.uid === sourceUid);
+    if (!source) {
+      if (Array.isArray(target.linkedFromUids) && target.linkedFromUids.includes(sourceUid)) {
+        const { passwordHash: _pw, ...safeTarget } = target;
+        return res.json({
+          success: true,
+          alreadyLinked: true,
+          changed: false,
+          mergedOrders: 0,
+          mergedPayments: 0,
+          mergedProjects: 0,
+          targetCustomer: safeTarget,
+        });
+      }
+      return res.status(404).json({ success: false, error: "Guest customer record not found." });
+    }
+
+    const result = migrateCustomerUid(sourceUid, targetUid, isSyntheticEmail(target.email) ? undefined : target.email);
+    if (!result.changed || !result.targetUser) {
+      return res.status(400).json({ success: false, error: "No changes were required for this link." });
+    }
+
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "GUEST_ORDERS_LINKED",
+      targetType: "user",
+      targetId: targetUid,
+      details: `Linked guest ${sourceUid} -> ${targetUid} (${result.mergedOrders} orders, ${result.mergedPayments} payments, ${result.mergedProjects} projects)`,
+    });
+    persistStore();
+
+    const { passwordHash: _pw, ...safeTarget } = result.targetUser;
+    return res.json({
+      success: true,
+      mergedOrders: result.mergedOrders,
+      mergedPayments: result.mergedPayments,
+      mergedProjects: result.mergedProjects,
+      targetCustomer: safeTarget,
+    });
+  });
+
   app.post("/api/admin/customers/:uid/reset-password", requireAdmin, (req, res) => {
     const authUser = (req as any).authUser as TokenPayload;
     const customer = store.users.find((u) => u.uid === req.params.uid);
     if (!customer) return res.status(404).json({ success: false, error: "Customer not found" });
 
+    revokeUserSetupTokens(customer.uid);
     const token = crypto.randomBytes(20).toString("hex");
-    store.setupTokens[token] = {
+    store.setupTokens[sha256Hex(token)] = {
       uid: customer.uid,
+      purpose: "reset",
       expiresAt: Date.now() + 72 * 3600 * 1000,
     };
 
@@ -4332,7 +5085,7 @@ async function startServer() {
     customer.updatedAt = new Date().toISOString();
 
     const loginId =
-      customer.email && !customer.email.endsWith("@customer.lovewish.local")
+      customer.email && !isSyntheticEmail(customer.email)
         ? customer.email
         : customer.mobile || customer.email;
 
@@ -4614,7 +5367,12 @@ async function startServer() {
       brandName: sanitizeText(s.brandName, 100) || store.platformSettings.brandName,
       tagline: sanitizeText(s.tagline, 200),
       upiId: cleanUpi || store.platformSettings.upiId,
-      upiQrUrl: typeof s.upiQrUrl === "string" ? sanitizeSafeUrl(s.upiQrUrl) : store.platformSettings.upiQrUrl,
+      upiQrUrl:
+        typeof s.upiQrUrl === "string"
+          ? s.upiQrUrl.trim() === ""
+            ? ""
+            : isSafeQrImageUrlServer(s.upiQrUrl) || store.platformSettings.upiQrUrl
+          : store.platformSettings.upiQrUrl,
       upiMerchantName: sanitizeText(s.upiMerchantName, 120) || store.platformSettings.upiMerchantName,
       paymentInstructions:
         typeof s.paymentInstructions === "string"
@@ -4748,7 +5506,10 @@ async function startServer() {
     if (cloudSettings && typeof cloudSettings === "object") {
       if (toEpochMs(cloudSettings.updatedAt) > toEpochMs(store.platformSettings?.updatedAt)) {
         const incomingQr =
-          typeof cloudSettings.upiQrUrl === "string" ? sanitizeSafeUrl(cloudSettings.upiQrUrl) : "";
+          typeof cloudSettings.upiQrUrl === "string"
+            ? isSafeQrImageUrlServer(cloudSettings.upiQrUrl)
+            : "";
+        const existingQr = isSafeQrImageUrlServer(store.platformSettings?.upiQrUrl);
         store.platformSettings = {
           ...store.platformSettings,
           brandName: sanitizeText(cloudSettings.brandName, 100) || store.platformSettings.brandName,
@@ -4757,11 +5518,7 @@ async function startServer() {
           upiMerchantName:
             sanitizeText(cloudSettings.upiMerchantName, 120) ||
             store.platformSettings.upiMerchantName,
-          upiQrUrl:
-            incomingQr ||
-            (store.platformSettings?.upiQrUrl?.startsWith("data:")
-              ? store.platformSettings.upiQrUrl
-              : ""),
+          upiQrUrl: incomingQr || existingQr || "",
           paymentInstructions:
             typeof cloudSettings.paymentInstructions === "string"
               ? sanitizeText(cloudSettings.paymentInstructions, 2000)
@@ -4825,19 +5582,30 @@ async function startServer() {
     if (Array.isArray(cloudOrders)) {
       for (const o of cloudOrders.slice(0, 100)) {
         if (!o || typeof o !== "object" || !o.id) continue;
-        const idx = store.orders.findIndex((x) => x.id === o.id);
+        const { orderAccessToken: _rawTok, ...safeO } = o;
+        const idx = store.orders.findIndex((x) => x.id === safeO.id);
         if (idx >= 0) {
-          if (toEpochMs(o.updatedAt) > toEpochMs(store.orders[idx].updatedAt)) {
+          if (toEpochMs(safeO.updatedAt) > toEpochMs(store.orders[idx].updatedAt)) {
             store.orders[idx] = {
-              ...o,
-              orderAccessToken: store.orders[idx].orderAccessToken,
+              ...store.orders[idx],
+              ...safeO,
+              orderAccessTokenHash:
+                store.orders[idx].orderAccessTokenHash || safeO.orderAccessTokenHash,
+              orderAccessTokenExpiresAt:
+                store.orders[idx].orderAccessTokenExpiresAt || safeO.orderAccessTokenExpiresAt,
             };
             mergedCounts.orders += 1;
           }
         } else {
+          // Never fabricate a fresh guest orderAccessToken during cloud hydration;
+          // preserve any existing orderAccessTokenHash from Firestore.
           store.orders.push({
-            ...o,
-            orderAccessToken: crypto.randomBytes(24).toString("hex"),
+            ...safeO,
+            orderAccessTokenHash:
+              typeof safeO.orderAccessTokenHash === "string" &&
+              /^[a-f0-9]{64}$/.test(safeO.orderAccessTokenHash)
+                ? safeO.orderAccessTokenHash
+                : undefined,
           });
           mergedCounts.orders += 1;
         }
@@ -4847,18 +5615,18 @@ async function startServer() {
     if (Array.isArray(cloudPayments)) {
       for (const pay of cloudPayments.slice(0, 100)) {
         if (!pay || typeof pay !== "object" || !pay.id) continue;
-        const idx = store.payments.findIndex((x) => x.id === pay.id);
+        const cleanPay = stripSensitivePaymentFields(pay);
+        const idx = store.payments.findIndex((x) => x.id === cleanPay.id);
         if (idx >= 0) {
-          if (toEpochMs(pay.updatedAt) > toEpochMs(store.payments[idx].updatedAt)) {
+          if (toEpochMs(cleanPay.updatedAt) > toEpochMs(store.payments[idx].updatedAt)) {
             store.payments[idx] = {
               ...store.payments[idx],
-              ...pay,
-              setupToken: store.payments[idx].setupToken,
+              ...cleanPay,
             };
             mergedCounts.payments += 1;
           }
         } else {
-          store.payments.push(pay);
+          store.payments.push(cleanPay);
           mergedCounts.payments += 1;
         }
       }

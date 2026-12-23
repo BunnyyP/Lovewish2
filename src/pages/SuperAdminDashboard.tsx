@@ -49,9 +49,13 @@ import {
   upsertCategoryToFirestore,
   upsertPackageToFirestore,
 } from '../services/firestoreService';
-import { uploadMediaToServer } from '../services/mediaCloudService';
 import { usePlatform } from '../context/PlatformContext';
 import { buildSurpriseConfigForOccasion, OCCASION_PRESETS } from '../utils/occasionTemplates';
+import { compressQrImageToDataUrl } from '../utils/imageCompressor';
+import {
+  formatPaymentStatusBadge,
+  isPaidPaymentStatus,
+} from '../utils/paymentStatus';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { generateProjectShareUrl } from '../utils/storage';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -150,6 +154,7 @@ export function SuperAdminDashboard() {
   // Settings draft
   const [settingsDraft, setSettingsDraft] = useState<PlatformSettings | null>(null);
   const [uploadingQr, setUploadingQr] = useState(false);
+  const [qrPreviewFailed, setQrPreviewFailed] = useState(false);
 
   // Busy / double-submit locks and inline delete confirm
   const [refreshingOverview, setRefreshingOverview] = useState(false);
@@ -601,10 +606,10 @@ export function SuperAdminDashboard() {
         });
       } else if (serverSyncWarning) {
         showNotice(
-          `Payment marked as ${candidatePayment.status} in Firestore. Local server cache will reconcile on next refresh.`
+          `Payment marked as ${formatPaymentStatusBadge(candidatePayment.status)} in Firestore. Local server cache will reconcile on next refresh.`
         );
       } else {
-        showNotice(`Payment marked as ${candidatePayment.status} and persisted to Firestore.`);
+        showNotice(`Payment marked as ${formatPaymentStatusBadge(candidatePayment.status)} and persisted to Firestore.`);
       }
     } catch (err: any) {
       setError(
@@ -814,25 +819,25 @@ export function SuperAdminDashboard() {
     }
   };
 
-  // Platform Settings save + QR upload
+  // Platform Settings save + durable QR upload (compact raster data URL — survives Render restarts)
   const handleQrImageUpload = async (file: File) => {
     const check = validateFileUpload(file, { accept: 'image', maxBytes: 10 * 1024 * 1024 });
     if (!check.valid) {
-      setError(check.error || 'Please upload a valid QR image (max 10 MB).');
+      setError(check.error || 'Please upload a valid PNG, JPG, or WebP QR image (max 10 MB).');
       return;
     }
     setUploadingQr(true);
+    setQrPreviewFailed(false);
     setError(null);
     try {
-      const res = await uploadMediaToServer(file, file.name, file.type);
-      if (res.url && !res.url.startsWith('blob:') && !res.url.startsWith('data:') && settingsDraft) {
-        setSettingsDraft({ ...settingsDraft, upiQrUrl: res.url });
-        showNotice('QR image uploaded. Click Save Platform Settings to apply.');
-      } else {
-        setError('QR image could not upload cleanly to server. Please try a smaller PNG/JPG image.');
+      const compressed = await compressQrImageToDataUrl(file);
+      if (settingsDraft) {
+        setSettingsDraft({ ...settingsDraft, upiQrUrl: compressed.dataUrl });
+        const kb = Math.max(1, Math.round(compressed.sizeBytes / 1024));
+        showNotice(`QR image ready (${kb} KB durable image). Click Save Platform Settings to persist.`);
       }
-    } catch {
-      setError('Failed to upload QR code image.');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to process QR code image. Please upload a valid PNG, JPG, or WebP QR image.');
     } finally {
       setUploadingQr(false);
     }
@@ -864,16 +869,23 @@ export function SuperAdminDashboard() {
         brandName: settingsDraft.brandName.trim(),
         supportEmail: settingsDraft.supportEmail.trim(),
       });
-      const cloudSynced = await runCloudMutation('platform settings', () =>
-        savePlatformSettingsToFirestore(res.settings)
-      );
+      let cloudSyncResult: Awaited<ReturnType<typeof savePlatformSettingsToFirestore>> | null = null;
+      const cloudSynced = await runCloudMutation('platform settings', async () => {
+        cloudSyncResult = await savePlatformSettingsToFirestore(res.settings);
+      });
       await fetchOverview();
       await refreshBootstrap();
-      showNotice(
-        cloudSynced
-          ? 'Website & UPI payment settings updated globally & synced to Cloud Firestore.'
-          : 'Settings saved on server. Connect Google Cloud Sync so changes persist across restarts & all devices.'
-      );
+      if (cloudSynced && cloudSyncResult && !(cloudSyncResult as any).qrCloudPersisted && (cloudSyncResult as any).qrReason === 'rules_limit') {
+        showNotice(
+          'Settings & QR saved on server. Note: Firestore security rules update must be deployed before inline QR images (>2 KB) replicate directly inside Firestore; customers still receive the QR from the server with automatic UPI QR fallback.'
+        );
+      } else {
+        showNotice(
+          cloudSynced
+            ? 'Website & UPI payment settings updated globally & synced to Cloud Firestore.'
+            : 'Settings saved on server. Connect Google Cloud Sync so changes persist across restarts & all devices.'
+        );
+      }
     } catch (err: any) {
       setError(err?.message || 'Failed to save settings.');
     } finally {
@@ -903,9 +915,11 @@ export function SuperAdminDashboard() {
     );
   });
 
-  const filteredPayments = payments.filter((p) =>
-    paymentStatusFilter === 'all' ? true : p.status === paymentStatusFilter
-  );
+  const filteredPayments = payments.filter((p) => {
+    if (paymentStatusFilter === 'all') return true;
+    if (paymentStatusFilter === 'paid') return isPaidPaymentStatus(p.status);
+    return p.status === paymentStatusFilter;
+  });
 
   const navItems: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboard; badge?: number }> = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -1239,7 +1253,7 @@ export function SuperAdminDashboard() {
                       <option value="all">All Statuses</option>
                       <option value="submitted">Submitted</option>
                       <option value="pending">Pending</option>
-                      <option value="verified">Verified</option>
+                      <option value="paid">PAID (Verified)</option>
                       <option value="rejected">Rejected</option>
                       <option value="refunded">Refunded</option>
                     </select>
@@ -1262,8 +1276,16 @@ export function SuperAdminDashboard() {
                                 <span className="font-mono text-sm font-bold text-stone-950 tabular-nums">
                                   {pay.orderCode}
                                 </span>
-                                <span className="text-xs font-semibold uppercase text-rose-700">
-                                  {pay.status === 'submitted' ? 'pending verification' : pay.status}
+                                <span
+                                  className={`text-xs font-semibold uppercase ${
+                                    isPaidPaymentStatus(pay.status)
+                                      ? 'text-emerald-700'
+                                      : pay.status === 'rejected' || pay.status === 'refunded'
+                                      ? 'text-stone-600'
+                                      : 'text-rose-700'
+                                  }`}
+                                >
+                                  {formatPaymentStatusBadge(pay.status)}
                                 </span>
                               </div>
                               <div className="text-xs text-stone-600 mt-0.5">
@@ -1382,9 +1404,9 @@ export function SuperAdminDashboard() {
                               <span>
                                 {reviewingPaymentId === pay.id
                                   ? 'Processing...'
-                                  : pay.status === 'verified'
-                                  ? 'Re-Generate Setup Link'
-                                  : 'Approve Payment & Activate Account'}
+                                  : isPaidPaymentStatus(pay.status)
+                                  ? 'PAID — Re-Generate Credentials'
+                                  : 'Approve Payment (Mark PAID)'}
                               </span>
                             </button>
                             <button
@@ -2325,13 +2347,29 @@ export function SuperAdminDashboard() {
                       )}
                     </div>
                     {settingsDraft.upiQrUrl && (
-                      <img
-                        loading="lazy"
-                        decoding="async"
-                        src={settingsDraft.upiQrUrl}
-                        alt="Merchant QR Preview"
-                        className="h-32 w-32 object-contain rounded-lg border border-stone-200 bg-white p-1"
-                      />
+                      <div className="space-y-2">
+                        {qrPreviewFailed ? (
+                          <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs">
+                            Saved QR image could not be loaded (it may be an older temporary server path). Please re-upload your PNG/JPG QR image and click Save Platform Settings so it persists durably.
+                          </div>
+                        ) : (
+                          <img
+                            loading="eager"
+                            decoding="async"
+                            src={settingsDraft.upiQrUrl}
+                            alt="Merchant QR Preview"
+                            onError={() => setQrPreviewFailed(true)}
+                            className="h-32 w-32 object-contain rounded-lg border border-stone-200 bg-white p-1"
+                          />
+                        )}
+                        <div className="text-[11px] text-stone-500">
+                          {settingsDraft.upiQrUrl.startsWith('data:image/')
+                            ? 'Durable embedded QR image (survives server sleep & restarts).'
+                            : settingsDraft.upiQrUrl.startsWith('/api/media/')
+                            ? 'Legacy temporary server file path — re-upload recommended for Render durability.'
+                            : 'External HTTPS QR image URL.'}
+                        </div>
+                      </div>
                     )}
                   </div>
 

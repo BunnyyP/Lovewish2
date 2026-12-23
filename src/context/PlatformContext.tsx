@@ -1,8 +1,15 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useMemo, useRef } from 'react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { AuthSessionUser, CategoryItem, PackagePlan, PlatformSettings } from '../types';
-import { api, setAdminToken, setCustomerToken } from '../services/apiClient';
 import {
+  api,
+  CustomerEntitlements,
+  setAdminToken,
+  setCustomerToken,
+  setFirebaseIdTokenProvider,
+} from '../services/apiClient';
+import {
+  getCurrentFirebaseIdToken,
   signOutFirebase,
   subscribeFirebaseAuth,
   testConnection,
@@ -16,6 +23,7 @@ import {
   toEpochMs,
 } from '../services/firestoreService';
 import { filterAndNormalizeCanonicalCategories } from '../utils/catalogLock';
+import { isSafeQrImageUrl } from '../utils/paymentStatus';
 
 interface PlatformContextValue {
   categories: CategoryItem[];
@@ -29,6 +37,9 @@ interface PlatformContextValue {
   refreshBootstrap: () => Promise<void>;
   refreshSession: () => Promise<void>;
   customerUser: AuthSessionUser | null;
+  customerEntitlements: CustomerEntitlements | null;
+  entitlementsLoading: boolean;
+  refreshEntitlements: () => Promise<void>;
   adminUser: AuthSessionUser | null;
   setCustomerSession: (token: string | null, user: AuthSessionUser | null) => void;
   setAdminSession: (token: string | null, user: AuthSessionUser | null) => void;
@@ -92,10 +103,25 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [customerUser, setCustomerUser] = useState<AuthSessionUser | null>(null);
+  const [customerEntitlements, setCustomerEntitlements] = useState<CustomerEntitlements | null>(null);
+  const [entitlementsLoading, setEntitlementsLoading] = useState(false);
   const [adminUser, setAdminUser] = useState<AuthSessionUser | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
   const lastBootstrapFetchRef = useRef<number>(0);
+
+  const refreshEntitlements = useCallback(async () => {
+    setEntitlementsLoading(true);
+    try {
+      const res = await api.getCustomerEntitlements();
+      setCustomerEntitlements(res.entitlements || null);
+    } catch {
+      // Clear only on auth errors; keep safe default empty when unauthenticated
+      setCustomerEntitlements(null);
+    } finally {
+      setEntitlementsLoading(false);
+    }
+  }, []);
 
   const refreshBootstrap = useCallback(async () => {
     setBootstrapError(null);
@@ -138,10 +164,23 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
         fsSettings
       );
       if (freshestSettings) {
+        const preservedQr =
+          (isSafeQrImageUrl(freshestSettings.upiQrUrl) ? freshestSettings.upiQrUrl : '') ||
+          (isSafeQrImageUrl(apiRes?.settings?.upiQrUrl) ? apiRes?.settings?.upiQrUrl : '') ||
+          (isSafeQrImageUrl(fsSettings?.upiQrUrl) ? fsSettings?.upiQrUrl : '');
         setSettings((prev) => {
           const newest = pickFresherTimestamped(prev, freshestSettings);
           if (!newest) return prev ?? freshestSettings;
-          const next = { ...(prev || ({} as PlatformSettings)), ...newest };
+          const nextQr =
+            (isSafeQrImageUrl(newest.upiQrUrl) ? newest.upiQrUrl : '') ||
+            preservedQr ||
+            (isSafeQrImageUrl(prev?.upiQrUrl) ? prev?.upiQrUrl : '') ||
+            '';
+          const next = {
+            ...(prev || ({} as PlatformSettings)),
+            ...newest,
+            upiQrUrl: nextQr,
+          };
           if (prev && JSON.stringify(prev) === JSON.stringify(next)) {
             return prev;
           }
@@ -179,6 +218,7 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    setFirebaseIdTokenProvider(() => getCurrentFirebaseIdToken());
     refreshBootstrap();
     refreshSession();
     testConnection().catch(() => {});
@@ -196,7 +236,13 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
         if (incomingMs > 0 && currentMs > 0 && incomingMs < currentMs) {
           return prev;
         }
-        const next = { ...prev, ...fsSettings };
+        const safeIncomingQr = isSafeQrImageUrl(fsSettings.upiQrUrl) ? fsSettings.upiQrUrl : '';
+        const safePrevQr = isSafeQrImageUrl(prev.upiQrUrl) ? prev.upiQrUrl : '';
+        const next = {
+          ...prev,
+          ...fsSettings,
+          upiQrUrl: safeIncomingQr || safePrevQr || '',
+        };
         if (JSON.stringify(prev) === JSON.stringify(next)) {
           return prev;
         }
@@ -215,6 +261,7 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
+      setFirebaseIdTokenProvider(null);
       unsubAuth();
       unsubSettings();
       window.removeEventListener('focus', handleVisibilityOrFocus);
@@ -222,9 +269,20 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshBootstrap, refreshSession]);
 
+  useEffect(() => {
+    if (customerUser?.uid) {
+      refreshEntitlements();
+    } else {
+      setCustomerEntitlements(null);
+    }
+  }, [customerUser?.uid, refreshEntitlements]);
+
   const setCustomerSession = useCallback((token: string | null, user: AuthSessionUser | null) => {
     setCustomerToken(token);
     setCustomerUser(user);
+    if (!user) {
+      setCustomerEntitlements(null);
+    }
   }, []);
 
   const setAdminSession = useCallback((token: string | null, user: AuthSessionUser | null) => {
@@ -235,6 +293,7 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
   const logoutCustomer = useCallback(async () => {
     setCustomerToken(null);
     setCustomerUser(null);
+    setCustomerEntitlements(null);
     await api.logoutCustomer().catch(() => {});
     await signOutFirebase().catch(() => {});
   }, []);
@@ -259,6 +318,9 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
       refreshBootstrap,
       refreshSession,
       customerUser,
+      customerEntitlements,
+      entitlementsLoading,
+      refreshEntitlements,
       adminUser,
       setCustomerSession,
       setAdminSession,
@@ -277,6 +339,9 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
       refreshBootstrap,
       refreshSession,
       customerUser,
+      customerEntitlements,
+      entitlementsLoading,
+      refreshEntitlements,
       adminUser,
       setCustomerSession,
       setAdminSession,

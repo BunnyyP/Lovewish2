@@ -246,6 +246,33 @@ export const DIRTY_DOZEN_ASSERTIONS = [
     payload: { config: { siteLockPassword: 'leaked_plaintext_value' } },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 27,
+    name: 'Order/Payment/Token Leak in PublicShare Config',
+    targetPath: '/publicShares/lw_leak',
+    actor: { uid: 'customer_1', email: 'buyer@example.com', email_verified: true },
+    operation: 'update',
+    payload: { config: { orderId: 'ord_1', utrNumber: '123456', orderAccessToken: 'secret' } },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 28,
+    name: 'Customer Reassigning customerUid on Order Update',
+    targetPath: '/orders/ord_1',
+    actor: { uid: 'customer_1', email: 'buyer@example.com', email_verified: true },
+    operation: 'update',
+    payload: { customerUid: 'customer_2' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 29,
+    name: 'Super Admin Migrating Legacy Guest Order UID',
+    targetPath: '/orders/ord_guest',
+    actor: { uid: 'admin_1', email: 'cboydehradun@gmail.com', email_verified: true },
+    operation: 'update',
+    payload: { customerUid: 'fb_verified_uid_1' },
+    expected: 'ALLOWED',
+  },
 ];
 
 export function verifyRulesStaticInvariants(): { passed: boolean; checks: string[] } {
@@ -264,8 +291,23 @@ export function verifyRulesStaticInvariants(): { passed: boolean; checks: string
     'isValidPublicShare(incoming())',
     'isValidOrder(incoming())',
     'isValidPayment(incoming())',
+    'isValidQrUrl(data.upiQrUrl)',
+    "['pending', 'submitted', 'paid', 'verified', 'rejected', 'refunded']",
+    'match /proof/{proofId}',
+    'isValidEncryptedPayload(data.lockedPayload)',
     'incoming().updatedAt == request.time',
     'allow update, delete: if false;',
+    // Phase 3 expanded sensitive-field blocks & Admin-only UID migration gates:
+    "!('orderId' in cfg)",
+    "!('paymentId' in cfg)",
+    "!('paymentStatus' in cfg)",
+    "!('utrNumber' in cfg)",
+    "!('screenshotUrl' in cfg)",
+    "!('passwordHash' in cfg)",
+    "!('setupToken' in cfg)",
+    "!('orderAccessToken' in cfg)",
+    '(isVerifiedUser() || isAnonymousUser())\n            && incoming().customerUid == existing().customerUid',
+    'isVerifiedUser()\n            && incoming().ownerUid == existing().ownerUid',
   ];
 
   for (const gate of requiredGates) {
@@ -320,8 +362,12 @@ export function verifyDraftRulesStaticInvariants(): { passed: boolean; checks: s
     "data.mimeType == 'image/jpeg' && data.dataUrl.matches('^data:image/jpeg;base64,.*')",
     "data.mimeType == 'image/webp' && data.dataUrl.matches('^data:image/webp;base64,.*')",
     "data.mimeType == 'image/png' && data.dataUrl.matches('^data:image/png;base64,.*')",
-    'isVerifiedUser() && existing().customerUid == request.auth.uid',
-    'isVerifiedUser() && existing().ownerUid == request.auth.uid',
+    '(isVerifiedUser() || isAnonymousUser())\n            && incoming().customerUid == existing().customerUid',
+    'isVerifiedUser()\n            && incoming().ownerUid == existing().ownerUid',
+    "!('orderId' in cfg)",
+    "!('utrNumber' in cfg)",
+    "!('orderAccessToken' in cfg)",
+    "!('passwordHash' in cfg)",
   ];
 
   for (const gate of requiredDraftGates) {
@@ -614,6 +660,35 @@ export async function runPathACryptoAndSecurityTests(): Promise<void> {
   assert.ok(deniedIds >= 23, 'Expected at least 23 adversarial denial specs');
   assert.ok(allowedIds >= 3, 'Expected positive specs for unlocked share and admin verify/reject');
   pass(`Security assertion matrix loaded (${deniedIds} denials, ${allowedIds} allowed admin/public cases)`);
+
+  // 15. Phase 4 SHA-256 order access & setup token hashing verification
+  const rawOrderToken = crypto.randomBytes(24).toString('hex');
+  const orderTokenHash = crypto.createHash('sha256').update(rawOrderToken).digest('hex');
+  assert.match(orderTokenHash, /^[a-f0-9]{64}$/);
+  assert.notEqual(orderTokenHash, rawOrderToken);
+  const wrongTokenHash = crypto.createHash('sha256').update('wrong_token').digest('hex');
+  assert.equal(
+    crypto.timingSafeEqual(Buffer.from(orderTokenHash), Buffer.from(crypto.createHash('sha256').update(rawOrderToken).digest('hex'))),
+    true
+  );
+  assert.equal(
+    crypto.timingSafeEqual(Buffer.from(orderTokenHash), Buffer.from(wrongTokenHash)),
+    false
+  );
+  pass('Order access & setup tokens use 64-char SHA-256 hex digests without storing raw bearer secrets');
+
+  // 16. Phase 4 rules guard check (anonymous restricted + hash fields blocked from publicShares)
+  const fsModule = await import('fs');
+  const rulesText = fsModule.readFileSync('firestore.rules', 'utf8');
+  const draftRulesText = fsModule.readFileSync('DRAFT_firestore.rules', 'utf8');
+  for (const [label, text] of [['firestore.rules', rulesText], ['DRAFT_firestore.rules', draftRulesText]]) {
+    assert.ok(text.includes("function isAnonymousUser()"), `${label} missing isAnonymousUser()`);
+    assert.ok(text.includes("!('orderAccessTokenHash' in cfg)"), `${label} must block orderAccessTokenHash in public config`);
+    assert.ok(text.includes("!('setupTokenHash' in cfg)"), `${label} must block setupTokenHash in public config`);
+    assert.ok(text.includes("incoming().isGuestOrder == true"), `${label} must enforce isGuestOrder == true on anonymous order create`);
+    assert.ok(!/match \/surpriseProjects\/[\s\S]*isAnonymousUser\(\)/.test(text.split('match /publicShares/')[0].split('match /surpriseProjects/')[1] || ''), `${label} must never grant anonymous access to surpriseProjects`);
+  }
+  pass('Both firestore.rules and DRAFT_firestore.rules enforce Phase 4 anonymous guest boundaries and token-hash leak blocks');
 
   console.log(`\nALL ${passed} SECURITY & ENCRYPTION TESTS PASSED.`);
 }

@@ -15,7 +15,10 @@ import {
 import { PublicNavbar } from '../components/PublicNavbar';
 import { OrderRecord, PaymentRecord, PlatformSettings } from '../types';
 import { api, getAdminToken, getCustomerToken } from '../services/apiClient';
-import { formatFriendlyAppError } from '../services/firebaseClient';
+import {
+  formatFriendlyAppError,
+  getFirebaseIdTokenAllowAnonymous,
+} from '../services/firebaseClient';
 import {
   extractPaymentIdFromProofRef,
   fetchOrderForPaymentFromFirestore,
@@ -30,6 +33,11 @@ import { uploadMediaToServer } from '../services/mediaCloudService';
 import { usePlatform } from '../context/PlatformContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { validateFileUpload } from '../utils/validation';
+import {
+  formatPaymentStatusBadge,
+  isPaidPaymentStatus,
+  isSafeQrImageUrl,
+} from '../utils/paymentStatus';
 import { navigateBack, navigateTo, useAppRoute } from '../utils/router';
 
 interface PaymentPageProps {
@@ -67,10 +75,25 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
   const [payment, setPayment] = useState<PaymentRecord | null>(null);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [customQrFailed, setCustomQrFailed] = useState<boolean>(false);
+  const [qrGenerationError, setQrGenerationError] = useState<string | null>(null);
   const [upiPaymentLink, setUpiPaymentLink] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
+  const [refreshFeedback, setRefreshFeedback] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const key = `lovewish_order_cloud_warn_${orderId}`;
+      const val = sessionStorage.getItem(key);
+      if (val) {
+        sessionStorage.removeItem(key);
+        return val;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return null;
+  });
   const [error, setError] = useState<string | null>(null);
 
   const [utrNumber, setUtrNumber] = useState('');
@@ -148,8 +171,9 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     }
     try {
       setError(null);
+      const guestFbToken = await getFirebaseIdTokenAllowAnonymous();
       const [apiRes, fsSettings] = await Promise.all([
-        api.getOrderForPayment(orderId, accessToken).catch((err) => err),
+        api.getOrderForPayment(orderId, accessToken, guestFbToken).catch((err) => err),
         fetchPlatformSettingsFromFirestore().catch(() => null),
       ]);
 
@@ -182,15 +206,27 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
 
       const currentContextSettings = contextSettingsRef.current;
       const mergedStep1 = pickFresherTimestamped(apiSettings, currentContextSettings);
-      const effectiveSettings =
+      const fresherSettings =
         pickFresherTimestamped(mergedStep1, fsSettings) || apiSettings || currentContextSettings;
-      if (!effectiveSettings) {
+      if (!fresherSettings) {
         throw new Error('Payment settings are temporarily unavailable. Please retry.');
       }
+      const bestQrUrl =
+        (isSafeQrImageUrl(fresherSettings.upiQrUrl) ? fresherSettings.upiQrUrl : '') ||
+        (isSafeQrImageUrl(apiSettings?.upiQrUrl) ? apiSettings?.upiQrUrl : '') ||
+        (isSafeQrImageUrl(fsSettings?.upiQrUrl) ? fsSettings?.upiQrUrl : '') ||
+        (isSafeQrImageUrl(currentContextSettings?.upiQrUrl) ? currentContextSettings?.upiQrUrl : '') ||
+        '';
+      const effectiveSettings: PlatformSettings = {
+        ...fresherSettings,
+        upiQrUrl: bestQrUrl,
+      };
 
       setOrder(resolvedOrder);
       setPayment(resolvedPayment);
       setSettings(effectiveSettings);
+      setCustomQrFailed(false);
+      setQrGenerationError(null);
       if (resolvedPayment.utrNumber) {
         setUtrNumber((prev) => prev || resolvedPayment!.utrNumber || '');
       }
@@ -214,19 +250,31 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       }
 
       // Generate scannable UPI link & QR code using freshest configured UPI ID, amount, and Order ID
-      const upiId = (effectiveSettings.upiId || '').trim() || 'lovewish.pay@upi';
+      const configuredUpiId = (effectiveSettings.upiId || '').trim();
       const merchant =
         (effectiveSettings.upiMerchantName || '').trim() || effectiveSettings.brandName || 'LoveWish';
-      const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(
-        merchant
-      )}&am=${resolvedOrder.amount}&cu=INR&tn=${encodeURIComponent(resolvedOrder.orderCode)}`;
-      setUpiPaymentLink(upiUri);
-      const qr = await QRCode.toDataURL(upiUri, {
-        width: 300,
-        margin: 2,
-        color: { dark: '#1c1917', light: '#ffffff' },
-      });
-      setQrDataUrl(qr);
+      if (!configuredUpiId) {
+        setUpiPaymentLink('');
+        setQrDataUrl('');
+        setQrGenerationError('No UPI ID is currently configured. Please contact support to complete payment.');
+      } else {
+        const upiUri = `upi://pay?pa=${encodeURIComponent(configuredUpiId)}&pn=${encodeURIComponent(
+          merchant
+        )}&am=${resolvedOrder.amount}&cu=INR&tn=${encodeURIComponent(resolvedOrder.orderCode)}`;
+        setUpiPaymentLink(upiUri);
+        try {
+          const qr = await QRCode.toDataURL(upiUri, {
+            width: 320,
+            margin: 2,
+            color: { dark: '#1c1917', light: '#ffffff' },
+          });
+          setQrDataUrl(qr);
+          setQrGenerationError(null);
+        } catch {
+          setQrDataUrl('');
+          setQrGenerationError('Could not generate fallback UPI QR code. Please pay using the Direct UPI ID below.');
+        }
+      }
       if (isManualRefresh) {
         setRefreshFeedback('Payment status refreshed.');
         setTimeout(() => setRefreshFeedback(null), 3000);
@@ -290,7 +338,29 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       const canonicalOrderId = order?.id || orderId;
       let uploadedUrl = '';
 
-      // Primary server upload stores payment screenshots privately with Bearer/cookie or order token auth
+      // Primary durable storage: save compact compressed proof inside owner/admin-only
+      // Firestore subcollection (`payments/{paymentId}/proof/latest`) so it survives Render restarts.
+      if (
+        firebaseUser &&
+        payment?.id &&
+        order?.customerUid === firebaseUser.uid
+      ) {
+        try {
+          const proofRef = await savePaymentProofToFirestore(
+            payment.id,
+            firebaseUser.uid,
+            readDataUrl,
+            file.name
+          );
+          setScreenshotUrl(proofRef);
+          setScreenshotPreviewUrl(readDataUrl);
+          return;
+        } catch (fsProofErr) {
+          console.warn('Firestore payment proof primary upload fallback notice:', fsProofErr);
+        }
+      }
+
+      // Secondary fallback: private server upload gated by Bearer/cookie or order access token
       try {
         const res = await uploadMediaToServer(file, file.name, file.type, {
           orderId: canonicalOrderId,
@@ -307,23 +377,6 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       if (uploadedUrl) {
         setScreenshotUrl(uploadedUrl);
         setScreenshotPreviewUrl(readDataUrl || uploadedUrl);
-        return;
-      }
-
-      // Secondary fallback: Firestore proof subcollection (only succeeds when matching rule is deployed)
-      if (
-        firebaseUser?.emailVerified &&
-        payment?.id &&
-        order?.customerUid === firebaseUser.uid
-      ) {
-        const proofRef = await savePaymentProofToFirestore(
-          payment.id,
-          firebaseUser.uid,
-          readDataUrl,
-          file.name
-        );
-        setScreenshotUrl(proofRef);
-        setScreenshotPreviewUrl(readDataUrl);
         return;
       }
 
@@ -374,7 +427,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       };
 
       const canUpdatePendingInFirestore =
-        Boolean(firebaseUser?.emailVerified && firebaseUser.uid === order.customerUid) &&
+        Boolean(firebaseUser && firebaseUser.uid === order.customerUid) &&
         payment.status === 'pending';
 
       let savedToFirestore = false;
@@ -392,10 +445,12 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       let apiRes: { success: boolean; order: OrderRecord; payment: PaymentRecord } | null = null;
       let apiError: unknown = null;
       try {
+        const guestFbToken = await getFirebaseIdTokenAllowAnonymous();
         apiRes = await api.submitPaymentProof(order.id, {
           accessToken: accessToken || undefined,
           utrNumber: trimmedUtr || undefined,
           screenshotUrl: screenshotUrl || undefined,
+          firebaseIdToken: guestFbToken,
         });
       } catch (err) {
         apiError = err;
@@ -414,9 +469,9 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       setOrder(apiRes?.order || nextOrder);
       setPayment(apiRes?.payment || nextPayment);
       setSubmitMessage(
-        apiRes
-          ? 'Payment proof submitted (Status: Pending Verification). A Super Admin will manually verify your payment before activating your account.'
-          : 'Payment proof saved to your order record (Status: Pending Verification). A Super Admin will review it shortly.'
+        savedToFirestore
+          ? 'Payment proof saved to the cloud database (Status: Pending Verification). A Super Admin will manually verify your payment before activating your account.'
+          : 'Payment proof saved on the server (Status: Pending Verification). Cloud sync will finish once Anonymous Sign-In / rules are enabled.'
       );
     } catch (err: any) {
       setError(formatFriendlyAppError(err, 'Could not submit payment proof.'));
@@ -426,13 +481,14 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
   };
 
   const statusMeta = (status?: PaymentRecord['status']) => {
+    if (isPaidPaymentStatus(status)) {
+      return {
+        label: 'PAID & Activated',
+        color: 'text-emerald-800 bg-emerald-50 border-emerald-200',
+        icon: CheckCircle2,
+      };
+    }
     switch (status) {
-      case 'verified':
-        return {
-          label: 'Approved & Activated',
-          color: 'text-emerald-800 bg-emerald-50 border-emerald-200',
-          icon: CheckCircle2,
-        };
       case 'submitted':
         return {
           label: 'Pending Verification',
@@ -453,7 +509,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         };
       default:
         return {
-          label: 'Pending Payment',
+          label: formatPaymentStatusBadge(status),
           color: 'text-stone-800 bg-stone-100 border-stone-200',
           icon: Clock,
         };
@@ -576,30 +632,20 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
               </div>
             )}
 
-            {/* Verified Banner with Setup CTA */}
-            {payment.status === 'verified' && (
+            {/* PAID Banner with Studio / Login CTA (never exposes reusable setup tokens on payment pages) */}
+            {isPaidPaymentStatus(payment.status) && (
               <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h2 className="font-serif-romantic text-xl font-bold text-emerald-950">
-                    Payment Verified & Account Activated
+                    Payment PAID &amp; Package Activated
                   </h2>
                   <p className="text-sm text-emerald-800">
-                    {payment.setupToken
-                      ? 'Your payment has been approved by Super Admin. Set your password now to customize your surprise.'
-                      : 'Your account is active. Log into your customer dashboard to customize and share your surprise.'}
+                    {customerUser
+                      ? 'Your account is active. Open your customer dashboard to customize and share your surprise.'
+                      : 'Your payment has been approved by Super Admin. Open the password setup link shared by our team or sign in to access your studio.'}
                   </p>
                 </div>
-                {payment.setupToken ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      navigateTo(`/setup-password?token=${encodeURIComponent(payment.setupToken!)}`)
-                    }
-                    className="px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-sm font-semibold shrink-0 cursor-pointer"
-                  >
-                    Set Password & Open Studio
-                  </button>
-                ) : customerUser ? (
+                {customerUser ? (
                   <button
                     type="button"
                     onClick={() => navigateTo('/dashboard')}
@@ -642,26 +688,40 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                 {/* QR Box */}
                 <div className="flex flex-col items-center py-2">
                   <div className="p-3 sm:p-4 rounded-2xl border border-stone-200 bg-white shadow-xs max-w-full">
-                    {settings.upiQrUrl ? (
+                    {isSafeQrImageUrl(settings.upiQrUrl) && !customQrFailed ? (
                       <img
-                        loading="lazy"
+                        loading="eager"
                         decoding="async"
                         src={settings.upiQrUrl}
                         alt="LoveWish UPI QR Code"
+                        onError={() => setCustomQrFailed(true)}
                         className="w-48 h-48 sm:w-56 sm:h-56 max-w-full object-contain"
                       />
                     ) : qrDataUrl ? (
                       <img
-                        loading="lazy"
+                        loading="eager"
                         decoding="async"
                         src={qrDataUrl}
-                        alt="UPI Payment QR Code"
+                        alt={`UPI Payment QR Code for ₹${order.amount}`}
                         className="w-48 h-48 sm:w-56 sm:h-56 max-w-full object-contain"
                       />
                     ) : (
-                      <div className="w-48 h-48 sm:w-56 sm:h-56 bg-stone-100 animate-pulse rounded-xl" />
+                      <div className="w-48 h-48 sm:w-56 sm:h-56 bg-rose-50 border border-rose-200 rounded-xl flex flex-col items-center justify-center p-4 text-center gap-2">
+                        <XCircle className="w-7 h-7 text-rose-600" />
+                        <p className="text-xs font-semibold text-rose-900">
+                          QR Code Unavailable
+                        </p>
+                        <p className="text-[11px] text-rose-700 leading-snug">
+                          {qrGenerationError || 'Please use the Direct UPI ID below or contact support.'}
+                        </p>
+                      </div>
                     )}
                   </div>
+                  {customQrFailed && qrDataUrl && (
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-2.5 text-center">
+                      Showing auto-generated UPI QR for exactly ₹{order.amount} because the custom QR image could not be loaded.
+                    </p>
+                  )}
                   <p className="text-xs text-stone-500 mt-3 text-center">
                     Pay exactly <strong className="text-stone-900 tabular-nums">₹{order.amount}</strong> for Order{' '}
                     <strong className="text-stone-900 tabular-nums">{order.orderCode}</strong>
@@ -682,13 +742,14 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                         Direct UPI ID
                       </div>
                       <div className="font-mono text-sm font-semibold text-stone-900 break-all">
-                        {(settings.upiId || '').trim() || 'lovewish.pay@upi'}
+                        {(settings.upiId || '').trim() || 'Not configured'}
                       </div>
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleCopy((settings.upiId || '').trim() || 'lovewish.pay@upi', 'upi')}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg bg-white border border-stone-300 hover:bg-stone-100 text-xs font-semibold text-stone-800 cursor-pointer shrink-0"
+                      disabled={!(settings.upiId || '').trim()}
+                      onClick={() => handleCopy((settings.upiId || '').trim(), 'upi')}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg bg-white border border-stone-300 hover:bg-stone-100 disabled:opacity-50 text-xs font-semibold text-stone-800 cursor-pointer shrink-0"
                     >
                       {copiedUpi ? (
                         <>
@@ -772,7 +833,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                       value={utrNumber}
                       onChange={(e) => setUtrNumber(e.target.value)}
                       placeholder="e.g. 423819204512"
-                      disabled={payment.status === 'verified'}
+                      disabled={isPaidPaymentStatus(payment.status)}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm font-mono focus:ring-2 focus:ring-rose-500 focus:outline-none disabled:bg-stone-100"
                     />
                   </div>
@@ -793,7 +854,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                       <input
                         type="file"
                         accept="image/*"
-                        disabled={uploadingProof || payment.status === 'verified'}
+                        disabled={uploadingProof || isPaidPaymentStatus(payment.status)}
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           e.currentTarget.value = '';
@@ -840,7 +901,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                     </div>
                   )}
 
-                  {payment.status !== 'verified' && (
+                  {!isPaidPaymentStatus(payment.status) && (
                     <button
                       type="submit"
                       disabled={submittingProof || uploadingProof}

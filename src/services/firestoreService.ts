@@ -43,6 +43,12 @@ import {
   SurpriseProject,
   UserProfile,
 } from '../types';
+import {
+  isSafeQrImageUrl,
+  isValidQrDataUrl,
+  LEGACY_FIRESTORE_QR_URL_MAX_LENGTH,
+  toFirestoreCompatPaymentStatus,
+} from '../utils/paymentStatus';
 import { compressBase64Image } from '../utils/imageCompressor';
 import {
   buildMinimalLockedTeaserConfig,
@@ -126,22 +132,74 @@ function stripBlobUrlsDeep(value: unknown): unknown {
   return value;
 }
 
+export function estimateConfigPayloadBytes(config: unknown): number {
+  try {
+    return new Blob([JSON.stringify(config || {})]).size;
+  } catch {
+    return JSON.stringify(config || {}).length;
+  }
+}
+
+export function getMediaDurabilityWarnings(config?: SurpriseConfig | null): string[] {
+  if (!config) return [];
+  const warnings: string[] = [];
+  const isServerPath = (val?: string) => typeof val === 'string' && val.startsWith('/api/media/');
+  const storageEnabled = import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true';
+
+  if (!storageEnabled) {
+    const serverRefs: string[] = [];
+    if (isServerPath(config.musicAudioUrl)) serverRefs.push('background audio');
+    if (isServerPath(config.introMusicAudioUrl)) serverRefs.push('intro music');
+    if (isServerPath(config.celebrationVideoUrl)) serverRefs.push('celebration video');
+    if (isServerPath(config.surpriseBoxMediaUrl)) serverRefs.push('surprise box media');
+    if (isServerPath(config.experience?.voiceNoteUrl)) serverRefs.push('voice note');
+    if (
+      (Array.isArray(config.polaroids) && config.polaroids.some((p) => isServerPath(p.url))) ||
+      (Array.isArray(config.experience?.storyPages) && config.experience.storyPages.some((p) => isServerPath(p.imageUrl))) ||
+      (Array.isArray(config.experience?.places) && config.experience.places.some((p) => isServerPath(p.imageUrl))) ||
+      (Array.isArray(config.experience?.dreams) && config.experience.dreams.some((p) => isServerPath(p.imageUrl))) ||
+      (Array.isArray(config.experience?.journeyTimeline) && config.experience.journeyTimeline.some((p) => isServerPath(p.imageUrl))) ||
+      (Array.isArray(config.experience?.photoBoothStrips) && config.experience.photoBoothStrips.some((p) => isServerPath(p.url)))
+    ) {
+      serverRefs.push('legacy server-hosted photo(s)');
+    }
+    if (serverRefs.length > 0) {
+      warnings.push(
+        `Some media uses temporary server storage (${serverRefs.join(', ')}) which may clear on server restarts. Re-upload images to store them in the cloud database, or use external HTTPS links (YouTube/Drive) for large audio/video.`
+      );
+    }
+  }
+
+  const sizeBytes = estimateConfigPayloadBytes(config);
+  if (sizeBytes > 780_000) {
+    warnings.push(
+      `This surprise is ${Math.round(sizeBytes / 1024)} KB (near the 1 MB cloud document limit). Remove extra large photos or use external links for audio/video if cloud sync fails.`
+    );
+  }
+  return warnings;
+}
+
 function fitConfigUnderFirestoreLimit(config: SurpriseConfig): SurpriseConfig {
   const cloned = stripBlobUrlsDeep(JSON.parse(JSON.stringify(config || {}))) as Record<string, any>;
   if (JSON.stringify(cloned).length <= 860000) {
     return cloned as unknown as SurpriseConfig;
   }
-  // Drop redundant/heavy history or inline non-image media strings so Firestore 1 MiB write never fails silently
+  // Drop redundant/heavy history or oversized inline non-image media strings so Firestore 1 MiB write never fails silently
   delete cloned.mediaLibrary;
   if (Array.isArray(cloned.savedWishesHistory) && cloned.savedWishesHistory.length > 5) {
     cloned.savedWishesHistory = cloned.savedWishesHistory.slice(0, 5);
   }
   for (const key of ['introMusicAudioUrl', 'musicAudioUrl', 'celebrationVideoUrl', 'surpriseBoxMediaUrl']) {
-    if (typeof cloned[key] === 'string' && cloned[key].startsWith('data:') && cloned[key].length > 150000) {
+    if (typeof cloned[key] === 'string' && cloned[key].startsWith('data:') && !cloned[key].startsWith('data:image/') && cloned[key].length > 260000) {
       cloned[key] = '';
     }
   }
-  if (cloned.experience && typeof cloned.experience.voiceNoteUrl === 'string' && cloned.experience.voiceNoteUrl.startsWith('data:') && cloned.experience.voiceNoteUrl.length > 150000) {
+  if (
+    cloned.experience &&
+    typeof cloned.experience.voiceNoteUrl === 'string' &&
+    cloned.experience.voiceNoteUrl.startsWith('data:') &&
+    cloned.experience.voiceNoteUrl.length > 260000
+  ) {
     cloned.experience.voiceNoteUrl = '';
   }
   return cloned as unknown as SurpriseConfig;
@@ -304,32 +362,59 @@ async function uploadBase64MediaIfNeeded(
   return dataUrl;
 }
 
+async function compressCompactImageForFirestore(
+  dataUrl: string,
+  maxDim = 640,
+  quality = 0.68,
+  maxChars = 90_000
+): Promise<string> {
+  let result = await compressBase64Image(dataUrl, maxDim, quality);
+  if (result.length > maxChars) {
+    result = await compressBase64Image(result, Math.max(360, Math.round(maxDim * 0.72)), 0.56);
+  }
+  if (result.length > maxChars) {
+    result = await compressBase64Image(result, 320, 0.48);
+  }
+  return result;
+}
+
+const MAX_INLINE_AUDIO_DATA_URL_CHARS = 280_000;
+
 export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promise<BirthdayConfig> {
   const sanitized = stripBlobUrlsDeep(JSON.parse(JSON.stringify(config))) as BirthdayConfig;
+  const storageEnabled = import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true';
   const tasks: Promise<void>[] = [];
 
   if (sanitized.introMusicAudioUrl?.startsWith('data:')) {
-    tasks.push(
-      uploadBase64MediaIfNeeded(
-        sanitized.introMusicAudioUrl,
-        sanitized.introMusicAudioName || 'intro_music.mp3',
-        'audio/mpeg'
-      ).then((res) => {
-        if (res) sanitized.introMusicAudioUrl = res;
-      })
-    );
+    if (!storageEnabled && sanitized.introMusicAudioUrl.length <= MAX_INLINE_AUDIO_DATA_URL_CHARS) {
+      // Keep small intro audio clips inline inside Firestore so they survive Render restarts.
+    } else {
+      tasks.push(
+        uploadBase64MediaIfNeeded(
+          sanitized.introMusicAudioUrl,
+          sanitized.introMusicAudioName || 'intro_music.mp3',
+          'audio/mpeg'
+        ).then((res) => {
+          if (res) sanitized.introMusicAudioUrl = res;
+        })
+      );
+    }
   }
 
   if (sanitized.musicAudioUrl?.startsWith('data:')) {
-    tasks.push(
-      uploadBase64MediaIfNeeded(
-        sanitized.musicAudioUrl,
-        sanitized.musicAudioName || 'background_music.mp3',
-        'audio/mpeg'
-      ).then((res) => {
-        if (res) sanitized.musicAudioUrl = res;
-      })
-    );
+    if (!storageEnabled && sanitized.musicAudioUrl.length <= MAX_INLINE_AUDIO_DATA_URL_CHARS) {
+      // Keep small background audio clips inline inside Firestore so they survive Render restarts.
+    } else {
+      tasks.push(
+        uploadBase64MediaIfNeeded(
+          sanitized.musicAudioUrl,
+          sanitized.musicAudioName || 'background_music.mp3',
+          'audio/mpeg'
+        ).then((res) => {
+          if (res) sanitized.musicAudioUrl = res;
+        })
+      );
+    }
   }
 
   if (sanitized.celebrationVideoUrl?.startsWith('data:')) {
@@ -345,41 +430,68 @@ export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promi
   }
 
   if (sanitized.surpriseBoxMediaUrl?.startsWith('data:')) {
-    tasks.push(
-      uploadBase64MediaIfNeeded(
-        sanitized.surpriseBoxMediaUrl,
-        sanitized.surpriseBoxMediaName || 'surprise_media',
-        sanitized.surpriseBoxMediaType === 'video' ? 'video/mp4' : 'image/jpeg'
-      ).then((res) => {
-        if (res) sanitized.surpriseBoxMediaUrl = res;
-      })
-    );
+    if (sanitized.surpriseBoxMediaUrl.startsWith('data:image')) {
+      tasks.push(
+        compressCompactImageForFirestore(sanitized.surpriseBoxMediaUrl, 640, 0.7, 90_000).then(async (compressed) => {
+          if (storageEnabled) {
+            const uploaded = await uploadBase64MediaIfNeeded(
+              compressed,
+              sanitized.surpriseBoxMediaName || 'surprise_media.jpg',
+              'image/jpeg'
+            );
+            sanitized.surpriseBoxMediaUrl = uploaded || compressed;
+          } else {
+            sanitized.surpriseBoxMediaUrl = compressed;
+          }
+        })
+      );
+    } else {
+      tasks.push(
+        uploadBase64MediaIfNeeded(
+          sanitized.surpriseBoxMediaUrl,
+          sanitized.surpriseBoxMediaName || 'surprise_media',
+          sanitized.surpriseBoxMediaType === 'video' ? 'video/mp4' : 'image/jpeg'
+        ).then((res) => {
+          if (res) sanitized.surpriseBoxMediaUrl = res;
+        })
+      );
+    }
   }
 
   if (sanitized.experience?.voiceNoteUrl?.startsWith('data:')) {
-    tasks.push(
-      uploadBase64MediaIfNeeded(
-        sanitized.experience.voiceNoteUrl,
-        sanitized.experience.voiceNoteName || 'voice_note.webm',
-        'audio/webm'
-      ).then((res) => {
-        if (res && sanitized.experience) sanitized.experience.voiceNoteUrl = res;
-      })
-    );
+    if (!storageEnabled && sanitized.experience.voiceNoteUrl.length <= MAX_INLINE_AUDIO_DATA_URL_CHARS) {
+      // Keep short voice notes inline in Firestore so they survive Render restarts.
+    } else {
+      tasks.push(
+        uploadBase64MediaIfNeeded(
+          sanitized.experience.voiceNoteUrl,
+          sanitized.experience.voiceNoteName || 'voice_note.webm',
+          'audio/webm'
+        ).then((res) => {
+          if (res && sanitized.experience) sanitized.experience.voiceNoteUrl = res;
+        })
+      );
+    }
   }
+
+  const processImageForCloud = async (dataUrl: string, fileName: string, maxDim = 600, maxChars = 85_000) => {
+    const compressed = await compressCompactImageForFirestore(dataUrl, maxDim, 0.68, maxChars);
+    if (!storageEnabled) {
+      // On Spark free tier, keep compact compressed raster images inside Firestore docs
+      // instead of converting them into ephemeral Render /api/media/ disk URLs.
+      return compressed;
+    }
+    const uploaded = await uploadBase64MediaIfNeeded(compressed, fileName, 'image/jpeg');
+    return uploaded || compressed;
+  };
 
   if (Array.isArray(sanitized.polaroids)) {
     tasks.push(
       Promise.all(
         sanitized.polaroids.map(async (polaroid) => {
           if (polaroid.url && polaroid.url.startsWith('data:image')) {
-            const compressed = await compressBase64Image(polaroid.url, 600, 0.72);
-            const uploaded = await uploadBase64MediaIfNeeded(
-              compressed,
-              `polaroid_${polaroid.id}.jpg`,
-              'image/jpeg'
-            );
-            return { ...polaroid, url: uploaded || compressed };
+            const url = await processImageForCloud(polaroid.url, `polaroid_${polaroid.id}.jpg`, 600, 85_000);
+            return { ...polaroid, url };
           }
           return polaroid;
         })
@@ -391,10 +503,9 @@ export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promi
 
   if (sanitized.experience?.songArtworkUrl?.startsWith('data:image')) {
     tasks.push(
-      compressBase64Image(sanitized.experience.songArtworkUrl, 500, 0.78).then(async (compressed) => {
-        const uploaded = await uploadBase64MediaIfNeeded(compressed, 'song_artwork.jpg', 'image/jpeg');
+      processImageForCloud(sanitized.experience.songArtworkUrl, 'song_artwork.jpg', 420, 55_000).then((url) => {
         if (sanitized.experience) {
-          sanitized.experience.songArtworkUrl = uploaded || compressed;
+          sanitized.experience.songArtworkUrl = url;
         }
       })
     );
@@ -405,13 +516,8 @@ export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promi
       Promise.all(
         sanitized.experience.storyPages.map(async (page) => {
           if (page.imageUrl && page.imageUrl.startsWith('data:image')) {
-            const compressed = await compressBase64Image(page.imageUrl, 600, 0.74);
-            const uploaded = await uploadBase64MediaIfNeeded(
-              compressed,
-              `story_${page.id}.jpg`,
-              'image/jpeg'
-            );
-            return { ...page, imageUrl: uploaded || compressed };
+            const imageUrl = await processImageForCloud(page.imageUrl, `story_${page.id}.jpg`, 560, 75_000);
+            return { ...page, imageUrl };
           }
           return page;
         })
@@ -426,13 +532,8 @@ export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promi
       Promise.all(
         sanitized.experience.places.map(async (place) => {
           if (place.imageUrl && place.imageUrl.startsWith('data:image')) {
-            const compressed = await compressBase64Image(place.imageUrl, 600, 0.74);
-            const uploaded = await uploadBase64MediaIfNeeded(
-              compressed,
-              `place_${place.id}.jpg`,
-              'image/jpeg'
-            );
-            return { ...place, imageUrl: uploaded || compressed };
+            const imageUrl = await processImageForCloud(place.imageUrl, `place_${place.id}.jpg`, 560, 75_000);
+            return { ...place, imageUrl };
           }
           return place;
         })
@@ -447,13 +548,8 @@ export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promi
       Promise.all(
         sanitized.experience.dreams.map(async (dream) => {
           if (dream.imageUrl && dream.imageUrl.startsWith('data:image')) {
-            const compressed = await compressBase64Image(dream.imageUrl, 600, 0.74);
-            const uploaded = await uploadBase64MediaIfNeeded(
-              compressed,
-              `dream_${dream.id}.jpg`,
-              'image/jpeg'
-            );
-            return { ...dream, imageUrl: uploaded || compressed };
+            const imageUrl = await processImageForCloud(dream.imageUrl, `dream_${dream.id}.jpg`, 560, 75_000);
+            return { ...dream, imageUrl };
           }
           return dream;
         })
@@ -468,13 +564,8 @@ export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promi
       Promise.all(
         sanitized.experience.photoBoothStrips.map(async (strip) => {
           if (strip.url && strip.url.startsWith('data:image')) {
-            const compressed = await compressBase64Image(strip.url, 800, 0.82);
-            const uploaded = await uploadBase64MediaIfNeeded(
-              compressed,
-              `photobooth_${strip.id}.jpg`,
-              'image/jpeg'
-            );
-            return { ...strip, url: uploaded || compressed };
+            const url = await processImageForCloud(strip.url, `photobooth_${strip.id}.jpg`, 640, 85_000);
+            return { ...strip, url };
           }
           return strip;
         })
@@ -489,13 +580,8 @@ export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promi
       Promise.all(
         sanitized.experience.journeyTimeline.map(async (item) => {
           if (item.imageUrl && item.imageUrl.startsWith('data:image')) {
-            const compressed = await compressBase64Image(item.imageUrl, 600, 0.74);
-            const uploaded = await uploadBase64MediaIfNeeded(
-              compressed,
-              `timeline_${item.id}.jpg`,
-              'image/jpeg'
-            );
-            return { ...item, imageUrl: uploaded || compressed };
+            const imageUrl = await processImageForCloud(item.imageUrl, `timeline_${item.id}.jpg`, 560, 75_000);
+            return { ...item, imageUrl };
           }
           return item;
         })
@@ -680,18 +766,31 @@ export async function deletePackageFromFirestore(packageId: string): Promise<voi
   }
 }
 
-export async function savePlatformSettingsToFirestore(settings: PlatformSettings): Promise<void> {
+export interface PlatformSettingsCloudSyncResult {
+  synced: boolean;
+  qrCloudPersisted: boolean;
+  qrReason?: 'invalid' | 'rules_limit' | 'unauthenticated';
+}
+
+export async function savePlatformSettingsToFirestore(
+  settings: PlatformSettings
+): Promise<PlatformSettingsCloudSyncResult> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) return;
+  if (!db || !auth?.currentUser?.emailVerified) {
+    return { synced: false, qrCloudPersisted: false, qrReason: 'unauthenticated' };
+  }
   const path = 'platformSettings/public';
   const rawQr = String(settings.upiQrUrl || '').trim();
-  const safeQrUrl = rawQr.length <= 2000 ? rawQr : '';
-  const payload: Record<string, unknown> = {
+  const hasQr = Boolean(rawQr);
+  const qrValid = !hasQr || isSafeQrImageUrl(rawQr);
+  const safeQrUrl = qrValid ? rawQr : '';
+  const isInlineDurableQr = hasQr && qrValid && isValidQrDataUrl(rawQr) && rawQr.length > LEGACY_FIRESTORE_QR_URL_MAX_LENGTH;
+
+  const basePayload: Record<string, unknown> = {
     brandName: String(settings.brandName || 'LoveWish').slice(0, 100),
     tagline: String(settings.tagline || '').slice(0, 200),
     upiId: String(settings.upiId || 'lovewish.pay@upi').slice(0, 120),
     upiMerchantName: String(settings.upiMerchantName || '').slice(0, 120),
-    upiQrUrl: safeQrUrl,
     paymentInstructions: String(settings.paymentInstructions || '').slice(0, 2000),
     supportEmail: String(settings.supportEmail || '').slice(0, 150),
     supportPhone: String(settings.supportPhone || '').slice(0, 40),
@@ -704,9 +803,30 @@ export async function savePlatformSettingsToFirestore(settings: PlatformSettings
     enableNewExperienceEngine: settings.enableNewExperienceEngine !== false,
     updatedAt: serverTimestamp(),
   };
+
   try {
-    await setDoc(doc(db, 'platformSettings', 'public'), payload, { merge: true });
-  } catch (error) {
+    // Only include upiQrUrl when it is empty (explicit clear) or passed strict validation
+    const fullPayload: Record<string, unknown> = qrValid
+      ? { ...basePayload, upiQrUrl: safeQrUrl }
+      : { ...basePayload };
+    await setDoc(doc(db, 'platformSettings', 'public'), fullPayload, { merge: true });
+    return {
+      synced: true,
+      qrCloudPersisted: qrValid,
+      ...(qrValid ? {} : { qrReason: 'invalid' }),
+    };
+  } catch (error: any) {
+    const code = String(error?.code || '').toLowerCase();
+    // If live deployed Firestore rules still cap upiQrUrl at 2000 chars, keep non-QR settings
+    // synced WITHOUT blanking any previously valid QR stored in Firestore.
+    if (isInlineDurableQr && (code.includes('permission-denied') || String(error?.message || '').toLowerCase().includes('permission'))) {
+      try {
+        await setDoc(doc(db, 'platformSettings', 'public'), basePayload, { merge: true });
+        return { synced: true, qrCloudPersisted: false, qrReason: 'rules_limit' };
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.WRITE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -715,16 +835,24 @@ export async function savePlatformSettingsToFirestore(settings: PlatformSettings
 // USERS, ORDERS, PAYMENTS & REALTIME SUBSCRIPTIONS
 // ============================================================================
 
-export async function saveUserProfileToFirestore(profile: UserProfile): Promise<void> {
+export async function saveUserProfileToFirestore(
+  profile: UserProfile,
+  options?: { allowAnonymousCreate?: boolean }
+): Promise<void> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) return;
+  const currentUser = auth?.currentUser;
+  if (!db || !currentUser) return;
+  const canWrite = Boolean(
+    currentUser.emailVerified || (options?.allowAnonymousCreate && currentUser.isAnonymous && currentUser.uid === profile.uid)
+  );
+  if (!canWrite) return;
   const path = `users/${profile.uid}`;
   const docRef = doc(db, 'users', profile.uid);
   const adminMode = isFirebaseVerifiedAdmin();
 
   try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
+    const existing = currentUser.isAnonymous ? null : await getDoc(docRef);
+    if (existing?.exists()) {
       if (adminMode) {
         await updateDoc(docRef, {
           email: String(profile.email || '').slice(0, 200),
@@ -733,14 +861,14 @@ export async function saveUserProfileToFirestore(profile: UserProfile): Promise<
           status: profile.status,
           updatedAt: serverTimestamp(),
         });
-      } else if (auth.currentUser.uid === profile.uid) {
+      } else if (currentUser.uid === profile.uid) {
         await updateDoc(docRef, {
           fullName: String(profile.fullName || 'Customer').slice(0, 120),
           mobile: String(profile.mobile || '').slice(0, 30),
           updatedAt: serverTimestamp(),
         });
       }
-    } else if (adminMode || auth.currentUser.uid === profile.uid) {
+    } else if (adminMode || currentUser.uid === profile.uid) {
       await setDoc(docRef, {
         uid: profile.uid,
         email: String(profile.email || '').slice(0, 200),
@@ -753,32 +881,51 @@ export async function saveUserProfileToFirestore(profile: UserProfile): Promise<
       });
     }
   } catch (error) {
+    // Ignore already-exists errors on anonymous create retry
+    if (currentUser.isAnonymous && String((error as any)?.code || '').includes('permission-denied')) {
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function syncOrderToFirestore(order: OrderRecord): Promise<void> {
+export async function syncOrderToFirestore(
+  order: OrderRecord,
+  options?: { allowAnonymousOwner?: boolean; orderAccessTokenHash?: string }
+): Promise<void> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) return;
+  const currentUser = auth?.currentUser;
+  if (!db || !currentUser) return;
+  const isAnonAllowed = Boolean(
+    options?.allowAnonymousOwner && currentUser.isAnonymous && currentUser.uid === order.customerUid
+  );
+  if (!currentUser.emailVerified && !isAnonAllowed) return;
   const path = `orders/${order.id}`;
   const docRef = doc(db, 'orders', order.id);
   const adminMode = isFirebaseVerifiedAdmin();
+  const safeTokenHash =
+    options?.orderAccessTokenHash && /^[a-f0-9]{64}$/.test(options.orderAccessTokenHash)
+      ? options.orderAccessTokenHash
+      : order.orderAccessTokenHash && /^[a-f0-9]{64}$/.test(order.orderAccessTokenHash)
+      ? order.orderAccessTokenHash
+      : undefined;
 
   try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
+    const existing = await getDoc(docRef).catch(() => null);
+    if (existing?.exists()) {
       if (adminMode) {
         await updateDoc(
           docRef,
           stripUndefined({
             status: order.status,
-            paymentStatus: order.paymentStatus,
+            paymentStatus: toFirestoreCompatPaymentStatus(order.paymentStatus),
             projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
+            linkedFromUid: order.linkedFromUid ? String(order.linkedFromUid).slice(0, 128) : undefined,
             updatedAt: serverTimestamp(),
           })
         );
       } else if (
-        auth.currentUser.uid === order.customerUid &&
+        currentUser.uid === order.customerUid &&
         existing.data()?.status === 'pending_payment' &&
         order.status === 'payment_submitted'
       ) {
@@ -788,7 +935,7 @@ export async function syncOrderToFirestore(order: OrderRecord): Promise<void> {
           updatedAt: serverTimestamp(),
         });
       }
-    } else if (adminMode || auth.currentUser.uid === order.customerUid) {
+    } else if (adminMode || currentUser.uid === order.customerUid) {
       await setDoc(
         docRef,
         stripUndefined({
@@ -809,8 +956,14 @@ export async function syncOrderToFirestore(order: OrderRecord): Promise<void> {
           amount: Number(order.amount || 0),
           currency: String(order.currency || 'INR').slice(0, 10),
           status: adminMode ? order.status : 'pending_payment',
-          paymentStatus: adminMode ? order.paymentStatus : 'pending',
+          paymentStatus: adminMode ? toFirestoreCompatPaymentStatus(order.paymentStatus) : 'pending',
           projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
+          isGuestOrder: order.isGuestOrder || currentUser.isAnonymous ? true : undefined,
+          orderAccessTokenHash: safeTokenHash,
+          orderAccessTokenExpiresAt: order.orderAccessTokenExpiresAt
+            ? String(order.orderAccessTokenExpiresAt).slice(0, 60)
+            : undefined,
+          linkedFromUid: order.linkedFromUid ? String(order.linkedFromUid).slice(0, 128) : undefined,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
@@ -821,22 +974,30 @@ export async function syncOrderToFirestore(order: OrderRecord): Promise<void> {
   }
 }
 
-export async function savePaymentToFirestore(payment: PaymentRecord): Promise<void> {
+export async function savePaymentToFirestore(
+  payment: PaymentRecord,
+  options?: { allowAnonymousOwner?: boolean }
+): Promise<void> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) return;
+  const currentUser = auth?.currentUser;
+  if (!db || !currentUser) return;
+  const isAnonAllowed = Boolean(
+    options?.allowAnonymousOwner && currentUser.isAnonymous && currentUser.uid === payment.customerUid
+  );
+  if (!currentUser.emailVerified && !isAnonAllowed) return;
   const path = `payments/${payment.id}`;
   const docRef = doc(db, 'payments', payment.id);
   const adminMode = isFirebaseVerifiedAdmin();
 
   try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
+    const existing = await getDoc(docRef).catch(() => null);
+    if (existing?.exists()) {
       if (adminMode) {
         const updatePayload: Record<string, unknown> = {
           upiId: String(payment.upiId || '').slice(0, 120),
           utrNumber: String(payment.utrNumber || '').slice(0, 100),
           screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
-          status: payment.status,
+          status: toFirestoreCompatPaymentStatus(payment.status),
           adminNote: String(payment.adminNote || '').slice(0, 500),
           updatedAt: serverTimestamp(),
         };
@@ -846,7 +1007,7 @@ export async function savePaymentToFirestore(payment: PaymentRecord): Promise<vo
         }
         await updateDoc(docRef, updatePayload);
       } else if (
-        auth.currentUser.uid === payment.customerUid &&
+        currentUser.uid === payment.customerUid &&
         existing.data()?.status === 'pending' &&
         payment.status === 'submitted'
       ) {
@@ -859,7 +1020,7 @@ export async function savePaymentToFirestore(payment: PaymentRecord): Promise<vo
       }
     } else if (
       adminMode ||
-      (auth.currentUser.uid === payment.customerUid &&
+      (currentUser.uid === payment.customerUid &&
         (payment.status === 'pending' || payment.status === 'submitted'))
     ) {
       const createPayload: Record<string, unknown> = {
@@ -874,7 +1035,11 @@ export async function savePaymentToFirestore(payment: PaymentRecord): Promise<vo
         upiId: String(payment.upiId || '').slice(0, 120),
         utrNumber: String(payment.utrNumber || '').slice(0, 100),
         screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
-        status: adminMode ? payment.status : payment.status === 'submitted' ? 'submitted' : 'pending',
+        status: adminMode
+          ? toFirestoreCompatPaymentStatus(payment.status)
+          : payment.status === 'submitted'
+          ? 'submitted'
+          : 'pending',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
@@ -915,8 +1080,9 @@ export async function savePaymentProofToFirestore(
   fileName: string
 ): Promise<string> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) {
-    throw new Error('Please sign in with your verified Google account to save payment proof.');
+  const currentUser = auth?.currentUser;
+  if (!db || !currentUser || currentUser.uid !== customerUid) {
+    throw new Error('Please sign in with the order session account to save payment proof to cloud storage.');
   }
   const safeDataUrl = await compressBase64Image(dataUrl, 720, 0.62);
   if (!safeDataUrl.startsWith('data:image/') || safeDataUrl.length > 350_000) {
@@ -943,7 +1109,7 @@ export async function savePaymentProofToFirestore(
 
 export async function fetchPaymentProofFromFirestore(paymentId: string): Promise<string | null> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) return null;
+  if (!db || !auth?.currentUser) return null;
   const docPath = `payments/${paymentId}/proof/latest`;
   try {
     const snap = await getDoc(doc(db, 'payments', paymentId, 'proof', 'latest'));
@@ -958,39 +1124,59 @@ export async function fetchPaymentProofFromFirestore(paymentId: string): Promise
 }
 
 /**
- * Persists a newly created customer order and initial pending payment record directly in Firestore.
- * Writes user/order before payment so current deployed rules' exists()/get() checks succeed cleanly.
+ * Persists a newly created customer order (verified Google OR anonymous guest) and initial pending
+ * payment record directly in Firestore. Writes user/order before payment so rules' exists()/get() pass.
  */
 export async function createOrderAndPaymentInFirestore(
   userProfile: UserProfile,
   order: OrderRecord,
-  payment: PaymentRecord
+  payment: PaymentRecord,
+  options?: { allowAnonymousOwner?: boolean; orderAccessTokenHash?: string }
 ): Promise<void> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) {
-    throw new Error('Verified Google Sign-In is required to persist your order.');
+  const currentUser = auth?.currentUser;
+  const isAnonAllowed = Boolean(options?.allowAnonymousOwner && currentUser?.isAnonymous);
+  if (!db || !currentUser || (!currentUser.emailVerified && !isAnonAllowed)) {
+    throw new Error('Firebase session is required to persist your order to the cloud database.');
   }
-  if (auth.currentUser.uid !== order.customerUid || auth.currentUser.uid !== payment.customerUid) {
+  if (currentUser.uid !== order.customerUid || currentUser.uid !== payment.customerUid) {
     throw new Error('Order ownership mismatch. Please sign in again.');
   }
 
-  await saveUserProfileToFirestore(userProfile);
-  await syncOrderToFirestore(order);
-  await savePaymentToFirestore(payment);
+  await saveUserProfileToFirestore(userProfile, { allowAnonymousCreate: isAnonAllowed });
+  await syncOrderToFirestore(order, {
+    allowAnonymousOwner: isAnonAllowed,
+    orderAccessTokenHash: options?.orderAccessTokenHash,
+  });
+  await savePaymentToFirestore(payment, { allowAnonymousOwner: isAnonAllowed });
+}
+
+export async function createGuestOrderAndPaymentInFirestore(
+  userProfile: UserProfile,
+  order: OrderRecord,
+  payment: PaymentRecord,
+  orderAccessTokenHash?: string
+): Promise<void> {
+  return createOrderAndPaymentInFirestore(userProfile, order, payment, {
+    allowAnonymousOwner: true,
+    orderAccessTokenHash,
+  });
 }
 
 /**
  * Atomically submits UPI payment proof (UTR / proof marker) updating both payment and order docs.
+ * Supports both verified Google customers and anonymous guest checkout owners on pending orders.
  */
 export async function submitCustomerPaymentProofInFirestore(
   order: OrderRecord,
   payment: PaymentRecord
 ): Promise<void> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) {
-    throw new Error('Verified Google Sign-In is required to submit payment proof.');
+  const currentUser = auth?.currentUser;
+  if (!db || !currentUser) {
+    throw new Error('An active order session is required to submit payment proof.');
   }
-  if (auth.currentUser.uid !== order.customerUid || auth.currentUser.uid !== payment.customerUid) {
+  if (currentUser.uid !== order.customerUid || currentUser.uid !== payment.customerUid) {
     throw new Error('Not authorized to submit proof for this order.');
   }
 
@@ -1002,11 +1188,14 @@ export async function submitCustomerPaymentProofInFirestore(
   try {
     const [orderSnap, paySnap] = await Promise.all([getDoc(orderRef), getDoc(payRef)]);
     if (!orderSnap.exists()) {
-      await syncOrderToFirestore({
-        ...order,
-        status: 'pending_payment',
-        paymentStatus: 'pending',
-      });
+      await syncOrderToFirestore(
+        {
+          ...order,
+          status: 'pending_payment',
+          paymentStatus: 'pending',
+        },
+        { allowAnonymousOwner: currentUser.isAnonymous }
+      );
     }
     const batch = writeBatch(db);
     if (paySnap.exists()) {
@@ -1122,11 +1311,14 @@ export async function reviewPaymentAtomicInFirestore(params: {
 
   const [paySnap, orderSnap] = await Promise.all([getDoc(payRef), getDoc(orderRef)]);
 
+  const compatPayStatus = toFirestoreCompatPaymentStatus(payment.status);
+  const compatOrderPayStatus = toFirestoreCompatPaymentStatus(order.paymentStatus);
+
   const payUpdate: Record<string, unknown> = {
     upiId: String(payment.upiId || '').slice(0, 120),
     utrNumber: String(payment.utrNumber || '').slice(0, 100),
     screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
-    status: payment.status,
+    status: compatPayStatus,
     adminNote: String(payment.adminNote || '').slice(0, 500),
     verifiedBy: String(payment.verifiedBy || auth.currentUser.uid).slice(0, 128),
     updatedAt: serverTimestamp(),
@@ -1159,7 +1351,7 @@ export async function reviewPaymentAtomicInFirestore(params: {
       orderRef,
       stripUndefined({
         status: order.status,
-        paymentStatus: order.paymentStatus,
+        paymentStatus: compatOrderPayStatus,
         projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
         updatedAt: serverTimestamp(),
       })
@@ -1185,7 +1377,7 @@ export async function reviewPaymentAtomicInFirestore(params: {
         amount: Number(order.amount || 0),
         currency: String(order.currency || 'INR').slice(0, 10),
         status: order.status,
-        paymentStatus: order.paymentStatus,
+        paymentStatus: compatOrderPayStatus,
         projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1302,6 +1494,48 @@ export async function fetchCustomerOrdersFromFirestore(uid: string): Promise<Ord
     return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as OrderRecord));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function fetchCustomerPaymentsFromFirestore(uid: string): Promise<PaymentRecord[]> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return [];
+  const colPath = 'payments';
+  try {
+    const q = query(collection(db, colPath), where('customerUid', '==', uid), limit(50));
+    const snaps = await getDocsFresh(q);
+    return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as PaymentRecord));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function fetchCustomerProjectsFromFirestore(uid: string): Promise<SurpriseProject[]> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return [];
+  const colPath = 'surpriseProjects';
+  try {
+    const q = query(collection(db, colPath), where('ownerUid', '==', uid), limit(50));
+    const snaps = await getDocsFresh(q);
+    return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as SurpriseProject));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function fetchCustomerProjectByIdFromFirestore(
+  projectId: string
+): Promise<SurpriseProject | null> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return null;
+  const docPath = `surpriseProjects/${projectId}`;
+  try {
+    const snap = await getDocFresh(doc(db, 'surpriseProjects', projectId));
+    if (!snap.exists()) return null;
+    return normalizeFirestoreRecord(snap.data() as SurpriseProject);
+  } catch (error) {
+    if (isTransientFirestoreError(error)) return null;
+    handleFirestoreError(error, OperationType.GET, docPath);
   }
 }
 
@@ -1468,13 +1702,18 @@ export async function syncProjectToFirestore(
   project: SurpriseProject,
   options?: { previousShareId?: string; siteLockPassphrase?: string; clearSiteLock?: boolean }
 ): Promise<{
+  synced: boolean;
+  reason?: 'unauthenticated' | 'unverified';
   encryptedUpdated: boolean;
   needsPassphraseForUpdate?: boolean;
   skippedShareWrite?: boolean;
 }> {
   const { db, auth } = getFirebaseClient();
-  if (!db || !auth?.currentUser?.emailVerified) {
-    return { encryptedUpdated: false };
+  if (!db || !auth?.currentUser) {
+    return { synced: false, reason: 'unauthenticated', encryptedUpdated: false };
+  }
+  if (!auth.currentUser.emailVerified) {
+    return { synced: false, reason: 'unverified', encryptedUpdated: false };
   }
 
   const docPath = `surpriseProjects/${project.id}`;
@@ -1632,7 +1871,12 @@ export async function syncProjectToFirestore(
       await batch.commit();
     }
 
-    return { encryptedUpdated, needsPassphraseForUpdate, skippedShareWrite };
+    return {
+      synced: wroteAny,
+      encryptedUpdated,
+      needsPassphraseForUpdate,
+      skippedShareWrite,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${docPath}|${sharePath}`);
   }
