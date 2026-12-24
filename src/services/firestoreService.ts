@@ -205,11 +205,33 @@ function fitConfigUnderFirestoreLimit(config: SurpriseConfig): SurpriseConfig {
   return cloned as unknown as SurpriseConfig;
 }
 
+const SENSITIVE_PUBLIC_CONFIG_KEYS = [
+  'siteLockPassword',
+  'siteLockPasswordHash',
+  'customizationPassword',
+  'customizationPasswordHash',
+  'mediaLibrary',
+  'ownerUid',
+  'customerEmail',
+  'customerMobile',
+  'orderId',
+  'paymentId',
+  'paymentStatus',
+  'utrNumber',
+  'screenshotUrl',
+  'password',
+  'passwordHash',
+  'setupToken',
+  'setupTokenHash',
+  'orderAccessToken',
+  'orderAccessTokenHash',
+];
+
 export function sanitizeConfigForPublicShare(config: SurpriseConfig): SurpriseConfig {
   const cloned = JSON.parse(JSON.stringify(config || {})) as Record<string, unknown>;
-  delete cloned.siteLockPassword;
-  delete cloned.customizationPassword;
-  delete cloned.mediaLibrary;
+  for (const key of SENSITIVE_PUBLIC_CONFIG_KEYS) {
+    delete cloned[key];
+  }
   return fitConfigUnderFirestoreLimit(cloned as unknown as SurpriseConfig);
 }
 
@@ -863,6 +885,33 @@ const ALLOWED_ORDER_FIELDS = new Set([
   'updatedAt',
 ]);
 
+const ALLOWED_USER_FIELDS = new Set([
+  'uid',
+  'email',
+  'fullName',
+  'mobile',
+  'role',
+  'status',
+  'createdAt',
+  'updatedAt',
+]);
+
+const ALLOWED_PROJECT_FIELDS = new Set([
+  'id',
+  'shareId',
+  'ownerUid',
+  'orderId',
+  'categoryId',
+  'categorySlug',
+  'title',
+  'isPublic',
+  'isActive',
+  'config',
+  'viewCount',
+  'createdAt',
+  'updatedAt',
+]);
+
 const ALLOWED_PAYMENT_FIELDS = new Set([
   'id',
   'orderId',
@@ -948,14 +997,33 @@ export async function saveUserProfileToFirestore(
   try {
     const existing = currentUser.isAnonymous ? null : await getDocForWriteDecision(docRef, adminMode);
     if (existing?.exists()) {
+      const existingData = existing.data() as Record<string, unknown>;
       if (adminMode) {
-        await updateDoc(docRef, {
-          email: String(profile.email || '').slice(0, 200),
-          fullName: String(profile.fullName || 'Customer').slice(0, 120),
-          mobile: String(profile.mobile || '').slice(0, 30),
-          status: profile.status,
-          updatedAt: serverTimestamp(),
-        });
+        if (!(existingData.createdAt instanceof Timestamp)) {
+          throw new Error(
+            `Existing user document ${path} has a missing or non-timestamp createdAt field and cannot be updated under Firestore rules.`
+          );
+        }
+        if (hasUnexpectedFields(existingData, ALLOWED_USER_FIELDS)) {
+          await setDoc(docRef, {
+            uid: String(existingData.uid || profile.uid),
+            email: String(profile.email || existingData.email || '').slice(0, 200),
+            fullName: String(profile.fullName || existingData.fullName || 'Customer').slice(0, 120),
+            mobile: String(profile.mobile || existingData.mobile || '').slice(0, 30),
+            role: 'customer',
+            status: profile.status,
+            createdAt: existingData.createdAt,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(docRef, {
+            email: String(profile.email || '').slice(0, 200),
+            fullName: String(profile.fullName || 'Customer').slice(0, 120),
+            mobile: String(profile.mobile || '').slice(0, 30),
+            status: profile.status,
+            updatedAt: serverTimestamp(),
+          });
+        }
       } else if (currentUser.uid === profile.uid) {
         await updateDoc(docRef, {
           fullName: String(profile.fullName || 'Customer').slice(0, 120),
@@ -1285,16 +1353,34 @@ export async function savePaymentProofToFirestore(
     );
   }
   const docPath = `payments/${paymentId}/proof/latest`;
+  const proofRef = doc(db, 'payments', paymentId, 'proof', 'latest');
+  const adminMode = isFirebaseVerifiedAdmin();
+  const safeFileName = String(fileName || 'upi_proof.jpg').slice(0, 120);
+  const mimeType = safeDataUrl.startsWith('data:image/webp')
+    ? 'image/webp'
+    : safeDataUrl.startsWith('data:image/png')
+    ? 'image/png'
+    : 'image/jpeg';
   try {
-    await setDoc(doc(db, 'payments', paymentId, 'proof', 'latest'), {
-      paymentId,
-      customerUid,
-      fileName: String(fileName || 'upi_proof.jpg').slice(0, 120),
-      mimeType: safeDataUrl.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg',
-      dataUrl: safeDataUrl,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const existingProof = await getDocForWriteDecision(proofRef, adminMode);
+    if (existingProof?.exists()) {
+      await updateDoc(proofRef, {
+        fileName: safeFileName,
+        mimeType,
+        dataUrl: safeDataUrl,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(proofRef, {
+        paymentId,
+        customerUid,
+        fileName: safeFileName,
+        mimeType,
+        dataUrl: safeDataUrl,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
     return buildPaymentProofRef(paymentId);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, docPath);
@@ -1500,10 +1586,23 @@ export async function reviewPaymentAtomicInFirestore(params: {
 
   const { payment, order, customerProfile, project, action } = params;
   const batch = writeBatch(db);
+  const batchTargets: string[] = [];
   const payRef = doc(db, 'payments', payment.id);
   const orderRef = doc(db, 'orders', order.id);
+  const userRef =
+    action === 'verify' && customerProfile ? doc(db, 'users', customerProfile.uid) : null;
+  const projRef =
+    action === 'verify' && project ? doc(db, 'surpriseProjects', project.id) : null;
+  const shareRef =
+    action === 'verify' && project ? doc(db, 'publicShares', project.shareId) : null;
 
-  const [paySnap, orderSnap] = await Promise.all([getDocFresh(payRef), getDocFresh(orderRef)]);
+  const [paySnap, orderSnap, userSnap, projSnap, existingShareSnap] = await Promise.all([
+    getDocFresh(payRef),
+    getDocFresh(orderRef),
+    userRef ? getDocFresh(userRef) : Promise.resolve(null),
+    projRef ? getDocFresh(projRef) : Promise.resolve(null),
+    shareRef ? getDocFresh(shareRef) : Promise.resolve(null),
+  ]);
 
   const compatPayStatus = toFirestoreCompatPaymentStatus(payment.status);
   const compatOrderPayStatus = toFirestoreCompatPaymentStatus(order.paymentStatus);
@@ -1521,6 +1620,7 @@ export async function reviewPaymentAtomicInFirestore(params: {
   if (safeVerifiedAt) {
     payUpdate.verifiedAt = safeVerifiedAt;
   }
+  batchTargets.push(`payments/${payment.id}`);
   if (paySnap.exists()) {
     const existingPay = paySnap.data() as Record<string, unknown>;
     if (!(existingPay.createdAt instanceof Timestamp)) {
@@ -1574,16 +1674,76 @@ export async function reviewPaymentAtomicInFirestore(params: {
     );
   }
 
+  batchTargets.push(`orders/${order.id}`);
   if (orderSnap.exists()) {
-    batch.update(
-      orderRef,
-      stripUndefined({
-        status: order.status,
-        paymentStatus: compatOrderPayStatus,
-        projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
-        updatedAt: serverTimestamp(),
-      })
-    );
+    const existingOrder = orderSnap.data() as Record<string, unknown>;
+    if (!(existingOrder.createdAt instanceof Timestamp)) {
+      throw new Error(
+        `Existing order document orders/${order.id} has a missing or non-timestamp createdAt field and cannot be updated.`
+      );
+    }
+    if (hasUnexpectedFields(existingOrder, ALLOWED_ORDER_FIELDS)) {
+      const safeMobile = String(existingOrder.customerMobile || order.customerMobile || '00000').slice(0, 30);
+      batch.set(
+        orderRef,
+        stripUndefined({
+          id: String(existingOrder.id || order.id),
+          orderCode: String(existingOrder.orderCode || order.orderCode).slice(0, 128),
+          customerUid: String(existingOrder.customerUid || order.customerUid),
+          customerName: String(existingOrder.customerName || order.customerName || 'Customer').slice(0, 120),
+          customerMobile: safeMobile.length >= 5 ? safeMobile : String(order.customerMobile || '00000').slice(0, 30),
+          customerEmail:
+            existingOrder.customerEmail !== undefined
+              ? String(existingOrder.customerEmail).slice(0, 200)
+              : String(order.customerEmail || '').slice(0, 200),
+          partnerName: String(existingOrder.partnerName || order.partnerName || 'Partner').slice(0, 120),
+          categoryId: String(existingOrder.categoryId || order.categoryId),
+          categorySlug: String(existingOrder.categorySlug || order.categorySlug || '').slice(0, 80),
+          categoryName: String(existingOrder.categoryName || order.categoryName || '').slice(0, 120),
+          packageId: String(existingOrder.packageId || order.packageId),
+          packageName: String(existingOrder.packageName || order.packageName || '').slice(0, 120),
+          occasionDate: String(existingOrder.occasionDate || order.occasionDate || '').slice(0, 40),
+          relationshipNote: String(existingOrder.relationshipNote || order.relationshipNote || '').slice(0, 1000),
+          amount: clampFirestoreAmount(existingOrder.amount ?? order.amount),
+          currency: String(existingOrder.currency || order.currency || 'INR').slice(0, 10),
+          status: order.status,
+          paymentStatus: compatOrderPayStatus,
+          projectId: order.projectId
+            ? String(order.projectId).slice(0, 128)
+            : typeof existingOrder.projectId === 'string'
+            ? existingOrder.projectId.slice(0, 128)
+            : undefined,
+          isGuestOrder: typeof existingOrder.isGuestOrder === 'boolean' ? existingOrder.isGuestOrder : undefined,
+          orderAccessTokenHash:
+            typeof existingOrder.orderAccessTokenHash === 'string' &&
+            /^[a-f0-9]{64}$/.test(existingOrder.orderAccessTokenHash)
+              ? existingOrder.orderAccessTokenHash
+              : undefined,
+          orderAccessTokenExpiresAt:
+            existingOrder.orderAccessTokenExpiresAt instanceof Timestamp ||
+            (typeof existingOrder.orderAccessTokenExpiresAt === 'string' &&
+              existingOrder.orderAccessTokenExpiresAt.length >= 10)
+              ? existingOrder.orderAccessTokenExpiresAt
+              : undefined,
+          linkedFromUid:
+            typeof existingOrder.linkedFromUid === 'string'
+              ? existingOrder.linkedFromUid.slice(0, 128)
+              : undefined,
+          createdAt: existingOrder.createdAt,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      batch.update(
+        orderRef,
+        stripUndefined({
+          status: order.status,
+          paymentStatus: compatOrderPayStatus,
+          projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
   } else {
     batch.set(
       orderRef,
@@ -1613,50 +1773,136 @@ export async function reviewPaymentAtomicInFirestore(params: {
     );
   }
 
-  if (action === 'verify' && customerProfile) {
-    batch.set(
-      doc(db, 'users', customerProfile.uid),
-      {
+  if (action === 'verify' && customerProfile && userRef) {
+    batchTargets.push(`users/${customerProfile.uid}`);
+    const safeEmail = String(customerProfile.email || '').trim().slice(0, 200);
+    const safeFullName = String(customerProfile.fullName || 'Customer').trim().slice(0, 120) || 'Customer';
+    const safeMobile = String(customerProfile.mobile || '').slice(0, 30);
+
+    if (userSnap?.exists()) {
+      const existingUser = userSnap.data() as Record<string, unknown>;
+      if (!(existingUser.createdAt instanceof Timestamp)) {
+        throw new Error(
+          `Existing user document users/${customerProfile.uid} has a missing or non-timestamp createdAt field and cannot be updated.`
+        );
+      }
+      if (hasUnexpectedFields(existingUser, ALLOWED_USER_FIELDS)) {
+        batch.set(userRef, {
+          uid: String(existingUser.uid || customerProfile.uid),
+          email: (safeEmail.length >= 3 ? safeEmail : String(existingUser.email || 'customer@lovewish.local')).slice(0, 200),
+          fullName: safeFullName,
+          mobile: safeMobile,
+          role: 'customer',
+          status: 'active',
+          createdAt: existingUser.createdAt,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        // Never touch immutable `uid`, `role`, or `createdAt` on existing user docs.
+        batch.update(userRef, {
+          email: (safeEmail.length >= 3 ? safeEmail : String(existingUser.email || 'customer@lovewish.local')).slice(0, 200),
+          fullName: safeFullName,
+          mobile: safeMobile,
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else {
+      // `allow create` strictly requires `createdAt == request.time` (`serverTimestamp()`).
+      batch.set(userRef, {
         uid: customerProfile.uid,
-        email: String(customerProfile.email || '').slice(0, 200),
-        fullName: String(customerProfile.fullName || 'Customer').slice(0, 120),
-        mobile: String(customerProfile.mobile || '').slice(0, 30),
+        email: safeEmail.length >= 3 ? safeEmail : `${customerProfile.uid}@customer.lovewish.local`.slice(0, 200),
+        fullName: safeFullName,
+        mobile: safeMobile,
         role: 'customer',
         status: 'active',
-        createdAt: toValidFirestoreTimestamp(customerProfile.createdAt) ?? serverTimestamp(),
+        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+      });
+    }
   }
 
-  if (action === 'verify' && project) {
+  if (action === 'verify' && project && projRef && shareRef) {
     const safeProjectConfig = fitConfigUnderFirestoreLimit(
       sanitizeConfigForPublicShare(project.config)
     );
-    batch.set(
-      doc(db, 'surpriseProjects', project.id),
-      stripUndefined({
-        id: project.id,
-        shareId: project.shareId,
-        ownerUid: project.ownerUid,
-        orderId: project.orderId,
-        categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
-        categorySlug: String(project.categorySlug || '').slice(0, 80),
-        title: String(project.title || '').slice(0, 200),
-        isPublic: Boolean(project.isPublic),
-        isActive: Boolean(project.isActive),
-        config: safeProjectConfig,
-        viewCount: Number(project.viewCount || 0),
-        createdAt: toValidFirestoreTimestamp(project.createdAt) ?? serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
+    batchTargets.push(`surpriseProjects/${project.id}`);
+    if (projSnap?.exists()) {
+      const existingProj = projSnap.data() as Record<string, unknown>;
+      if (!(existingProj.createdAt instanceof Timestamp)) {
+        throw new Error(
+          `Existing project document surpriseProjects/${project.id} has a missing or non-timestamp createdAt field and cannot be updated.`
+        );
+      }
+      if (hasUnexpectedFields(existingProj, ALLOWED_PROJECT_FIELDS)) {
+        batch.set(
+          projRef,
+          stripUndefined({
+            id: String(existingProj.id || project.id),
+            shareId: project.shareId,
+            ownerUid: String(existingProj.ownerUid || project.ownerUid),
+            orderId: String(existingProj.orderId || project.orderId),
+            categoryId: project.categoryId
+              ? String(project.categoryId).slice(0, 128)
+              : typeof existingProj.categoryId === 'string'
+              ? existingProj.categoryId.slice(0, 128)
+              : undefined,
+            categorySlug: String(project.categorySlug || existingProj.categorySlug || 'surprise').slice(0, 80),
+            title: String(project.title || '').slice(0, 200),
+            isPublic: Boolean(project.isPublic),
+            isActive: Boolean(project.isActive),
+            config: safeProjectConfig,
+            viewCount: Number(existingProj.viewCount ?? project.viewCount ?? 0),
+            createdAt: existingProj.createdAt,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } else {
+        // Never touch immutable `id`, `orderId`, or `createdAt` on existing project docs.
+        batch.update(
+          projRef,
+          stripUndefined({
+            shareId: project.shareId,
+            categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+            categorySlug: String(project.categorySlug || existingProj.categorySlug || 'surprise').slice(0, 80),
+            title: String(project.title || '').slice(0, 200),
+            isPublic: Boolean(project.isPublic),
+            isActive: Boolean(project.isActive),
+            config: safeProjectConfig,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    } else {
+      // `allow create` strictly requires `createdAt == request.time` (`serverTimestamp()`).
+      batch.set(
+        projRef,
+        stripUndefined({
+          id: project.id,
+          shareId: project.shareId,
+          ownerUid: project.ownerUid,
+          orderId: project.orderId,
+          categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+          categorySlug: String(project.categorySlug || 'surprise').slice(0, 80),
+          title: String(project.title || '').slice(0, 200),
+          isPublic: Boolean(project.isPublic),
+          isActive: Boolean(project.isActive),
+          config: safeProjectConfig,
+          viewCount: Number(project.viewCount || 0),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
 
-    const existingShareSnap = await getDocFresh(doc(db, 'publicShares', project.shareId)).catch(() => null);
     const existingShareData = existingShareSnap?.exists()
       ? (existingShareSnap.data() as FirestorePublicShareDoc)
       : null;
+    if (existingShareData && existingShareData.projectId && existingShareData.projectId !== project.id) {
+      throw new Error(
+        `Public share publicShares/${project.shareId} is already bound to a different project (${existingShareData.projectId}).`
+      );
+    }
     const preservedLockedPayload =
       project.config?.siteLockEnabled && existingShareData && isEncryptedSurprisePayload(existingShareData.lockedPayload)
         ? existingShareData.lockedPayload
@@ -1665,27 +1911,51 @@ export async function reviewPaymentAtomicInFirestore(params: {
     const shareConfig = effectiveSiteLock
       ? buildMinimalLockedTeaserConfig(safeProjectConfig)
       : safeProjectConfig;
-    batch.set(
-      doc(db, 'publicShares', project.shareId),
-      stripUndefined({
-        id: project.shareId,
-        shareId: project.shareId,
-        projectId: project.id,
-        categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
-        categorySlug: String(project.categorySlug || '').slice(0, 80),
-        title: String(project.title || '').slice(0, 200),
-        isPublic: Boolean(project.isPublic),
-        isActive: Boolean(project.isActive),
-        siteLockEnabled: effectiveSiteLock,
-        lockedPayload: effectiveSiteLock ? preservedLockedPayload : undefined,
-        config: shareConfig,
-        viewCount: Number(project.viewCount || 0),
-        updatedAt: serverTimestamp(),
-      })
-    );
+
+    batchTargets.push(`publicShares/${project.shareId}`);
+    if (existingShareSnap?.exists()) {
+      batch.update(
+        shareRef,
+        stripUndefined({
+          categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+          categorySlug: String(project.categorySlug || 'surprise').slice(0, 80),
+          title: String(project.title || '').slice(0, 200),
+          isPublic: Boolean(project.isPublic),
+          isActive: Boolean(project.isActive),
+          siteLockEnabled: effectiveSiteLock,
+          lockedPayload: effectiveSiteLock
+            ? preservedLockedPayload
+            : existingShareData?.lockedPayload
+            ? deleteField()
+            : undefined,
+          config: shareConfig,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      batch.set(
+        shareRef,
+        stripUndefined({
+          id: project.shareId,
+          shareId: project.shareId,
+          projectId: project.id,
+          categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+          categorySlug: String(project.categorySlug || 'surprise').slice(0, 80),
+          title: String(project.title || '').slice(0, 200),
+          isPublic: Boolean(project.isPublic),
+          isActive: Boolean(project.isActive),
+          siteLockEnabled: effectiveSiteLock,
+          lockedPayload: effectiveSiteLock ? preservedLockedPayload : undefined,
+          config: shareConfig,
+          viewCount: Number(project.viewCount || 0),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
   }
 
   const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  batchTargets.push(`activityLogs/${logId}`);
   batch.set(doc(db, 'activityLogs', logId), {
     id: logId,
     actorUid: auth.currentUser.uid,
@@ -1706,7 +1976,7 @@ export async function reviewPaymentAtomicInFirestore(params: {
   try {
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `payments/${payment.id}`);
+    handleFirestoreError(error, OperationType.WRITE, batchTargets.join('|'));
   }
 }
 
