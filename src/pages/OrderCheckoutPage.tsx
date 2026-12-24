@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Heart, ShieldCheck, Calendar, AlertCircle, RefreshCw, LogIn } from 'lucide-react';
 import { PublicNavbar } from '../components/PublicNavbar';
 import { CategoryIcon } from '../components/CategoryIcon';
@@ -33,6 +33,17 @@ export function OrderCheckoutPage() {
   const { query } = useAppRoute();
   const [retryingCatalog, setRetryingCatalog] = useState(false);
   const [signingInGoogle, setSigningInGoogle] = useState(false);
+  const pendingOrderRef = useRef<{
+    fingerprint: string;
+    orderRes: Awaited<ReturnType<typeof api.createOrder>>;
+    uid: string;
+    isAnon: boolean;
+    tokenHash?: string;
+    email: string;
+    fullName: string;
+    mobile: string;
+    createdAtIso: string;
+  } | null>(null);
 
   const handleRetryCatalog = async () => {
     if (retryingCatalog) return;
@@ -177,97 +188,143 @@ export function OrderCheckoutPage() {
       if (activeFbUser) {
         firebaseIdToken = await activeFbUser.getIdToken();
       } else {
-        // Attempt silent Firebase Anonymous Auth so guest orders persist durably in Firestore
-        // even if Render restarts before Admin approval. Gracefully falls back if not enabled yet.
+        // Phase 5: Anonymous Auth is REQUIRED for durable cloud-backed guest orders.
+        // Fail closed instead of silently creating a non-durable local-only order.
         const anon = await signInFirebaseAnonymously();
-        if (anon?.user && anon.idToken) {
-          activeFbUser = anon.user;
-          isAnonSession = Boolean(anon.user.isAnonymous);
-          firebaseIdToken = anon.idToken;
+        if (!anon?.user || !anon.idToken) {
+          throw new Error(
+            'Unable to start a secure cloud checkout session right now. Please tap "Proceed to UPI Payment" to retry, or use "Sign in with Google" above.'
+          );
         }
+        activeFbUser = anon.user;
+        isAnonSession = Boolean(anon.user.isAnonymous);
+        firebaseIdToken = anon.idToken;
       }
 
-      const res = await api.createOrder({
+      const normalizedEmail = (
+        (isVerifiedGoogleCustomer && firebaseUser?.email) ||
+        customerEmail.trim()
+      ).toLowerCase();
+      const fingerprint = JSON.stringify({
+        uid: activeFbUser.uid,
         customerName: customerName.trim(),
         customerMobile: customerMobile.trim(),
-        customerEmail:
-          ((isVerifiedGoogleCustomer && firebaseUser?.email) || customerEmail.trim()).toLowerCase() ||
-          undefined,
+        customerEmail: normalizedEmail,
         partnerName: partnerName.trim(),
         categoryId: selectedCategory.id,
         packageId: selectedPackage.id,
         occasionDate,
-        relationshipNote: relationshipNote.trim() || undefined,
-        firebaseIdToken,
+        relationshipNote: relationshipNote.trim(),
       });
 
-      let persistedToCloud = false;
-      if (activeFbUser && res.order.customerUid === activeFbUser.uid) {
-        const nowIso = new Date().toISOString();
+      // Reuse already-created server order on retry after a transient Firestore failure
+      // so the customer never creates duplicate orders or loses their original token.
+      let pending =
+        pendingOrderRef.current && pendingOrderRef.current.fingerprint === fingerprint
+          ? pendingOrderRef.current
+          : null;
+
+      if (!pending) {
+        const res = await api.createOrder({
+          customerName: customerName.trim(),
+          customerMobile: customerMobile.trim(),
+          customerEmail: normalizedEmail || undefined,
+          partnerName: partnerName.trim(),
+          categoryId: selectedCategory.id,
+          packageId: selectedPackage.id,
+          occasionDate,
+          relationshipNote: relationshipNote.trim() || undefined,
+          firebaseIdToken,
+        });
+
+        if (res.order.customerUid !== activeFbUser.uid) {
+          throw new Error(
+            'Checkout session mismatch detected. Please refresh this page and try again.'
+          );
+        }
+
         const tokenHash = res.orderAccessToken
           ? await sha256HexClient(res.orderAccessToken)
           : undefined;
-        const userProfile = {
+        if (isAnonSession && (!tokenHash || !/^[a-f0-9]{64}$/.test(tokenHash))) {
+          throw new Error(
+            'Could not secure your guest order access token in this browser. Please try a modern browser or sign in with Google.'
+          );
+        }
+
+        pending = {
+          fingerprint,
+          orderRes: res,
           uid: activeFbUser.uid,
+          isAnon: isAnonSession,
+          tokenHash,
           email: (
             (isVerifiedGoogleCustomer && activeFbUser.email) ||
             res.order.customerEmail ||
-            customerEmail.trim()
+            normalizedEmail
           ).toLowerCase(),
           fullName: customerName.trim(),
           mobile: customerMobile.trim(),
-          role: 'customer' as const,
-          status: 'pending' as const,
-          createdAt: nowIso,
-          updatedAt: nowIso,
+          createdAtIso: new Date().toISOString(),
         };
-        try {
-          if (isAnonSession) {
-            await createGuestOrderAndPaymentInFirestore(
-              userProfile,
-              { ...res.order, isGuestOrder: true },
-              res.payment,
-              tokenHash
-            );
-          } else {
-            await createOrderAndPaymentInFirestore(userProfile, res.order, res.payment, {
-              orderAccessTokenHash: tokenHash,
-            });
-          }
-          persistedToCloud = true;
-        } catch (syncErr) {
-          // Server order already succeeded; proceed to payment page so user doesn't create duplicate orders
-          console.warn('Firestore initial order sync warning:', syncErr);
-        }
+        pendingOrderRef.current = pending;
       }
 
-      if (!persistedToCloud && typeof window !== 'undefined') {
-        try {
-          sessionStorage.setItem(
-            `lovewish_order_cloud_warn_${res.order.id}`,
-            'Your order was created safely on the server, though cloud database sync is waiting on Anonymous Sign-In / updated rules.'
+      const userProfile = {
+        uid: pending.uid,
+        email: pending.email,
+        fullName: pending.fullName,
+        mobile: pending.mobile,
+        role: 'customer' as const,
+        status: 'pending' as const,
+        createdAt: pending.createdAtIso,
+        updatedAt: new Date().toISOString(),
+      };
+
+      // Strictly confirm Firestore cloud persistence BEFORE showing success or redirecting.
+      try {
+        if (pending.isAnon) {
+          await createGuestOrderAndPaymentInFirestore(
+            userProfile,
+            { ...pending.orderRes.order, isGuestOrder: true },
+            pending.orderRes.payment,
+            pending.tokenHash
           );
-        } catch {
-          // Ignore storage restrictions
+        } else {
+          await createOrderAndPaymentInFirestore(
+            userProfile,
+            pending.orderRes.order,
+            pending.orderRes.payment,
+            { orderAccessTokenHash: pending.tokenHash }
+          );
         }
+      } catch (syncErr) {
+        console.error('Firestore order persistence failed:', syncErr);
+        throw new Error(
+          'Your order could not be saved permanently to the cloud database yet. Nothing was lost — tap "Proceed to UPI Payment" to safely retry saving this same order.'
+        );
       }
+
+      const committedRes = pending.orderRes;
+      pendingOrderRef.current = null;
 
       if (typeof window !== 'undefined') {
         try {
-          sessionStorage.setItem(`lovewish_order_token_${res.order.id}`, res.orderAccessToken);
+          sessionStorage.setItem(`lovewish_order_token_${committedRes.order.id}`, committedRes.orderAccessToken);
+          sessionStorage.removeItem(`lovewish_order_cloud_warn_${committedRes.order.id}`);
         } catch {
           // Ignore storage restrictions
         }
       }
 
       navigateTo(
-        `/pay/${encodeURIComponent(res.order.id)}?token=${encodeURIComponent(res.orderAccessToken)}`
+        `/pay/${encodeURIComponent(committedRes.order.id)}?token=${encodeURIComponent(committedRes.orderAccessToken)}`
       );
     } catch (err: any) {
       setError(
         formatFriendlyAppError(
           err,
-          'Unable to place order right now. Please check your details and try again.'
+          'Unable to place order right now. Please check your connection and tap retry.'
         )
       );
     } finally {

@@ -1,0 +1,2153 @@
+import {
+  doc,
+  getDoc,
+  getDocFromServer,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  deleteField,
+  collection,
+  getDocs,
+  getDocsFromServer,
+  onSnapshot,
+  query,
+  where,
+  limit,
+  orderBy,
+  startAfter,
+  documentId,
+  serverTimestamp,
+  Timestamp,
+  writeBatch,
+  Unsubscribe,
+  DocumentReference,
+  DocumentSnapshot,
+  Query,
+  QuerySnapshot,
+} from 'firebase/firestore';
+import {
+  getFirebaseClient,
+  handleFirestoreError,
+  isTransientFirestoreError,
+  OperationType,
+} from './firebaseClient';
+import {
+  ActivityLog,
+  BirthdayConfig,
+  CategoryItem,
+  OrderRecord,
+  PackagePlan,
+  PaymentRecord,
+  PlatformSettings,
+  SurpriseConfig,
+  SurpriseProject,
+  UserProfile,
+} from '../types';
+import {
+  isSafeQrImageUrl,
+  isValidQrDataUrl,
+  LEGACY_FIRESTORE_QR_URL_MAX_LENGTH,
+  toFirestoreCompatPaymentStatus,
+} from '../utils/paymentStatus';
+import { compressBase64Image } from '../utils/imageCompressor';
+import {
+  buildMinimalLockedTeaserConfig,
+  encryptSurpriseConfig,
+  EncryptedSurprisePayload,
+  isEncryptedSurprisePayload,
+} from '../utils/surpriseCrypto';
+import { uploadMediaToCloudStorage } from './mediaCloudService';
+import {
+  evaluateLegacyShareAudit,
+  LegacyAuditFinding,
+  LegacyShareAuditReport,
+  RawAuditDoc,
+} from '../utils/legacyShareAudit';
+
+export type { LegacyAuditFinding, LegacyShareAuditReport };
+
+export const ADMIN_OWNER_EMAIL = 'cboydehradun@gmail.com';
+export const ADMIN_OWNER_EMAILS = ['cboydehradun@gmail.com', 'technochilde@gmail.com'];
+
+export interface CloudSyncResult {
+  success: boolean;
+  message: string;
+}
+
+export interface FirestorePublicShareDoc {
+  id: string;
+  shareId: string;
+  projectId: string;
+  categoryId?: string;
+  categorySlug: string;
+  title?: string;
+  isPublic: boolean;
+  isActive: boolean;
+  siteLockEnabled?: boolean;
+  lockedPayload?: EncryptedSurprisePayload;
+  config: SurpriseConfig;
+  viewCount?: number;
+  updatedAt?: unknown;
+}
+
+// Connection check is initiated once from PlatformProvider on app boot.
+
+export function isFirebaseVerifiedAdmin(): boolean {
+  const { auth } = getFirebaseClient();
+  const user = auth?.currentUser;
+  return Boolean(
+    user &&
+      user.emailVerified &&
+      ADMIN_OWNER_EMAILS.includes(user.email?.toLowerCase() || '')
+  );
+}
+
+export async function sha256HexClient(value: string): Promise<string> {
+  if (typeof window === 'undefined' || !window.crypto?.subtle) {
+    return '';
+  }
+  const bytes = new TextEncoder().encode(value);
+  const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function stripBlobUrlsDeep(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value.startsWith('blob:') ? '' : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(stripBlobUrlsDeep);
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    Object.entries(value as Record<string, unknown>).forEach(([k, v]) => {
+      if (v !== undefined) {
+        out[k] = stripBlobUrlsDeep(v);
+      }
+    });
+    return out;
+  }
+  return value;
+}
+
+export function estimateConfigPayloadBytes(config: unknown): number {
+  try {
+    return new Blob([JSON.stringify(config || {})]).size;
+  } catch {
+    return JSON.stringify(config || {}).length;
+  }
+}
+
+export function getMediaDurabilityWarnings(config?: SurpriseConfig | null): string[] {
+  if (!config) return [];
+  const warnings: string[] = [];
+  const isServerPath = (val?: string) => typeof val === 'string' && val.startsWith('/api/media/');
+  const storageEnabled = import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true';
+
+  if (!storageEnabled) {
+    const serverRefs: string[] = [];
+    if (isServerPath(config.musicAudioUrl)) serverRefs.push('background audio');
+    if (isServerPath(config.introMusicAudioUrl)) serverRefs.push('intro music');
+    if (isServerPath(config.celebrationVideoUrl)) serverRefs.push('celebration video');
+    if (isServerPath(config.surpriseBoxMediaUrl)) serverRefs.push('surprise box media');
+    if (isServerPath(config.experience?.voiceNoteUrl)) serverRefs.push('voice note');
+    if (
+      (Array.isArray(config.polaroids) && config.polaroids.some((p) => isServerPath(p.url))) ||
+      (Array.isArray(config.experience?.storyPages) && config.experience.storyPages.some((p) => isServerPath(p.imageUrl))) ||
+      (Array.isArray(config.experience?.places) && config.experience.places.some((p) => isServerPath(p.imageUrl))) ||
+      (Array.isArray(config.experience?.dreams) && config.experience.dreams.some((p) => isServerPath(p.imageUrl))) ||
+      (Array.isArray(config.experience?.journeyTimeline) && config.experience.journeyTimeline.some((p) => isServerPath(p.imageUrl))) ||
+      (Array.isArray(config.experience?.photoBoothStrips) && config.experience.photoBoothStrips.some((p) => isServerPath(p.url)))
+    ) {
+      serverRefs.push('legacy server-hosted photo(s)');
+    }
+    if (serverRefs.length > 0) {
+      warnings.push(
+        `Some media uses temporary server storage (${serverRefs.join(', ')}) which may clear on server restarts. Re-upload images to store them in the cloud database, or use external HTTPS links (YouTube/Drive) for large audio/video.`
+      );
+    }
+  }
+
+  const sizeBytes = estimateConfigPayloadBytes(config);
+  if (sizeBytes > 780_000) {
+    warnings.push(
+      `This surprise is ${Math.round(sizeBytes / 1024)} KB (near the 1 MB cloud document limit). Remove extra large photos or use external links for audio/video if cloud sync fails.`
+    );
+  }
+  return warnings;
+}
+
+function fitConfigUnderFirestoreLimit(config: SurpriseConfig): SurpriseConfig {
+  const cloned = stripBlobUrlsDeep(JSON.parse(JSON.stringify(config || {}))) as Record<string, any>;
+  if (JSON.stringify(cloned).length <= 860000) {
+    return cloned as unknown as SurpriseConfig;
+  }
+  // Drop redundant/heavy history or oversized inline non-image media strings so Firestore 1 MiB write never fails silently
+  delete cloned.mediaLibrary;
+  if (Array.isArray(cloned.savedWishesHistory) && cloned.savedWishesHistory.length > 5) {
+    cloned.savedWishesHistory = cloned.savedWishesHistory.slice(0, 5);
+  }
+  for (const key of ['introMusicAudioUrl', 'musicAudioUrl', 'celebrationVideoUrl', 'surpriseBoxMediaUrl']) {
+    if (typeof cloned[key] === 'string' && cloned[key].startsWith('data:') && !cloned[key].startsWith('data:image/') && cloned[key].length > 260000) {
+      cloned[key] = '';
+    }
+  }
+  if (
+    cloned.experience &&
+    typeof cloned.experience.voiceNoteUrl === 'string' &&
+    cloned.experience.voiceNoteUrl.startsWith('data:') &&
+    cloned.experience.voiceNoteUrl.length > 260000
+  ) {
+    cloned.experience.voiceNoteUrl = '';
+  }
+  return cloned as unknown as SurpriseConfig;
+}
+
+export function sanitizeConfigForPublicShare(config: SurpriseConfig): SurpriseConfig {
+  const cloned = JSON.parse(JSON.stringify(config || {})) as Record<string, unknown>;
+  delete cloned.siteLockPassword;
+  delete cloned.customizationPassword;
+  delete cloned.mediaLibrary;
+  return fitConfigUnderFirestoreLimit(cloned as unknown as SurpriseConfig);
+}
+
+export const SEED_BASELINE_ISO = '2025-01-01T00:00:00.000Z';
+
+export function toEpochMs(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : 0;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (typeof value === 'object') {
+    const obj = value as {
+      toMillis?: () => number;
+      seconds?: number;
+      _seconds?: number;
+      nanoseconds?: number;
+      _nanoseconds?: number;
+    };
+    if (typeof obj.toMillis === 'function') {
+      try {
+        return obj.toMillis();
+      } catch {
+        return 0;
+      }
+    }
+    const sec =
+      typeof obj.seconds === 'number'
+        ? obj.seconds
+        : typeof obj._seconds === 'number'
+        ? obj._seconds
+        : null;
+    if (sec !== null) {
+      const nano =
+        typeof obj.nanoseconds === 'number'
+          ? obj.nanoseconds
+          : typeof obj._nanoseconds === 'number'
+          ? obj._nanoseconds
+          : 0;
+      return sec * 1000 + Math.floor(nano / 1e6);
+    }
+  }
+  return 0;
+}
+
+export function normalizeTimestampValue(value: unknown): string {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  const ms = toEpochMs(value);
+  return ms > 0 ? new Date(ms).toISOString() : '';
+}
+
+export function normalizeFirestoreRecord<T extends Record<string, any>>(raw: T): T {
+  if (!raw || typeof raw !== 'object') return raw;
+  const out: Record<string, any> = { ...raw };
+  if ('createdAt' in out && out.createdAt !== undefined) {
+    out.createdAt = normalizeTimestampValue(out.createdAt);
+  }
+  if ('updatedAt' in out && out.updatedAt !== undefined) {
+    out.updatedAt = normalizeTimestampValue(out.updatedAt);
+  }
+  if ('verifiedAt' in out && out.verifiedAt !== undefined) {
+    out.verifiedAt = normalizeTimestampValue(out.verifiedAt);
+  }
+  return out as T;
+}
+
+export function pickFresherTimestamped<T extends { updatedAt?: string }>(
+  primary?: T | null,
+  secondary?: T | null
+): T | null {
+  if (!primary && !secondary) return null;
+  if (!primary) return secondary || null;
+  if (!secondary) return primary;
+  const primaryMs = toEpochMs(primary.updatedAt);
+  const secondaryMs = toEpochMs(secondary.updatedAt);
+  return secondaryMs > primaryMs ? secondary : primary;
+}
+
+export function getProjectCustomizationVersion(project?: Pick<SurpriseProject, 'config'> | null): number {
+  const v = Number(project?.config?.customizationVersion);
+  return Number.isFinite(v) && v >= 1 ? Math.floor(v) : 1;
+}
+
+export function pickFresherProject(
+  primary?: SurpriseProject | null,
+  secondary?: SurpriseProject | null
+): SurpriseProject | null {
+  if (!primary && !secondary) return null;
+  if (!primary) return secondary || null;
+  if (!secondary) return primary;
+  const primaryVer = getProjectCustomizationVersion(primary);
+  const secondaryVer = getProjectCustomizationVersion(secondary);
+  if (secondaryVer !== primaryVer) {
+    return secondaryVer > primaryVer ? secondary : primary;
+  }
+  return toEpochMs(secondary.updatedAt) > toEpochMs(primary.updatedAt) ? secondary : primary;
+}
+
+async function getDocFresh(ref: DocumentReference): Promise<DocumentSnapshot> {
+  try {
+    return await getDocFromServer(ref);
+  } catch (err: unknown) {
+    if (isTransientFirestoreError(err)) {
+      return await getDoc(ref);
+    }
+    throw err;
+  }
+}
+
+async function getDocsFresh(q: Query): Promise<QuerySnapshot> {
+  try {
+    return await getDocsFromServer(q);
+  } catch (err: unknown) {
+    if (isTransientFirestoreError(err)) {
+      return await getDocs(q);
+    }
+    throw err;
+  }
+}
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  Object.entries(obj).forEach(([k, v]) => {
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  });
+  return out;
+}
+
+async function uploadBase64MediaIfNeeded(
+  dataUrl: string | undefined,
+  defaultName: string,
+  type: string
+): Promise<string | undefined> {
+  if (!dataUrl || typeof dataUrl !== 'string') return dataUrl;
+  if (!dataUrl.startsWith('data:')) return dataUrl;
+
+  try {
+    const result = await uploadMediaToCloudStorage(dataUrl, defaultName, type);
+    if (result && result.url) {
+      return result.url;
+    }
+  } catch {
+    // Ignore upload notice
+  }
+  return dataUrl;
+}
+
+async function compressCompactImageForFirestore(
+  dataUrl: string,
+  maxDim = 640,
+  quality = 0.68,
+  maxChars = 90_000
+): Promise<string> {
+  let result = await compressBase64Image(dataUrl, maxDim, quality);
+  if (result.length > maxChars) {
+    result = await compressBase64Image(result, Math.max(360, Math.round(maxDim * 0.72)), 0.56);
+  }
+  if (result.length > maxChars) {
+    result = await compressBase64Image(result, 320, 0.48);
+  }
+  return result;
+}
+
+const MAX_INLINE_AUDIO_DATA_URL_CHARS = 280_000;
+
+export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promise<BirthdayConfig> {
+  const sanitized = stripBlobUrlsDeep(JSON.parse(JSON.stringify(config))) as BirthdayConfig;
+  const storageEnabled = import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true';
+  const tasks: Promise<void>[] = [];
+
+  if (sanitized.introMusicAudioUrl?.startsWith('data:')) {
+    if (!storageEnabled && sanitized.introMusicAudioUrl.length <= MAX_INLINE_AUDIO_DATA_URL_CHARS) {
+      // Keep small intro audio clips inline inside Firestore so they survive Render restarts.
+    } else {
+      tasks.push(
+        uploadBase64MediaIfNeeded(
+          sanitized.introMusicAudioUrl,
+          sanitized.introMusicAudioName || 'intro_music.mp3',
+          'audio/mpeg'
+        ).then((res) => {
+          if (res) sanitized.introMusicAudioUrl = res;
+        })
+      );
+    }
+  }
+
+  if (sanitized.musicAudioUrl?.startsWith('data:')) {
+    if (!storageEnabled && sanitized.musicAudioUrl.length <= MAX_INLINE_AUDIO_DATA_URL_CHARS) {
+      // Keep small background audio clips inline inside Firestore so they survive Render restarts.
+    } else {
+      tasks.push(
+        uploadBase64MediaIfNeeded(
+          sanitized.musicAudioUrl,
+          sanitized.musicAudioName || 'background_music.mp3',
+          'audio/mpeg'
+        ).then((res) => {
+          if (res) sanitized.musicAudioUrl = res;
+        })
+      );
+    }
+  }
+
+  if (sanitized.celebrationVideoUrl?.startsWith('data:')) {
+    tasks.push(
+      uploadBase64MediaIfNeeded(
+        sanitized.celebrationVideoUrl,
+        sanitized.celebrationVideoName || 'celebration_video.mp4',
+        'video/mp4'
+      ).then((res) => {
+        if (res) sanitized.celebrationVideoUrl = res;
+      })
+    );
+  }
+
+  if (sanitized.surpriseBoxMediaUrl?.startsWith('data:')) {
+    if (sanitized.surpriseBoxMediaUrl.startsWith('data:image')) {
+      tasks.push(
+        compressCompactImageForFirestore(sanitized.surpriseBoxMediaUrl, 640, 0.7, 90_000).then(async (compressed) => {
+          if (storageEnabled) {
+            const uploaded = await uploadBase64MediaIfNeeded(
+              compressed,
+              sanitized.surpriseBoxMediaName || 'surprise_media.jpg',
+              'image/jpeg'
+            );
+            sanitized.surpriseBoxMediaUrl = uploaded || compressed;
+          } else {
+            sanitized.surpriseBoxMediaUrl = compressed;
+          }
+        })
+      );
+    } else {
+      tasks.push(
+        uploadBase64MediaIfNeeded(
+          sanitized.surpriseBoxMediaUrl,
+          sanitized.surpriseBoxMediaName || 'surprise_media',
+          sanitized.surpriseBoxMediaType === 'video' ? 'video/mp4' : 'image/jpeg'
+        ).then((res) => {
+          if (res) sanitized.surpriseBoxMediaUrl = res;
+        })
+      );
+    }
+  }
+
+  if (sanitized.experience?.voiceNoteUrl?.startsWith('data:')) {
+    if (!storageEnabled && sanitized.experience.voiceNoteUrl.length <= MAX_INLINE_AUDIO_DATA_URL_CHARS) {
+      // Keep short voice notes inline in Firestore so they survive Render restarts.
+    } else {
+      tasks.push(
+        uploadBase64MediaIfNeeded(
+          sanitized.experience.voiceNoteUrl,
+          sanitized.experience.voiceNoteName || 'voice_note.webm',
+          'audio/webm'
+        ).then((res) => {
+          if (res && sanitized.experience) sanitized.experience.voiceNoteUrl = res;
+        })
+      );
+    }
+  }
+
+  const processImageForCloud = async (dataUrl: string, fileName: string, maxDim = 600, maxChars = 85_000) => {
+    const compressed = await compressCompactImageForFirestore(dataUrl, maxDim, 0.68, maxChars);
+    if (!storageEnabled) {
+      // On Spark free tier, keep compact compressed raster images inside Firestore docs
+      // instead of converting them into ephemeral Render /api/media/ disk URLs.
+      return compressed;
+    }
+    const uploaded = await uploadBase64MediaIfNeeded(compressed, fileName, 'image/jpeg');
+    return uploaded || compressed;
+  };
+
+  if (Array.isArray(sanitized.polaroids)) {
+    tasks.push(
+      Promise.all(
+        sanitized.polaroids.map(async (polaroid) => {
+          if (polaroid.url && polaroid.url.startsWith('data:image')) {
+            const url = await processImageForCloud(polaroid.url, `polaroid_${polaroid.id}.jpg`, 600, 85_000);
+            return { ...polaroid, url };
+          }
+          return polaroid;
+        })
+      ).then((list) => {
+        sanitized.polaroids = list;
+      })
+    );
+  }
+
+  if (sanitized.experience?.songArtworkUrl?.startsWith('data:image')) {
+    tasks.push(
+      processImageForCloud(sanitized.experience.songArtworkUrl, 'song_artwork.jpg', 420, 55_000).then((url) => {
+        if (sanitized.experience) {
+          sanitized.experience.songArtworkUrl = url;
+        }
+      })
+    );
+  }
+
+  if (Array.isArray(sanitized.experience?.storyPages)) {
+    tasks.push(
+      Promise.all(
+        sanitized.experience.storyPages.map(async (page) => {
+          if (page.imageUrl && page.imageUrl.startsWith('data:image')) {
+            const imageUrl = await processImageForCloud(page.imageUrl, `story_${page.id}.jpg`, 560, 75_000);
+            return { ...page, imageUrl };
+          }
+          return page;
+        })
+      ).then((list) => {
+        if (sanitized.experience) sanitized.experience.storyPages = list;
+      })
+    );
+  }
+
+  if (Array.isArray(sanitized.experience?.places)) {
+    tasks.push(
+      Promise.all(
+        sanitized.experience.places.map(async (place) => {
+          if (place.imageUrl && place.imageUrl.startsWith('data:image')) {
+            const imageUrl = await processImageForCloud(place.imageUrl, `place_${place.id}.jpg`, 560, 75_000);
+            return { ...place, imageUrl };
+          }
+          return place;
+        })
+      ).then((list) => {
+        if (sanitized.experience) sanitized.experience.places = list;
+      })
+    );
+  }
+
+  if (Array.isArray(sanitized.experience?.dreams)) {
+    tasks.push(
+      Promise.all(
+        sanitized.experience.dreams.map(async (dream) => {
+          if (dream.imageUrl && dream.imageUrl.startsWith('data:image')) {
+            const imageUrl = await processImageForCloud(dream.imageUrl, `dream_${dream.id}.jpg`, 560, 75_000);
+            return { ...dream, imageUrl };
+          }
+          return dream;
+        })
+      ).then((list) => {
+        if (sanitized.experience) sanitized.experience.dreams = list;
+      })
+    );
+  }
+
+  if (Array.isArray(sanitized.experience?.photoBoothStrips)) {
+    tasks.push(
+      Promise.all(
+        sanitized.experience.photoBoothStrips.map(async (strip) => {
+          if (strip.url && strip.url.startsWith('data:image')) {
+            const url = await processImageForCloud(strip.url, `photobooth_${strip.id}.jpg`, 640, 85_000);
+            return { ...strip, url };
+          }
+          return strip;
+        })
+      ).then((list) => {
+        if (sanitized.experience) sanitized.experience.photoBoothStrips = list;
+      })
+    );
+  }
+
+  if (Array.isArray(sanitized.experience?.journeyTimeline)) {
+    tasks.push(
+      Promise.all(
+        sanitized.experience.journeyTimeline.map(async (item) => {
+          if (item.imageUrl && item.imageUrl.startsWith('data:image')) {
+            const imageUrl = await processImageForCloud(item.imageUrl, `timeline_${item.id}.jpg`, 560, 75_000);
+            return { ...item, imageUrl };
+          }
+          return item;
+        })
+      ).then((list) => {
+        if (sanitized.experience) sanitized.experience.journeyTimeline = list;
+      })
+    );
+  }
+
+  await Promise.race([Promise.all(tasks), new Promise((resolve) => setTimeout(resolve, 35000))]);
+  return sanitized;
+}
+
+// ============================================================================
+// PUBLIC CATALOG & PLATFORM SETTINGS
+// ============================================================================
+
+export async function fetchCategoriesFromFirestore(): Promise<CategoryItem[]> {
+  const { db } = getFirebaseClient();
+  if (!db) return [];
+  const colPath = 'categories';
+  try {
+    const q = query(collection(db, colPath), limit(50));
+    const snaps = await getDocs(q);
+    return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as CategoryItem));
+  } catch (error) {
+    if (isTransientFirestoreError(error)) {
+      return [];
+    }
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function fetchPackagesFromFirestore(): Promise<PackagePlan[]> {
+  const { db } = getFirebaseClient();
+  if (!db) return [];
+  const colPath = 'packages';
+  try {
+    const q = query(collection(db, colPath), limit(50));
+    const snaps = await getDocs(q);
+    return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as PackagePlan));
+  } catch (error) {
+    if (isTransientFirestoreError(error)) {
+      return [];
+    }
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function fetchPlatformSettingsFromFirestore(): Promise<PlatformSettings | null> {
+  const { db } = getFirebaseClient();
+  if (!db) return null;
+  const docPath = 'platformSettings/public';
+  try {
+    const snap = await getDoc(doc(db, 'platformSettings', 'public'));
+    if (!snap.exists()) return null;
+    return normalizeFirestoreRecord(snap.data() as PlatformSettings);
+  } catch (error) {
+    if (isTransientFirestoreError(error)) {
+      return null;
+    }
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+}
+
+export function subscribePlatformSettingsFromFirestore(
+  onData: (settings: PlatformSettings) => void
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  if (!db) return () => {};
+  const docPath = 'platformSettings/public';
+  return onSnapshot(
+    doc(db, 'platformSettings', 'public'),
+    (snap) => {
+      if (snap.exists()) {
+        onData(normalizeFirestoreRecord(snap.data() as PlatformSettings));
+      }
+    },
+    (error) => {
+      if (isTransientFirestoreError(error)) {
+        return;
+      }
+      console.error('Firestore Error: ', JSON.stringify({
+        error: error instanceof Error ? error.message : String(error),
+        operationType: OperationType.GET,
+        path: docPath,
+      }));
+    }
+  );
+}
+
+export async function upsertCategoryToFirestore(category: CategoryItem): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) return;
+  const docPath = `categories/${category.id}`;
+  const payload = stripUndefined({
+    id: category.id,
+    slug: category.slug,
+    name: String(category.name || '').slice(0, 120),
+    tagline: String(category.tagline || '').slice(0, 200),
+    description: String(category.description || '').slice(0, 1000),
+    icon: String(category.icon || 'Sparkles').slice(0, 40),
+    basePrice: Number(category.basePrice || 0),
+    defaultTheme: String(category.defaultTheme || 'rose').slice(0, 60),
+    isActive: Boolean(category.isActive),
+    sortOrder: Number(category.sortOrder || 1),
+    features: Array.isArray(category.features)
+      ? category.features.slice(0, 20).map((f) => String(f).slice(0, 200))
+      : [],
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await setDoc(doc(db, 'categories', category.id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function deleteCategoryFromFirestore(categoryId: string): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) return;
+  const docPath = `categories/${categoryId}`;
+  try {
+    await deleteDoc(doc(db, 'categories', categoryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+export async function upsertPackageToFirestore(pkg: PackagePlan): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) return;
+  const docPath = `packages/${pkg.id}`;
+  const payload = stripUndefined({
+    id: pkg.id,
+    categoryId: pkg.categoryId ? String(pkg.categoryId).slice(0, 128) : undefined,
+    name: String(pkg.name || '').slice(0, 120),
+    description: String(pkg.description || '').slice(0, 500),
+    price: Number(pkg.price || 0),
+    maxPhotos: Number(pkg.maxPhotos || 10),
+    maxVideos: Number(pkg.maxVideos || 1),
+    customAudio: Boolean(pkg.customAudio),
+    validityDays: Number(pkg.validityDays || 365),
+    isActive: Boolean(pkg.isActive),
+    isPopular: Boolean(pkg.isPopular),
+    features: Array.isArray(pkg.features)
+      ? pkg.features.slice(0, 20).map((f) => String(f).slice(0, 200))
+      : [],
+    allowedThemes: Array.isArray(pkg.allowedThemes)
+      ? pkg.allowedThemes.slice(0, 35).map((t) => String(t).slice(0, 60)).filter(Boolean)
+      : undefined,
+    maxOverlays:
+      typeof pkg.maxOverlays === 'number'
+        ? Math.max(0, Math.min(20, pkg.maxOverlays))
+        : undefined,
+    enable3DScenes: typeof pkg.enable3DScenes === 'boolean' ? pkg.enable3DScenes : undefined,
+    enableVoiceNotes:
+      typeof pkg.enableVoiceNotes === 'boolean' ? pkg.enableVoiceNotes : undefined,
+    enablePhotoBooth:
+      typeof pkg.enablePhotoBooth === 'boolean' ? pkg.enablePhotoBooth : undefined,
+    enableAllInteractiveModules:
+      typeof pkg.enableAllInteractiveModules === 'boolean'
+        ? pkg.enableAllInteractiveModules
+        : undefined,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await setDoc(doc(db, 'packages', pkg.id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function deletePackageFromFirestore(packageId: string): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) return;
+  const docPath = `packages/${packageId}`;
+  try {
+    await deleteDoc(doc(db, 'packages', packageId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+export interface PlatformSettingsCloudSyncResult {
+  synced: boolean;
+  qrCloudPersisted: boolean;
+  qrReason?: 'invalid' | 'rules_limit' | 'unauthenticated';
+}
+
+export async function savePlatformSettingsToFirestore(
+  settings: PlatformSettings
+): Promise<PlatformSettingsCloudSyncResult> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) {
+    return { synced: false, qrCloudPersisted: false, qrReason: 'unauthenticated' };
+  }
+  const path = 'platformSettings/public';
+  const rawQr = String(settings.upiQrUrl || '').trim();
+  const hasQr = Boolean(rawQr);
+  const qrValid = !hasQr || isSafeQrImageUrl(rawQr);
+  const safeQrUrl = qrValid ? rawQr : '';
+  const isInlineDurableQr = hasQr && qrValid && isValidQrDataUrl(rawQr) && rawQr.length > LEGACY_FIRESTORE_QR_URL_MAX_LENGTH;
+
+  const basePayload: Record<string, unknown> = {
+    brandName: String(settings.brandName || 'LoveWish').slice(0, 100),
+    tagline: String(settings.tagline || '').slice(0, 200),
+    upiId: String(settings.upiId || 'lovewish.pay@upi').slice(0, 120),
+    upiMerchantName: String(settings.upiMerchantName || '').slice(0, 120),
+    paymentInstructions: String(settings.paymentInstructions || '').slice(0, 2000),
+    supportEmail: String(settings.supportEmail || '').slice(0, 150),
+    supportPhone: String(settings.supportPhone || '').slice(0, 40),
+    whatsappNumber: String(settings.whatsappNumber || '').slice(0, 40),
+    heroBannerTitle: String(settings.heroBannerTitle || '').slice(0, 200),
+    heroBannerSubtitle: String(settings.heroBannerSubtitle || '').slice(0, 400),
+    disabledThemes: Array.isArray(settings.disabledThemes)
+      ? settings.disabledThemes.slice(0, 35).map((t) => String(t).slice(0, 60)).filter(Boolean)
+      : [],
+    enableNewExperienceEngine: settings.enableNewExperienceEngine !== false,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    // Only include upiQrUrl when it is empty (explicit clear) or passed strict validation
+    const fullPayload: Record<string, unknown> = qrValid
+      ? { ...basePayload, upiQrUrl: safeQrUrl }
+      : { ...basePayload };
+    await setDoc(doc(db, 'platformSettings', 'public'), fullPayload, { merge: true });
+    return {
+      synced: true,
+      qrCloudPersisted: qrValid,
+      ...(qrValid ? {} : { qrReason: 'invalid' }),
+    };
+  } catch (error: any) {
+    const code = String(error?.code || '').toLowerCase();
+    // If live deployed Firestore rules still cap upiQrUrl at 2000 chars, keep non-QR settings
+    // synced WITHOUT blanking any previously valid QR stored in Firestore.
+    if (isInlineDurableQr && (code.includes('permission-denied') || String(error?.message || '').toLowerCase().includes('permission'))) {
+      try {
+        await setDoc(doc(db, 'platformSettings', 'public'), basePayload, { merge: true });
+        return { synced: true, qrCloudPersisted: false, qrReason: 'rules_limit' };
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.WRITE, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ============================================================================
+// USERS, ORDERS, PAYMENTS & REALTIME SUBSCRIPTIONS
+// ============================================================================
+
+export async function saveUserProfileToFirestore(
+  profile: UserProfile,
+  options?: { allowAnonymousCreate?: boolean }
+): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  const currentUser = auth?.currentUser;
+  if (!db || !currentUser) return;
+  const canWrite = Boolean(
+    currentUser.emailVerified || (options?.allowAnonymousCreate && currentUser.isAnonymous && currentUser.uid === profile.uid)
+  );
+  if (!canWrite) return;
+  const path = `users/${profile.uid}`;
+  const docRef = doc(db, 'users', profile.uid);
+  const adminMode = isFirebaseVerifiedAdmin();
+
+  try {
+    const existing = currentUser.isAnonymous ? null : await getDoc(docRef);
+    if (existing?.exists()) {
+      if (adminMode) {
+        await updateDoc(docRef, {
+          email: String(profile.email || '').slice(0, 200),
+          fullName: String(profile.fullName || 'Customer').slice(0, 120),
+          mobile: String(profile.mobile || '').slice(0, 30),
+          status: profile.status,
+          updatedAt: serverTimestamp(),
+        });
+      } else if (currentUser.uid === profile.uid) {
+        await updateDoc(docRef, {
+          fullName: String(profile.fullName || 'Customer').slice(0, 120),
+          mobile: String(profile.mobile || '').slice(0, 30),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else if (adminMode || currentUser.uid === profile.uid) {
+      await setDoc(docRef, {
+        uid: profile.uid,
+        email: String(profile.email || '').slice(0, 200),
+        fullName: String(profile.fullName || 'Customer').slice(0, 120),
+        mobile: String(profile.mobile || '').slice(0, 30),
+        role: 'customer',
+        status: adminMode ? profile.status : 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    // Ignore already-exists errors on anonymous create retry
+    if (currentUser.isAnonymous && String((error as any)?.code || '').includes('permission-denied')) {
+      return;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncOrderToFirestore(
+  order: OrderRecord,
+  options?: { allowAnonymousOwner?: boolean; orderAccessTokenHash?: string }
+): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  const currentUser = auth?.currentUser;
+  if (!db || !currentUser) return;
+  const isAnonAllowed = Boolean(
+    options?.allowAnonymousOwner && currentUser.isAnonymous && currentUser.uid === order.customerUid
+  );
+  if (!currentUser.emailVerified && !isAnonAllowed) return;
+  const path = `orders/${order.id}`;
+  const docRef = doc(db, 'orders', order.id);
+  const adminMode = isFirebaseVerifiedAdmin();
+  const safeTokenHash =
+    options?.orderAccessTokenHash && /^[a-f0-9]{64}$/.test(options.orderAccessTokenHash)
+      ? options.orderAccessTokenHash
+      : order.orderAccessTokenHash && /^[a-f0-9]{64}$/.test(order.orderAccessTokenHash)
+      ? order.orderAccessTokenHash
+      : undefined;
+
+  try {
+    const existing = await getDoc(docRef).catch(() => null);
+    if (existing?.exists()) {
+      if (adminMode) {
+        await updateDoc(
+          docRef,
+          stripUndefined({
+            status: order.status,
+            paymentStatus: toFirestoreCompatPaymentStatus(order.paymentStatus),
+            projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
+            linkedFromUid: order.linkedFromUid ? String(order.linkedFromUid).slice(0, 128) : undefined,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } else if (
+        currentUser.uid === order.customerUid &&
+        existing.data()?.status === 'pending_payment' &&
+        order.status === 'payment_submitted'
+      ) {
+        await updateDoc(docRef, {
+          status: 'payment_submitted',
+          paymentStatus: 'submitted',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else if (adminMode || currentUser.uid === order.customerUid) {
+      await setDoc(
+        docRef,
+        stripUndefined({
+          id: order.id,
+          orderCode: String(order.orderCode).slice(0, 128),
+          customerUid: order.customerUid,
+          customerName: String(order.customerName || '').slice(0, 120),
+          customerMobile: String(order.customerMobile || '').slice(0, 30),
+          customerEmail: String(order.customerEmail || '').slice(0, 200),
+          partnerName: String(order.partnerName || '').slice(0, 120),
+          categoryId: order.categoryId,
+          categorySlug: String(order.categorySlug || '').slice(0, 80),
+          categoryName: String(order.categoryName || '').slice(0, 120),
+          packageId: order.packageId,
+          packageName: String(order.packageName || '').slice(0, 120),
+          occasionDate: String(order.occasionDate || '').slice(0, 40),
+          relationshipNote: String(order.relationshipNote || '').slice(0, 1000),
+          amount: Number(order.amount || 0),
+          currency: String(order.currency || 'INR').slice(0, 10),
+          status: adminMode ? order.status : 'pending_payment',
+          paymentStatus: adminMode ? toFirestoreCompatPaymentStatus(order.paymentStatus) : 'pending',
+          projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
+          isGuestOrder: order.isGuestOrder || currentUser.isAnonymous ? true : undefined,
+          orderAccessTokenHash: safeTokenHash,
+          orderAccessTokenExpiresAt: order.orderAccessTokenExpiresAt
+            ? String(order.orderAccessTokenExpiresAt).slice(0, 60)
+            : undefined,
+          linkedFromUid: order.linkedFromUid ? String(order.linkedFromUid).slice(0, 128) : undefined,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function savePaymentToFirestore(
+  payment: PaymentRecord,
+  options?: { allowAnonymousOwner?: boolean }
+): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  const currentUser = auth?.currentUser;
+  if (!db || !currentUser) return;
+  const isAnonAllowed = Boolean(
+    options?.allowAnonymousOwner && currentUser.isAnonymous && currentUser.uid === payment.customerUid
+  );
+  if (!currentUser.emailVerified && !isAnonAllowed) return;
+  const path = `payments/${payment.id}`;
+  const docRef = doc(db, 'payments', payment.id);
+  const adminMode = isFirebaseVerifiedAdmin();
+
+  try {
+    const existing = await getDoc(docRef).catch(() => null);
+    if (existing?.exists()) {
+      if (adminMode) {
+        const updatePayload: Record<string, unknown> = {
+          upiId: String(payment.upiId || '').slice(0, 120),
+          utrNumber: String(payment.utrNumber || '').slice(0, 100),
+          screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+          status: toFirestoreCompatPaymentStatus(payment.status),
+          adminNote: String(payment.adminNote || '').slice(0, 500),
+          updatedAt: serverTimestamp(),
+        };
+        if (payment.verifiedBy) updatePayload.verifiedBy = String(payment.verifiedBy).slice(0, 128);
+        if (payment.verifiedAt) {
+          updatePayload.verifiedAt = Timestamp.fromDate(new Date(payment.verifiedAt));
+        }
+        await updateDoc(docRef, updatePayload);
+      } else if (
+        currentUser.uid === payment.customerUid &&
+        existing.data()?.status === 'pending' &&
+        payment.status === 'submitted'
+      ) {
+        await updateDoc(docRef, {
+          utrNumber: String(payment.utrNumber || '').slice(0, 100),
+          screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+          status: 'submitted',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else if (
+      adminMode ||
+      (currentUser.uid === payment.customerUid &&
+        (payment.status === 'pending' || payment.status === 'submitted'))
+    ) {
+      const createPayload: Record<string, unknown> = {
+        id: payment.id,
+        orderId: payment.orderId,
+        orderCode: String(payment.orderCode || '').slice(0, 40),
+        customerUid: payment.customerUid,
+        customerName: String(payment.customerName || '').slice(0, 120),
+        customerMobile: String(payment.customerMobile || '').slice(0, 30),
+        amount: Number(payment.amount || 0),
+        method: 'upi',
+        upiId: String(payment.upiId || '').slice(0, 120),
+        utrNumber: String(payment.utrNumber || '').slice(0, 100),
+        screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+        status: adminMode
+          ? toFirestoreCompatPaymentStatus(payment.status)
+          : payment.status === 'submitted'
+          ? 'submitted'
+          : 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (adminMode) {
+        if (payment.adminNote) createPayload.adminNote = String(payment.adminNote).slice(0, 500);
+        if (payment.verifiedBy) createPayload.verifiedBy = String(payment.verifiedBy).slice(0, 128);
+        if (payment.verifiedAt) {
+          createPayload.verifiedAt = Timestamp.fromDate(new Date(payment.verifiedAt));
+        }
+      }
+      await setDoc(docRef, createPayload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export const PAYMENT_PROOF_REF_PREFIX = 'firestore:payments/';
+
+export function buildPaymentProofRef(paymentId: string): string {
+  return `${PAYMENT_PROOF_REF_PREFIX}${paymentId}/proof/latest`;
+}
+
+export function extractPaymentIdFromProofRef(ref?: string): string | null {
+  if (!ref || typeof ref !== 'string') return null;
+  const m = /^firestore:payments\/([a-zA-Z0-9_-]{1,128})\/proof\/latest$/.exec(ref.trim());
+  return m ? m[1] : null;
+}
+
+/**
+ * Compresses and saves a private UPI payment proof screenshot inside an owner/admin-only
+ * Firestore subcollection doc (`payments/{paymentId}/proof/latest`).
+ */
+export async function savePaymentProofToFirestore(
+  paymentId: string,
+  customerUid: string,
+  dataUrl: string,
+  fileName: string
+): Promise<string> {
+  const { db, auth } = getFirebaseClient();
+  const currentUser = auth?.currentUser;
+  if (!db || !currentUser || currentUser.uid !== customerUid) {
+    throw new Error('Please sign in with the order session account to save payment proof to cloud storage.');
+  }
+  const safeDataUrl = await compressBase64Image(dataUrl, 720, 0.62);
+  if (!safeDataUrl.startsWith('data:image/') || safeDataUrl.length > 350_000) {
+    throw new Error(
+      'Payment screenshot is still too large after compression. Please choose a smaller image or submit your UTR number.'
+    );
+  }
+  const docPath = `payments/${paymentId}/proof/latest`;
+  try {
+    await setDoc(doc(db, 'payments', paymentId, 'proof', 'latest'), {
+      paymentId,
+      customerUid,
+      fileName: String(fileName || 'upi_proof.jpg').slice(0, 120),
+      mimeType: safeDataUrl.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg',
+      dataUrl: safeDataUrl,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return buildPaymentProofRef(paymentId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function fetchPaymentProofFromFirestore(paymentId: string): Promise<string | null> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return null;
+  const docPath = `payments/${paymentId}/proof/latest`;
+  try {
+    const snap = await getDoc(doc(db, 'payments', paymentId, 'proof', 'latest'));
+    if (!snap.exists()) return null;
+    const data = snap.data() as { dataUrl?: unknown };
+    return typeof data?.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')
+      ? data.dataUrl
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persists a newly created customer order (verified Google OR anonymous guest) and initial pending
+ * payment record directly in Firestore. Writes user/order before payment so rules' exists()/get() pass.
+ */
+export async function createOrderAndPaymentInFirestore(
+  userProfile: UserProfile,
+  order: OrderRecord,
+  payment: PaymentRecord,
+  options?: { allowAnonymousOwner?: boolean; orderAccessTokenHash?: string }
+): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  const currentUser = auth?.currentUser;
+  const isAnonAllowed = Boolean(options?.allowAnonymousOwner && currentUser?.isAnonymous);
+  if (!db || !currentUser || (!currentUser.emailVerified && !isAnonAllowed)) {
+    throw new Error('Firebase session is required to persist your order to the cloud database.');
+  }
+  if (currentUser.uid !== order.customerUid || currentUser.uid !== payment.customerUid) {
+    throw new Error('Order ownership mismatch. Please sign in again.');
+  }
+
+  await saveUserProfileToFirestore(userProfile, { allowAnonymousCreate: isAnonAllowed });
+  await syncOrderToFirestore(order, {
+    allowAnonymousOwner: isAnonAllowed,
+    orderAccessTokenHash: options?.orderAccessTokenHash,
+  });
+  await savePaymentToFirestore(payment, { allowAnonymousOwner: isAnonAllowed });
+}
+
+export async function createGuestOrderAndPaymentInFirestore(
+  userProfile: UserProfile,
+  order: OrderRecord,
+  payment: PaymentRecord,
+  orderAccessTokenHash?: string
+): Promise<void> {
+  return createOrderAndPaymentInFirestore(userProfile, order, payment, {
+    allowAnonymousOwner: true,
+    orderAccessTokenHash,
+  });
+}
+
+/**
+ * Atomically submits UPI payment proof (UTR / proof marker) updating both payment and order docs.
+ * Supports both verified Google customers and anonymous guest checkout owners on pending orders.
+ */
+export async function submitCustomerPaymentProofInFirestore(
+  order: OrderRecord,
+  payment: PaymentRecord
+): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  const currentUser = auth?.currentUser;
+  if (!db || !currentUser) {
+    throw new Error('An active order session is required to submit payment proof.');
+  }
+  if (currentUser.uid !== order.customerUid || currentUser.uid !== payment.customerUid) {
+    throw new Error('Not authorized to submit proof for this order.');
+  }
+
+  const orderPath = `orders/${order.id}`;
+  const payPath = `payments/${payment.id}`;
+  const orderRef = doc(db, 'orders', order.id);
+  const payRef = doc(db, 'payments', payment.id);
+
+  try {
+    const [orderSnap, paySnap] = await Promise.all([getDoc(orderRef), getDoc(payRef)]);
+    if (!orderSnap.exists()) {
+      await syncOrderToFirestore(
+        {
+          ...order,
+          status: 'pending_payment',
+          paymentStatus: 'pending',
+        },
+        { allowAnonymousOwner: currentUser.isAnonymous }
+      );
+    }
+    const batch = writeBatch(db);
+    if (paySnap.exists()) {
+      if (paySnap.data()?.status === 'pending') {
+        batch.update(payRef, {
+          utrNumber: String(payment.utrNumber || '').slice(0, 100),
+          screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+          status: 'submitted',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else {
+      batch.set(
+        payRef,
+        stripUndefined({
+          id: payment.id,
+          orderId: payment.orderId,
+          orderCode: String(payment.orderCode || '').slice(0, 40),
+          customerUid: payment.customerUid,
+          customerName: String(payment.customerName || '').slice(0, 120),
+          customerMobile: String(payment.customerMobile || '').slice(0, 30),
+          amount: Number(payment.amount || 0),
+          method: 'upi',
+          upiId: String(payment.upiId || '').slice(0, 120),
+          utrNumber: String(payment.utrNumber || '').slice(0, 100),
+          screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+          status: 'submitted',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    const currentOrderStatus = orderSnap.exists() ? orderSnap.data()?.status : 'pending_payment';
+    if (currentOrderStatus === 'pending_payment') {
+      batch.update(orderRef, {
+        status: 'payment_submitted',
+        paymentStatus: 'submitted',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${orderPath}|${payPath}`);
+  }
+}
+
+export async function fetchOrderForPaymentFromFirestore(
+  orderIdOrCode: string
+): Promise<{ order: OrderRecord; payment: PaymentRecord | null } | null> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return null;
+  try {
+    let order: OrderRecord | null = null;
+    const directSnap = await getDoc(doc(db, 'orders', orderIdOrCode)).catch(() => null);
+    if (directSnap?.exists()) {
+      order = normalizeFirestoreRecord(directSnap.data() as OrderRecord);
+    } else {
+      const ordersQ = query(
+        collection(db, 'orders'),
+        where('customerUid', '==', auth.currentUser.uid),
+        limit(50)
+      );
+      const orderSnaps = await getDocs(ordersQ);
+      const matched = orderSnaps.docs
+        .map((d) => normalizeFirestoreRecord(d.data() as OrderRecord))
+        .find((o) => o.id === orderIdOrCode || o.orderCode === orderIdOrCode);
+      if (matched) order = matched;
+    }
+
+    if (!order) return null;
+
+    // Single-field customerUid query avoids requiring a composite (orderId, customerUid) index
+    const payQ = query(
+      collection(db, 'payments'),
+      where('customerUid', '==', order.customerUid),
+      limit(50)
+    );
+    const paySnaps = await getDocs(payQ);
+    const payment =
+      paySnaps.docs
+        .map((d) => normalizeFirestoreRecord(d.data() as PaymentRecord))
+        .find((p) => p.orderId === order!.id) || null;
+    return { order, payment };
+  } catch (error) {
+    if (isTransientFirestoreError(error)) return null;
+    return null;
+  }
+}
+
+/**
+ * Atomic Super Admin manual UPI payment review write across payment, order, user, project,
+ * sanitized public share, and immutable activity log.
+ */
+export async function reviewPaymentAtomicInFirestore(params: {
+  payment: PaymentRecord;
+  order: OrderRecord;
+  customerProfile?: UserProfile;
+  project?: SurpriseProject | null;
+  action: 'verify' | 'reject' | 'refund';
+}): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !isFirebaseVerifiedAdmin() || !auth?.currentUser) {
+    throw new Error(
+      'Super Admin verified Google Sign-In is required to approve or reject UPI payments in Firestore.'
+    );
+  }
+
+  const { payment, order, customerProfile, project, action } = params;
+  const batch = writeBatch(db);
+  const payRef = doc(db, 'payments', payment.id);
+  const orderRef = doc(db, 'orders', order.id);
+
+  const [paySnap, orderSnap] = await Promise.all([getDoc(payRef), getDoc(orderRef)]);
+
+  const compatPayStatus = toFirestoreCompatPaymentStatus(payment.status);
+  const compatOrderPayStatus = toFirestoreCompatPaymentStatus(order.paymentStatus);
+
+  const payUpdate: Record<string, unknown> = {
+    upiId: String(payment.upiId || '').slice(0, 120),
+    utrNumber: String(payment.utrNumber || '').slice(0, 100),
+    screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+    status: compatPayStatus,
+    adminNote: String(payment.adminNote || '').slice(0, 500),
+    verifiedBy: String(payment.verifiedBy || auth.currentUser.uid).slice(0, 128),
+    updatedAt: serverTimestamp(),
+  };
+  if (payment.verifiedAt) {
+    payUpdate.verifiedAt = Timestamp.fromDate(new Date(payment.verifiedAt));
+  }
+  if (paySnap.exists()) {
+    batch.update(payRef, payUpdate);
+  } else {
+    batch.set(
+      payRef,
+      stripUndefined({
+        id: payment.id,
+        orderId: payment.orderId,
+        orderCode: String(payment.orderCode || '').slice(0, 40),
+        customerUid: payment.customerUid,
+        customerName: String(payment.customerName || '').slice(0, 120),
+        customerMobile: String(payment.customerMobile || '').slice(0, 30),
+        amount: Number(payment.amount || 0),
+        method: 'upi',
+        ...payUpdate,
+        createdAt: serverTimestamp(),
+      })
+    );
+  }
+
+  if (orderSnap.exists()) {
+    batch.update(
+      orderRef,
+      stripUndefined({
+        status: order.status,
+        paymentStatus: compatOrderPayStatus,
+        projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } else {
+    batch.set(
+      orderRef,
+      stripUndefined({
+        id: order.id,
+        orderCode: String(order.orderCode).slice(0, 40),
+        customerUid: order.customerUid,
+        customerName: String(order.customerName || '').slice(0, 120),
+        customerMobile: String(order.customerMobile || '').slice(0, 30),
+        customerEmail: String(order.customerEmail || '').slice(0, 200),
+        partnerName: String(order.partnerName || '').slice(0, 120),
+        categoryId: order.categoryId,
+        categorySlug: String(order.categorySlug || '').slice(0, 80),
+        categoryName: String(order.categoryName || '').slice(0, 120),
+        packageId: order.packageId,
+        packageName: String(order.packageName || '').slice(0, 120),
+        occasionDate: String(order.occasionDate || '').slice(0, 40),
+        relationshipNote: String(order.relationshipNote || '').slice(0, 1000),
+        amount: Number(order.amount || 0),
+        currency: String(order.currency || 'INR').slice(0, 10),
+        status: order.status,
+        paymentStatus: compatOrderPayStatus,
+        projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+
+  if (action === 'verify' && customerProfile) {
+    batch.set(
+      doc(db, 'users', customerProfile.uid),
+      {
+        uid: customerProfile.uid,
+        email: String(customerProfile.email || '').slice(0, 200),
+        fullName: String(customerProfile.fullName || 'Customer').slice(0, 120),
+        mobile: String(customerProfile.mobile || '').slice(0, 30),
+        role: 'customer',
+        status: 'active',
+        createdAt: customerProfile.createdAt
+          ? Timestamp.fromDate(new Date(customerProfile.createdAt))
+          : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
+  if (action === 'verify' && project) {
+    const safeProjectConfig = fitConfigUnderFirestoreLimit(
+      sanitizeConfigForPublicShare(project.config)
+    );
+    batch.set(
+      doc(db, 'surpriseProjects', project.id),
+      stripUndefined({
+        id: project.id,
+        shareId: project.shareId,
+        ownerUid: project.ownerUid,
+        orderId: project.orderId,
+        categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+        categorySlug: String(project.categorySlug || '').slice(0, 80),
+        title: String(project.title || '').slice(0, 200),
+        isPublic: Boolean(project.isPublic),
+        isActive: Boolean(project.isActive),
+        config: safeProjectConfig,
+        viewCount: Number(project.viewCount || 0),
+        createdAt: project.createdAt ? Timestamp.fromDate(new Date(project.createdAt)) : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    const existingShareSnap = await getDoc(doc(db, 'publicShares', project.shareId)).catch(() => null);
+    const existingShareData = existingShareSnap?.exists()
+      ? (existingShareSnap.data() as FirestorePublicShareDoc)
+      : null;
+    const preservedLockedPayload =
+      project.config?.siteLockEnabled && existingShareData && isEncryptedSurprisePayload(existingShareData.lockedPayload)
+        ? existingShareData.lockedPayload
+        : undefined;
+    const effectiveSiteLock = Boolean(project.config?.siteLockEnabled && preservedLockedPayload);
+    const shareConfig = effectiveSiteLock
+      ? buildMinimalLockedTeaserConfig(safeProjectConfig)
+      : safeProjectConfig;
+    batch.set(
+      doc(db, 'publicShares', project.shareId),
+      stripUndefined({
+        id: project.shareId,
+        shareId: project.shareId,
+        projectId: project.id,
+        categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+        categorySlug: String(project.categorySlug || '').slice(0, 80),
+        title: String(project.title || '').slice(0, 200),
+        isPublic: Boolean(project.isPublic),
+        isActive: Boolean(project.isActive),
+        siteLockEnabled: effectiveSiteLock,
+        lockedPayload: effectiveSiteLock ? preservedLockedPayload : undefined,
+        config: shareConfig,
+        viewCount: Number(project.viewCount || 0),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+
+  const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  batch.set(doc(db, 'activityLogs', logId), {
+    id: logId,
+    actorUid: auth.currentUser.uid,
+    actorEmail: String(auth.currentUser.email || '').slice(0, 200),
+    actorRole: 'super_admin',
+    action:
+      action === 'verify'
+        ? 'UPI_PAYMENT_VERIFIED'
+        : action === 'reject'
+        ? 'UPI_PAYMENT_REJECTED'
+        : 'UPI_PAYMENT_REFUNDED',
+    targetType: 'payment',
+    targetId: payment.id,
+    details: `${order.orderCode} (${action}) — ₹${payment.amount}`,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `payments/${payment.id}`);
+  }
+}
+
+export async function fetchCustomerOrdersFromFirestore(uid: string): Promise<OrderRecord[]> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return [];
+  const colPath = 'orders';
+  try {
+    const q = query(collection(db, colPath), where('customerUid', '==', uid), limit(50));
+    const snaps = await getDocsFresh(q);
+    return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as OrderRecord));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function fetchCustomerPaymentsFromFirestore(uid: string): Promise<PaymentRecord[]> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return [];
+  const colPath = 'payments';
+  try {
+    const q = query(collection(db, colPath), where('customerUid', '==', uid), limit(50));
+    const snaps = await getDocsFresh(q);
+    return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as PaymentRecord));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function fetchCustomerProjectsFromFirestore(uid: string): Promise<SurpriseProject[]> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return [];
+  const colPath = 'surpriseProjects';
+  try {
+    const q = query(collection(db, colPath), where('ownerUid', '==', uid), limit(50));
+    const snaps = await getDocsFresh(q);
+    return snaps.docs.map((d) => normalizeFirestoreRecord(d.data() as SurpriseProject));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+}
+
+export async function fetchCustomerProjectByIdFromFirestore(
+  projectId: string
+): Promise<SurpriseProject | null> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return null;
+  const docPath = `surpriseProjects/${projectId}`;
+  try {
+    const snap = await getDocFresh(doc(db, 'surpriseProjects', projectId));
+    if (!snap.exists()) return null;
+    return normalizeFirestoreRecord(snap.data() as SurpriseProject);
+  } catch (error) {
+    if (isTransientFirestoreError(error)) return null;
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+}
+
+export function subscribeCustomerOrdersFromFirestore(
+  uid: string,
+  onData: (orders: OrderRecord[]) => void
+): Unsubscribe {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return () => {};
+  const colPath = 'orders';
+  const q = query(collection(db, colPath), where('customerUid', '==', uid), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => normalizeFirestoreRecord(d.data() as OrderRecord)));
+    },
+    (error) => {
+      console.warn(`Firestore live listener warning (${colPath}):`, error?.message || error);
+    }
+  );
+}
+
+export function subscribePaymentFromFirestore(
+  paymentId: string,
+  onData: (payment: PaymentRecord) => void
+): Unsubscribe {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return () => {};
+  const docPath = `payments/${paymentId}`;
+  return onSnapshot(
+    doc(db, 'payments', paymentId),
+    (snap) => {
+      if (snap.exists()) {
+        onData(normalizeFirestoreRecord(snap.data() as PaymentRecord));
+      }
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, docPath);
+    }
+  );
+}
+
+export function subscribeAdminPaymentsFromFirestore(
+  onData: (payments: PaymentRecord[]) => void
+): Unsubscribe {
+  const { db } = getFirebaseClient();
+  if (!db || !isFirebaseVerifiedAdmin()) return () => {};
+  const colPath = 'payments';
+  const q = query(collection(db, colPath), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => normalizeFirestoreRecord(d.data() as PaymentRecord)));
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, colPath);
+    }
+  );
+}
+
+// ============================================================================
+// SURPRISE PROJECTS & SANITIZED PUBLIC SHARES
+// ============================================================================
+
+export async function syncPublicShareToFirestore(
+  project: SurpriseProject,
+  previousShareId?: string,
+  options?: { siteLockPassphrase?: string; clearSiteLock?: boolean }
+): Promise<{ encryptedUpdated: boolean; needsPassphraseForUpdate?: boolean }> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) {
+    return { encryptedUpdated: false };
+  }
+
+  const sharePath = `publicShares/${project.shareId}`;
+  const shareRef = doc(db, 'publicShares', project.shareId);
+  const adminMode = isFirebaseVerifiedAdmin();
+
+  if (previousShareId && previousShareId !== project.shareId) {
+    try {
+      await deleteDoc(doc(db, 'publicShares', previousShareId));
+    } catch {
+      // Ignore if previous share wasn't stored in Firestore
+    }
+  }
+
+  const siteLockEnabled = options?.clearSiteLock ? false : Boolean(project.config?.siteLockEnabled);
+  const safeConfig = sanitizeConfigForPublicShare(project.config);
+
+  try {
+    const existing = await getDoc(shareRef);
+    const existingData = existing.exists() ? (existing.data() as FirestorePublicShareDoc) : null;
+    let encryptedUpdated = false;
+    let needsPassphraseForUpdate = false;
+    let nextConfig: Record<string, unknown> = safeConfig as unknown as Record<string, unknown>;
+    let nextLockedPayload: EncryptedSurprisePayload | undefined;
+
+    if (siteLockEnabled) {
+      // Zero-knowledge protection: NEVER store private locked config, plaintext passwords, or password hashes in publicShares.
+      nextConfig = buildMinimalLockedTeaserConfig(safeConfig) as Record<string, unknown>;
+      const passphrase = options?.siteLockPassphrase?.trim() || '';
+      if (passphrase) {
+        nextLockedPayload = await encryptSurpriseConfig(safeConfig, passphrase);
+        encryptedUpdated = true;
+      } else if (existingData && isEncryptedSurprisePayload(existingData.lockedPayload)) {
+        nextLockedPayload = existingData.lockedPayload;
+        needsPassphraseForUpdate = true;
+      } else {
+        needsPassphraseForUpdate = true;
+      }
+    }
+
+    if (existing.exists()) {
+      const updatePayload: Record<string, unknown> = stripUndefined({
+        title: String(project.title || '').slice(0, 200),
+        categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+        categorySlug: String(project.categorySlug || '').slice(0, 80),
+        isPublic: Boolean(project.isPublic),
+        siteLockEnabled,
+        lockedPayload: siteLockEnabled
+          ? nextLockedPayload
+          : existingData?.lockedPayload
+          ? deleteField()
+          : undefined,
+        config: nextConfig,
+        updatedAt: serverTimestamp(),
+      });
+      if (adminMode) {
+        updatePayload.isActive = Boolean(project.isActive);
+      }
+      await updateDoc(shareRef, updatePayload);
+    } else {
+      await setDoc(
+        shareRef,
+        stripUndefined({
+          id: project.shareId,
+          shareId: project.shareId,
+          projectId: project.id,
+          categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+          categorySlug: String(project.categorySlug || '').slice(0, 80),
+          title: String(project.title || '').slice(0, 200),
+          isPublic: Boolean(project.isPublic),
+          isActive: Boolean(project.isActive),
+          siteLockEnabled,
+          lockedPayload: siteLockEnabled ? nextLockedPayload : undefined,
+          config: nextConfig,
+          viewCount: Number(project.viewCount || 0),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    return { encryptedUpdated, needsPassphraseForUpdate };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, sharePath);
+  }
+}
+
+/**
+ * Atomically syncs a customer's SurpriseProject (stripping plaintext passwords) and sanitized/encrypted
+ * PublicShare document (plus retiring any previous shareId) inside a single Firestore writeBatch.
+ */
+export async function syncProjectToFirestore(
+  project: SurpriseProject,
+  options?: { previousShareId?: string; siteLockPassphrase?: string; clearSiteLock?: boolean }
+): Promise<{
+  synced: boolean;
+  reason?: 'unauthenticated' | 'unverified';
+  encryptedUpdated: boolean;
+  needsPassphraseForUpdate?: boolean;
+  skippedShareWrite?: boolean;
+}> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) {
+    return { synced: false, reason: 'unauthenticated', encryptedUpdated: false };
+  }
+  if (!auth.currentUser.emailVerified) {
+    return { synced: false, reason: 'unverified', encryptedUpdated: false };
+  }
+
+  const docPath = `surpriseProjects/${project.id}`;
+  const sharePath = `publicShares/${project.shareId}`;
+  const docRef = doc(db, 'surpriseProjects', project.id);
+  const shareRef = doc(db, 'publicShares', project.shareId);
+  const adminMode = isFirebaseVerifiedAdmin();
+
+  // Never store plaintext passwords inside surpriseProjects or publicShares.
+  const safeProjectConfig = fitConfigUnderFirestoreLimit(
+    sanitizeConfigForPublicShare(project.config)
+  );
+  const siteLockEnabled = options?.clearSiteLock ? false : Boolean(project.config?.siteLockEnabled);
+
+  try {
+    const [existingProjSnap, existingShareSnap] = await Promise.all([
+      getDoc(docRef),
+      getDoc(shareRef),
+    ]);
+    const existingShareData = existingShareSnap.exists()
+      ? (existingShareSnap.data() as FirestorePublicShareDoc)
+      : null;
+
+    let encryptedUpdated = false;
+    let needsPassphraseForUpdate = false;
+    let skippedShareWrite = false;
+    let nextShareConfig: Record<string, unknown> =
+      safeProjectConfig as unknown as Record<string, unknown>;
+    let nextLockedPayload: EncryptedSurprisePayload | undefined;
+
+    if (siteLockEnabled) {
+      nextShareConfig = buildMinimalLockedTeaserConfig(
+        safeProjectConfig
+      ) as Record<string, unknown>;
+      const passphrase = options?.siteLockPassphrase?.trim() || '';
+      if (passphrase) {
+        nextLockedPayload = await encryptSurpriseConfig(safeProjectConfig, passphrase);
+        encryptedUpdated = true;
+      } else if (existingShareData && isEncryptedSurprisePayload(existingShareData.lockedPayload)) {
+        nextLockedPayload = existingShareData.lockedPayload;
+        needsPassphraseForUpdate = true;
+      } else {
+        // Under hardened rules, NEVER write a locked publicShare without a valid encrypted lockedPayload.
+        needsPassphraseForUpdate = true;
+        skippedShareWrite = true;
+      }
+    }
+
+    const ownerMismatchRecreate =
+      existingProjSnap.exists() &&
+      adminMode &&
+      existingProjSnap.data()?.ownerUid !== project.ownerUid;
+
+    if (ownerMismatchRecreate) {
+      // ownerUid is immutable under Firestore update rules; delete before recreating in the batch.
+      await deleteDoc(docRef);
+    }
+
+    const batch = writeBatch(db);
+    let wroteAny = false;
+
+    if (existingProjSnap.exists() && !ownerMismatchRecreate) {
+      if (adminMode) {
+        batch.update(docRef, {
+          title: String(project.title || '').slice(0, 200),
+          shareId: project.shareId,
+          isPublic: Boolean(project.isPublic),
+          isActive: Boolean(project.isActive),
+          config: safeProjectConfig,
+          updatedAt: serverTimestamp(),
+        });
+        wroteAny = true;
+      } else if (auth.currentUser.uid === project.ownerUid) {
+        batch.update(docRef, {
+          title: String(project.title || '').slice(0, 200),
+          shareId: project.shareId,
+          isPublic: Boolean(project.isPublic),
+          config: safeProjectConfig,
+          updatedAt: serverTimestamp(),
+        });
+        wroteAny = true;
+      }
+    } else if (adminMode) {
+      batch.set(
+        docRef,
+        stripUndefined({
+          id: project.id,
+          shareId: project.shareId,
+          ownerUid: project.ownerUid,
+          orderId: project.orderId,
+          categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+          categorySlug: String(project.categorySlug || '').slice(0, 80),
+          title: String(project.title || '').slice(0, 200),
+          isPublic: Boolean(project.isPublic),
+          isActive: Boolean(project.isActive),
+          config: safeProjectConfig,
+          viewCount: Number(project.viewCount || 0),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      wroteAny = true;
+    }
+
+    if (!skippedShareWrite && (adminMode || auth.currentUser.uid === project.ownerUid)) {
+      if (options?.previousShareId && options.previousShareId !== project.shareId) {
+        batch.delete(doc(db, 'publicShares', options.previousShareId));
+        wroteAny = true;
+      }
+
+      if (existingShareSnap.exists()) {
+        const shareUpdate: Record<string, unknown> = stripUndefined({
+          title: String(project.title || '').slice(0, 200),
+          categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+          categorySlug: String(project.categorySlug || '').slice(0, 80),
+          isPublic: Boolean(project.isPublic),
+          siteLockEnabled,
+          lockedPayload: siteLockEnabled
+            ? nextLockedPayload
+            : existingShareData?.lockedPayload
+            ? deleteField()
+            : undefined,
+          config: nextShareConfig,
+          updatedAt: serverTimestamp(),
+        });
+        if (adminMode) {
+          shareUpdate.isActive = Boolean(project.isActive);
+        }
+        batch.update(shareRef, shareUpdate);
+        wroteAny = true;
+      } else {
+        batch.set(
+          shareRef,
+          stripUndefined({
+            id: project.shareId,
+            shareId: project.shareId,
+            projectId: project.id,
+            categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+            categorySlug: String(project.categorySlug || '').slice(0, 80),
+            title: String(project.title || '').slice(0, 200),
+            isPublic: Boolean(project.isPublic),
+            isActive: Boolean(project.isActive),
+            siteLockEnabled,
+            lockedPayload: siteLockEnabled ? nextLockedPayload : undefined,
+            config: nextShareConfig,
+            viewCount: adminMode ? Number(project.viewCount || 0) : 0,
+            updatedAt: serverTimestamp(),
+          })
+        );
+        wroteAny = true;
+      }
+    }
+
+    if (wroteAny) {
+      await batch.commit();
+    }
+
+    return {
+      synced: wroteAny,
+      encryptedUpdated,
+      needsPassphraseForUpdate,
+      skippedShareWrite,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${docPath}|${sharePath}`);
+  }
+}
+
+export async function fetchPublicShareFromFirestore(shareId: string): Promise<{
+  project: SurpriseProject;
+  siteLockEnabled: boolean;
+  lockedPayload?: EncryptedSurprisePayload;
+} | null> {
+  const { db } = getFirebaseClient();
+  if (!db) return null;
+  const docPath = `publicShares/${shareId}`;
+  try {
+    const snap = await getDocFresh(doc(db, 'publicShares', shareId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as FirestorePublicShareDoc;
+    const normalizedUpdatedAt = normalizeTimestampValue(data.updatedAt);
+    const validLockedPayload = isEncryptedSurprisePayload(data.lockedPayload)
+      ? data.lockedPayload
+      : undefined;
+    const siteLockEnabled = Boolean(data.siteLockEnabled);
+    const project: SurpriseProject = {
+      id: data.projectId || data.id,
+      shareId: data.shareId,
+      ownerUid: '',
+      orderId: '',
+      categoryId: data.categoryId || '',
+      categorySlug: data.categorySlug as SurpriseProject['categorySlug'],
+      title: data.title || 'LoveWish Surprise',
+      isPublic: Boolean(data.isPublic),
+      isActive: Boolean(data.isActive),
+      lockedPayload: siteLockEnabled ? validLockedPayload : undefined,
+      config: data.config,
+      viewCount: Number(data.viewCount || 0),
+      createdAt: normalizedUpdatedAt,
+      updatedAt: normalizedUpdatedAt,
+    };
+    return {
+      project,
+      siteLockEnabled,
+      lockedPayload: siteLockEnabled ? validLockedPayload : undefined,
+    };
+  } catch (error) {
+    if (isTransientFirestoreError(error)) {
+      return null;
+    }
+    handleFirestoreError(error, OperationType.GET, docPath);
+  }
+}
+
+export async function saveActivityLogToFirestore(log: ActivityLog): Promise<void> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser?.emailVerified) return;
+  const docPath = `activityLogs/${log.id}`;
+  const docRef = doc(db, 'activityLogs', log.id);
+  try {
+    const existing = await getDoc(docRef);
+    if (existing.exists()) return;
+    await setDoc(docRef, {
+      id: log.id,
+      actorUid: auth.currentUser.uid,
+      actorEmail: String(auth.currentUser.email || log.actorEmail || '').slice(0, 200),
+      actorRole: String(log.actorRole || 'super_admin').slice(0, 40),
+      action: String(log.action || 'ACTIVITY').slice(0, 120),
+      targetType: String(log.targetType || '').slice(0, 80),
+      targetId: String(log.targetId || '').slice(0, 128),
+      details: String(log.details || '').slice(0, 1000),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export interface AdminCloudStoreSnapshot {
+  categories: CategoryItem[];
+  packages: PackagePlan[];
+  settings: PlatformSettings | null;
+  customers: UserProfile[];
+  orders: OrderRecord[];
+  payments: PaymentRecord[];
+  projects: SurpriseProject[];
+}
+
+export async function fetchAdminCloudStoreSnapshot(): Promise<AdminCloudStoreSnapshot | null> {
+  const { db } = getFirebaseClient();
+  if (!db || !isFirebaseVerifiedAdmin()) return null;
+
+  const [
+    catSnaps,
+    pkgSnaps,
+    settingsSnap,
+    userSnaps,
+    orderSnaps,
+    paymentSnaps,
+    projectSnaps,
+  ] = await Promise.all([
+    getDocsFresh(query(collection(db, 'categories'), limit(50))).catch(() => null),
+    getDocsFresh(query(collection(db, 'packages'), limit(50))).catch(() => null),
+    getDocFresh(doc(db, 'platformSettings', 'public')).catch(() => null),
+    getDocsFresh(query(collection(db, 'users'), limit(50))).catch(() => null),
+    getDocsFresh(query(collection(db, 'orders'), limit(50))).catch(() => null),
+    getDocsFresh(query(collection(db, 'payments'), limit(50))).catch(() => null),
+    getDocsFresh(query(collection(db, 'surpriseProjects'), limit(50))).catch(() => null),
+  ]);
+
+  return {
+    categories: catSnaps
+      ? catSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as CategoryItem))
+      : [],
+    packages: pkgSnaps
+      ? pkgSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as PackagePlan))
+      : [],
+    settings:
+      settingsSnap && settingsSnap.exists()
+        ? normalizeFirestoreRecord(settingsSnap.data() as PlatformSettings)
+        : null,
+    customers: userSnaps
+      ? userSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as UserProfile))
+      : [],
+    orders: orderSnaps
+      ? orderSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as OrderRecord))
+      : [],
+    payments: paymentSnaps
+      ? paymentSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as PaymentRecord))
+      : [],
+    projects: projectSnaps
+      ? projectSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as SurpriseProject))
+      : [],
+  };
+}
+
+export async function syncFullStoreToFirestore(data: {
+  categories: CategoryItem[];
+  packages: PackagePlan[];
+  settings: PlatformSettings | null;
+  customers: UserProfile[];
+  orders: OrderRecord[];
+  payments: PaymentRecord[];
+  projects: SurpriseProject[];
+}): Promise<CloudSyncResult> {
+  if (!isFirebaseVerifiedAdmin()) {
+    return {
+      success: false,
+      message: `Sign in with verified Google Admin (${ADMIN_OWNER_EMAIL}) to sync directly to Cloud Firestore.`,
+    };
+  }
+
+  let syncedCount = 0;
+  for (const cat of data.categories.slice(0, 30)) {
+    await upsertCategoryToFirestore(cat);
+    syncedCount += 1;
+  }
+  for (const pkg of data.packages.slice(0, 30)) {
+    await upsertPackageToFirestore(pkg);
+    syncedCount += 1;
+  }
+  if (data.settings) {
+    await savePlatformSettingsToFirestore(data.settings);
+    syncedCount += 1;
+  }
+  for (const cust of data.customers.slice(0, 50)) {
+    await saveUserProfileToFirestore(cust);
+    syncedCount += 1;
+  }
+  for (const ord of data.orders.slice(0, 50)) {
+    await syncOrderToFirestore(ord);
+    syncedCount += 1;
+  }
+  for (const pay of data.payments.slice(0, 50)) {
+    await savePaymentToFirestore(pay);
+    syncedCount += 1;
+  }
+  for (const proj of data.projects.slice(0, 50)) {
+    await syncProjectToFirestore(proj);
+    syncedCount += 1;
+  }
+
+  return {
+    success: true,
+    message: `Synced ${syncedCount} records (catalog, orders, payments, projects & public shares) to Cloud Firestore.`,
+  };
+}
+
+async function fetchPaginatedDocsReadOnly(
+  collectionName: 'publicShares' | 'surpriseProjects' | 'orders' | 'payments' | 'users',
+  maxPages = 5,
+  pageSize = 100
+): Promise<{ docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number }> {
+  const { db } = getFirebaseClient();
+  if (!db) {
+    throw new Error('Firebase Firestore is not initialized.');
+  }
+  const results: RawAuditDoc[] = [];
+  let cursor: DocumentSnapshot | null = null;
+  let truncated = false;
+  let pagesScanned = 0;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const q: Query = cursor
+      ? query(collection(db, collectionName), orderBy(documentId()), startAfter(cursor), limit(pageSize))
+      : query(collection(db, collectionName), orderBy(documentId()), limit(pageSize));
+    const snap: QuerySnapshot = await getDocsFromServer(q);
+    pagesScanned += 1;
+    for (const d of snap.docs) {
+      results.push({ id: d.id, data: (d.data() || {}) as Record<string, any> });
+    }
+    if (snap.docs.length < pageSize) {
+      truncated = false;
+      break;
+    }
+    cursor = snap.docs[snap.docs.length - 1];
+    if (page === maxPages - 1) {
+      truncated = true;
+    }
+  }
+
+  return { docs: results, truncated, pagesScanned };
+}
+
+/**
+ * Strictly READ-ONLY legacy compatibility & security audit for Super Admins.
+ * Enforced server-side by Firestore Security Rules (isAdmin()).
+ * Performs zero writes/migrations and returns only counts, document IDs, and issue categories.
+ */
+export async function runReadOnlyLegacyShareAudit(options?: {
+  maxPages?: number;
+  pageSize?: number;
+}): Promise<LegacyShareAuditReport> {
+  if (!isFirebaseVerifiedAdmin()) {
+    throw new Error(
+      `Sign in with a verified Super Admin Google account (${ADMIN_OWNER_EMAILS.join(' or ')}) to run the read-only Firestore audit.`
+    );
+  }
+
+  const safeMaxPages = Math.min(Math.max(Math.floor(options?.maxPages ?? 5), 1), 20);
+  const safePageSize = Math.min(Math.max(Math.floor(options?.pageSize ?? 100), 10), 200);
+
+  let sharesResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
+  let projectsResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
+  let ordersResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
+  let paymentsResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
+  let usersResult: { docs: RawAuditDoc[]; truncated: boolean; pagesScanned: number };
+  try {
+    [sharesResult, projectsResult, ordersResult, paymentsResult, usersResult] = await Promise.all([
+      fetchPaginatedDocsReadOnly('publicShares', safeMaxPages, safePageSize),
+      fetchPaginatedDocsReadOnly('surpriseProjects', safeMaxPages, safePageSize),
+      fetchPaginatedDocsReadOnly('orders', safeMaxPages, safePageSize),
+      fetchPaginatedDocsReadOnly('payments', safeMaxPages, safePageSize),
+      fetchPaginatedDocsReadOnly('users', safeMaxPages, safePageSize),
+    ]);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'publicShares|surpriseProjects|orders|payments|users');
+  }
+
+  return evaluateLegacyShareAudit({
+    publicShares: sharesResult.docs,
+    projects: projectsResult.docs,
+    orders: ordersResult.docs,
+    payments: paymentsResult.docs,
+    users: usersResult.docs,
+    truncatedPublicShares: sharesResult.truncated,
+    truncatedProjects: projectsResult.truncated,
+    truncatedOrders: ordersResult.truncated,
+    truncatedPayments: paymentsResult.truncated,
+    truncatedUsers: usersResult.truncated,
+    pagesScannedPublicShares: sharesResult.pagesScanned,
+    pagesScannedProjects: projectsResult.pagesScanned,
+    pagesScannedOrders: ordersResult.pagesScanned,
+    pagesScannedPayments: paymentsResult.pagesScanned,
+    pagesScannedUsers: usersResult.pagesScanned,
+  });
+}

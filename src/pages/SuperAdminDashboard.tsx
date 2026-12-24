@@ -263,72 +263,106 @@ export function SuperAdminDashboard() {
         }
 
         // 2. Push any newer or missing server records up to Firestore
-        const cloudCatMap = new Map(cloud.categories.map((c) => [c.id, c]));
-        for (const cat of latestServer.categories.slice(0, 30)) {
-          const cc = cloudCatMap.get(cat.id);
-          if (!cc || toEpochMs(cat.updatedAt) > toEpochMs(cc.updatedAt)) {
-            await upsertCategoryToFirestore(cat);
+        const failedSyncItems: string[] = [];
+        const trySyncItem = async (label: string, fn: () => Promise<unknown>) => {
+          try {
+            await fn();
+          } catch (itemErr: any) {
+            failedSyncItems.push(label);
+            console.warn(`Cloud sync skipped for ${label}:`, itemErr?.message || itemErr);
+          }
+        };
+
+        if (!cloud.loadFailed?.categories) {
+          const cloudCatMap = new Map(cloud.categories.map((c) => [c.id, c]));
+          for (const cat of latestServer.categories.slice(0, 30)) {
+            const cc = cloudCatMap.get(cat.id);
+            if (!cc || toEpochMs(cat.updatedAt) > toEpochMs(cc.updatedAt)) {
+              await trySyncItem(`categories/${cat.id}`, () => upsertCategoryToFirestore(cat));
+            }
           }
         }
 
-        const cloudPkgMap = new Map(cloud.packages.map((p) => [p.id, p]));
-        for (const pkg of latestServer.packages.slice(0, 30)) {
-          const cp = cloudPkgMap.get(pkg.id);
-          if (!cp || toEpochMs(pkg.updatedAt) > toEpochMs(cp.updatedAt)) {
-            await upsertPackageToFirestore(pkg);
+        if (!cloud.loadFailed?.packages) {
+          const cloudPkgMap = new Map(cloud.packages.map((p) => [p.id, p]));
+          for (const pkg of latestServer.packages.slice(0, 30)) {
+            const cp = cloudPkgMap.get(pkg.id);
+            if (!cp || toEpochMs(pkg.updatedAt) > toEpochMs(cp.updatedAt)) {
+              await trySyncItem(`packages/${pkg.id}`, () => upsertPackageToFirestore(pkg));
+            }
           }
         }
 
         if (
+          !cloud.loadFailed?.settings &&
           latestServer.settings &&
           (!cloud.settings ||
             toEpochMs(latestServer.settings.updatedAt) > toEpochMs(cloud.settings.updatedAt))
         ) {
-          await savePlatformSettingsToFirestore(latestServer.settings);
+          await trySyncItem('platformSettings/public', () =>
+            savePlatformSettingsToFirestore(latestServer.settings!)
+          );
         }
 
-        const cloudUserMap = new Map(cloud.customers.map((u) => [u.uid, u]));
-        for (const cust of latestServer.customers.slice(0, 50)) {
-          const cu = cloudUserMap.get(cust.uid);
-          if (!cu || toEpochMs(cust.updatedAt) > toEpochMs(cu.updatedAt)) {
-            await saveUserProfileToFirestore(cust);
+        if (!cloud.loadFailed?.customers) {
+          const cloudUserMap = new Map(cloud.customers.map((u) => [u.uid, u]));
+          for (const cust of latestServer.customers.slice(0, 50)) {
+            const cu = cloudUserMap.get(cust.uid);
+            if (!cu || toEpochMs(cust.updatedAt) > toEpochMs(cu.updatedAt)) {
+              await trySyncItem(`users/${cust.uid}`, () => saveUserProfileToFirestore(cust));
+            }
           }
         }
 
-        const cloudOrderMap = new Map(cloud.orders.map((o) => [o.id, o]));
-        for (const ord of latestServer.orders.slice(0, 50)) {
-          const co = cloudOrderMap.get(ord.id);
-          if (!co || toEpochMs(ord.updatedAt) > toEpochMs(co.updatedAt)) {
-            await syncOrderToFirestore(ord);
+        if (!cloud.loadFailed?.orders) {
+          const cloudOrderMap = new Map(cloud.orders.map((o) => [o.id, o]));
+          for (const ord of latestServer.orders.slice(0, 50)) {
+            const co = cloudOrderMap.get(ord.id);
+            if (!co || toEpochMs(ord.updatedAt) > toEpochMs(co.updatedAt)) {
+              await trySyncItem(`orders/${ord.id}`, () => syncOrderToFirestore(ord));
+            }
           }
         }
 
-        const cloudPaymentMap = new Map(cloud.payments.map((p) => [p.id, p]));
-        for (const pay of latestServer.payments.slice(0, 50)) {
-          const cp = cloudPaymentMap.get(pay.id);
-          if (!cp || toEpochMs(pay.updatedAt) > toEpochMs(cp.updatedAt)) {
-            await savePaymentToFirestore(pay);
+        if (!cloud.loadFailed?.payments) {
+          const cloudPaymentMap = new Map(cloud.payments.map((p) => [p.id, p]));
+          for (const pay of latestServer.payments.slice(0, 50)) {
+            const cp = cloudPaymentMap.get(pay.id);
+            if (!cp || toEpochMs(pay.updatedAt) > toEpochMs(cp.updatedAt)) {
+              await trySyncItem(`payments/${pay.id}`, () => savePaymentToFirestore(pay));
+            }
           }
         }
 
-        const cloudProjMap = new Map(cloud.projects.map((p) => [p.id, p]));
-        for (const proj of latestServer.projects.slice(0, 50)) {
-          const cproj = cloudProjMap.get(proj.id);
-          const serverVer = getProjectCustomizationVersion(proj);
-          const cloudVer = getProjectCustomizationVersion(cproj);
-          const shouldPush =
-            !cproj ||
-            cproj.ownerUid !== proj.ownerUid ||
-            serverVer > cloudVer ||
-            (serverVer === cloudVer && toEpochMs(proj.updatedAt) > toEpochMs(cproj.updatedAt));
-          if (shouldPush) {
-            await syncProjectToFirestore(proj);
+        if (!cloud.loadFailed?.projects) {
+          const cloudProjMap = new Map(cloud.projects.map((p) => [p.id, p]));
+          for (const proj of latestServer.projects.slice(0, 50)) {
+            const cproj = cloudProjMap.get(proj.id);
+            const serverVer = getProjectCustomizationVersion(proj);
+            const cloudVer = getProjectCustomizationVersion(cproj);
+            const shouldPush =
+              !cproj ||
+              cproj.ownerUid !== proj.ownerUid ||
+              serverVer > cloudVer ||
+              (serverVer === cloudVer && toEpochMs(proj.updatedAt) > toEpochMs(cproj.updatedAt));
+            if (shouldPush) {
+              await trySyncItem(`surpriseProjects/${proj.id}`, () => syncProjectToFirestore(proj));
+            }
           }
         }
 
         if (totalRestored > 0) {
           await refreshBootstrap();
-          showNotice(`Restored ${totalRestored} cloud updates and synced all devices.`);
+          showNotice(
+            failedSyncItems.length > 0
+              ? `Restored ${totalRestored} cloud updates; ${failedSyncItems.length} item(s) could not sync to Firestore.`
+              : `Restored ${totalRestored} cloud updates and synced all devices.`
+          );
+        } else if (failedSyncItems.length > 0) {
+          console.warn(
+            `Bidirectional cloud sync completed with ${failedSyncItems.length} skipped item(s):`,
+            failedSyncItems
+          );
         }
       } catch (err: any) {
         console.warn('Bidirectional cloud sync issue:', err?.message || err);

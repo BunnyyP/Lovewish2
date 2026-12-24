@@ -29,7 +29,6 @@ import {
   submitCustomerPaymentProofInFirestore,
   subscribePaymentFromFirestore,
 } from '../services/firestoreService';
-import { uploadMediaToServer } from '../services/mediaCloudService';
 import { usePlatform } from '../context/PlatformContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { validateFileUpload } from '../utils/validation';
@@ -319,6 +318,15 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
   };
 
   const handleScreenshotUpload = async (file: File) => {
+    if (!payment || !order) return;
+    if (isPaidPaymentStatus(payment.status) || order.status === 'approved' || order.status === 'cancelled') {
+      setError('This payment is already finalized and cannot accept new screenshots.');
+      return;
+    }
+    if (payment.status === 'submitted') {
+      setError('Payment proof has already been submitted and is awaiting Super Admin verification.');
+      return;
+    }
     const check = validateFileUpload(file, { accept: 'image', maxBytes: 15 * 1024 * 1024 });
     if (!check.valid) {
       setError(check.error || 'Please upload a valid payment screenshot image (max 15 MB).');
@@ -335,57 +343,27 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         reader.readAsDataURL(file);
       });
 
-      const canonicalOrderId = order?.id || orderId;
-      let uploadedUrl = '';
-
-      // Primary durable storage: save compact compressed proof inside owner/admin-only
-      // Firestore subcollection (`payments/{paymentId}/proof/latest`) so it survives Render restarts.
-      if (
-        firebaseUser &&
-        payment?.id &&
-        order?.customerUid === firebaseUser.uid
-      ) {
-        try {
-          const proofRef = await savePaymentProofToFirestore(
-            payment.id,
-            firebaseUser.uid,
-            readDataUrl,
-            file.name
-          );
-          setScreenshotUrl(proofRef);
-          setScreenshotPreviewUrl(readDataUrl);
-          return;
-        } catch (fsProofErr) {
-          console.warn('Firestore payment proof primary upload fallback notice:', fsProofErr);
-        }
+      // Phase 5: Strictly require durable owner/admin-only Firestore subcollection storage
+      // (`payments/{paymentId}/proof/latest`). Never silently fall back to ephemeral /api/upload-media.
+      if (!firebaseUser || order.customerUid !== firebaseUser.uid) {
+        throw new Error(
+          'A matching cloud checkout session is required to store your payment screenshot permanently. Please refresh with your original order browser/account or submit your 12-digit UTR number.'
+        );
       }
 
-      // Secondary fallback: private server upload gated by Bearer/cookie or order access token
-      try {
-        const res = await uploadMediaToServer(file, file.name, file.type, {
-          orderId: canonicalOrderId,
-          orderAccessToken: accessToken || undefined,
-          purpose: 'payment_proof',
-        });
-        if (res.url && !res.url.startsWith('blob:')) {
-          uploadedUrl = res.url;
-        }
-      } catch (serverUploadErr) {
-        console.warn('Server payment proof upload fallback notice:', serverUploadErr);
-      }
-
-      if (uploadedUrl) {
-        setScreenshotUrl(uploadedUrl);
-        setScreenshotPreviewUrl(readDataUrl || uploadedUrl);
-        return;
-      }
-
-      setError('Screenshot upload could not reach persistent storage. You can still submit your 12-digit UTR number.');
+      const proofRef = await savePaymentProofToFirestore(
+        payment.id,
+        firebaseUser.uid,
+        readDataUrl,
+        file.name
+      );
+      setScreenshotUrl(proofRef);
+      setScreenshotPreviewUrl(readDataUrl);
     } catch (err: any) {
       setError(
         formatFriendlyAppError(
           err,
-          'Failed to upload screenshot. You can still submit your 12-digit UTR reference number.'
+          'Could not save your screenshot permanently to the cloud database. Please retry uploading a smaller image (PNG/JPG/WebP) or submit your 12-digit UTR reference number.'
         )
       );
     } finally {
@@ -399,6 +377,15 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     setError(null);
     setSubmitMessage(null);
 
+    if (isPaidPaymentStatus(payment.status) || order.status === 'approved' || order.status === 'cancelled') {
+      setError('This payment is already finalized and cannot be modified or resubmitted.');
+      return;
+    }
+    if (payment.status === 'submitted') {
+      setError('Your payment proof is already submitted and awaiting Super Admin verification.');
+      return;
+    }
+
     const trimmedUtr = utrNumber.trim();
     if (!trimmedUtr && !screenshotUrl) {
       setError('Please enter your UPI UTR / Transaction Reference Number or upload a payment screenshot.');
@@ -406,6 +393,10 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
     }
     if (trimmedUtr && !/^[a-zA-Z0-9_-]{6,40}$/.test(trimmedUtr)) {
       setError('Please enter a valid UPI UTR / Transaction Reference Number (at least 6 alphanumeric characters).');
+      return;
+    }
+    if (screenshotUrl && screenshotUrl.startsWith('/api/media/')) {
+      setError('Your attached screenshot uses temporary storage and is not permanent. Please re-upload it so it saves securely to the cloud database.');
       return;
     }
 
@@ -426,24 +417,27 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
         updatedAt: nowIso,
       };
 
-      const canUpdatePendingInFirestore =
-        Boolean(firebaseUser && firebaseUser.uid === order.customerUid) &&
-        payment.status === 'pending';
-
-      let savedToFirestore = false;
-      let firestoreError: unknown = null;
-      if (canUpdatePendingInFirestore) {
-        try {
-          await submitCustomerPaymentProofInFirestore(nextOrder, nextPayment);
-          savedToFirestore = true;
-        } catch (fsErr) {
-          firestoreError = fsErr;
-          console.warn('Firestore payment proof sync warning:', fsErr);
-        }
+      // Phase 5: Strictly require durable Firestore confirmation BEFORE showing submission success.
+      if (!firebaseUser || firebaseUser.uid !== order.customerUid) {
+        throw new Error(
+          'Your order cloud session is unavailable. Please reopen this payment link from the browser where you placed the order, or contact LoveWish support with your Order ID and UTR.'
+        );
       }
 
+      try {
+        await submitCustomerPaymentProofInFirestore(nextOrder, nextPayment);
+      } catch (fsErr) {
+        console.error('Firestore payment proof submission failed:', fsErr);
+        throw new Error(
+          formatFriendlyAppError(
+            fsErr,
+            'Could not save your payment proof permanently to the cloud database. Please retry.'
+          )
+        );
+      }
+
+      // Sync to Express cache as secondary mirror (Firestore commit above is already authoritative).
       let apiRes: { success: boolean; order: OrderRecord; payment: PaymentRecord } | null = null;
-      let apiError: unknown = null;
       try {
         const guestFbToken = await getFirebaseIdTokenAllowAnonymous();
         apiRes = await api.submitPaymentProof(order.id, {
@@ -452,29 +446,17 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
           screenshotUrl: screenshotUrl || undefined,
           firebaseIdToken: guestFbToken,
         });
-      } catch (err) {
-        apiError = err;
-      }
-
-      if (!apiRes && !savedToFirestore) {
-        const primaryError = apiError || firestoreError;
-        throw new Error(
-          formatFriendlyAppError(
-            primaryError,
-            'Could not save your payment proof. Please sign in again and retry.'
-          )
-        );
+      } catch (apiErr) {
+        console.warn('Secondary server cache sync warning after Firestore proof commit:', apiErr);
       }
 
       setOrder(apiRes?.order || nextOrder);
       setPayment(apiRes?.payment || nextPayment);
       setSubmitMessage(
-        savedToFirestore
-          ? 'Payment proof saved to the cloud database (Status: Pending Verification). A Super Admin will manually verify your payment before activating your account.'
-          : 'Payment proof saved on the server (Status: Pending Verification). Cloud sync will finish once Anonymous Sign-In / rules are enabled.'
+        'Payment proof saved permanently to the cloud database (Status: Pending Verification). A Super Admin will manually verify your payment before activating your account.'
       );
     } catch (err: any) {
-      setError(formatFriendlyAppError(err, 'Could not submit payment proof.'));
+      setError(formatFriendlyAppError(err, 'Could not submit payment proof. Please retry.'));
     } finally {
       setSubmittingProof(false);
     }
@@ -833,7 +815,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                       value={utrNumber}
                       onChange={(e) => setUtrNumber(e.target.value)}
                       placeholder="e.g. 423819204512"
-                      disabled={isPaidPaymentStatus(payment.status)}
+                      disabled={isPaidPaymentStatus(payment.status) || payment.status === 'submitted'}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm font-mono focus:ring-2 focus:ring-rose-500 focus:outline-none disabled:bg-stone-100"
                     />
                   </div>
@@ -842,19 +824,21 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                     <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                       Payment Screenshot (Optional)
                     </label>
-                    <label className="flex flex-col items-center justify-center gap-2 p-5 rounded-xl border-2 border-dashed border-stone-300 hover:border-rose-400 bg-stone-50/60 cursor-pointer transition-colors">
+                    <label className={`flex flex-col items-center justify-center gap-2 p-5 rounded-xl border-2 border-dashed border-stone-300 bg-stone-50/60 transition-colors ${isPaidPaymentStatus(payment.status) || payment.status === 'submitted' ? 'opacity-60 cursor-not-allowed' : 'hover:border-rose-400 cursor-pointer'}`}>
                       <Upload className="w-5 h-5 text-rose-700" />
                       <span className="text-xs font-semibold text-stone-700">
                         {uploadingProof
-                          ? 'Uploading screenshot...'
+                          ? 'Saving screenshot to cloud...'
+                          : payment.status === 'submitted'
+                          ? 'Proof submitted — awaiting verification'
                           : screenshotUrl
-                          ? 'Screenshot uploaded — click to replace'
+                          ? 'Screenshot saved — click to replace'
                           : 'Click to upload UPI payment screenshot'}
                       </span>
                       <input
                         type="file"
                         accept="image/*"
-                        disabled={uploadingProof || isPaidPaymentStatus(payment.status)}
+                        disabled={uploadingProof || isPaidPaymentStatus(payment.status) || payment.status === 'submitted'}
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           e.currentTarget.value = '';
@@ -901,7 +885,7 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                     </div>
                   )}
 
-                  {!isPaidPaymentStatus(payment.status) && (
+                  {!isPaidPaymentStatus(payment.status) && payment.status !== 'submitted' && (
                     <button
                       type="submit"
                       disabled={submittingProof || uploadingProof}
@@ -909,10 +893,14 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
                     >
                       {submittingProof
                         ? 'Submitting Verification Proof...'
-                        : payment.status === 'submitted'
-                        ? 'Update Verification Proof'
                         : 'Submit Payment Details for Verification'}
                     </button>
+                  )}
+
+                  {payment.status === 'submitted' && !isPaidPaymentStatus(payment.status) && (
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium">
+                      Payment proof is submitted and locked while Super Admin verifies your transaction. Tap Refresh Status above to check approval.
+                    </div>
                   )}
                 </form>
 

@@ -3267,7 +3267,7 @@ async function startServer() {
     }
 
     if (isPaidStatus(payment.status) || order.status === "approved" || order.status === "cancelled") {
-      return res.status(400).json({ success: false, error: "This order cannot accept new payment proofs." });
+      return res.status(409).json({ success: false, error: "This order is already finalized and cannot accept new payment proofs." });
     }
 
     const now = new Date().toISOString();

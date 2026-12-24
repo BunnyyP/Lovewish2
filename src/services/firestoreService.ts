@@ -835,6 +835,101 @@ export async function savePlatformSettingsToFirestore(
 // USERS, ORDERS, PAYMENTS & REALTIME SUBSCRIPTIONS
 // ============================================================================
 
+const ALLOWED_ORDER_FIELDS = new Set([
+  'id',
+  'orderCode',
+  'customerUid',
+  'customerName',
+  'customerMobile',
+  'customerEmail',
+  'partnerName',
+  'categoryId',
+  'categorySlug',
+  'categoryName',
+  'packageId',
+  'packageName',
+  'occasionDate',
+  'relationshipNote',
+  'amount',
+  'currency',
+  'status',
+  'paymentStatus',
+  'projectId',
+  'isGuestOrder',
+  'orderAccessTokenHash',
+  'orderAccessTokenExpiresAt',
+  'linkedFromUid',
+  'createdAt',
+  'updatedAt',
+]);
+
+const ALLOWED_PAYMENT_FIELDS = new Set([
+  'id',
+  'orderId',
+  'orderCode',
+  'customerUid',
+  'customerName',
+  'customerMobile',
+  'amount',
+  'method',
+  'upiId',
+  'utrNumber',
+  'screenshotUrl',
+  'status',
+  'adminNote',
+  'verifiedBy',
+  'verifiedAt',
+  'createdAt',
+  'updatedAt',
+]);
+
+function isFirestorePermissionDenied(error: unknown): boolean {
+  const errObj = error as { code?: unknown; message?: unknown } | null;
+  const code = String(errObj?.code || '').toLowerCase();
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
+}
+
+function hasUnexpectedFields(
+  data: Record<string, unknown>,
+  allowed: ReadonlySet<string>
+): boolean {
+  return Object.keys(data).some((key) => !allowed.has(key));
+}
+
+function clampFirestoreAmount(value: unknown): number {
+  const num = Number(value ?? 0);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Math.min(num, 1_000_000);
+}
+
+function toValidFirestoreTimestamp(value: unknown): Timestamp | undefined {
+  if (!value) return undefined;
+  if (value instanceof Timestamp) return value;
+  const date = value instanceof Date ? value : new Date(String(value));
+  if (Number.isNaN(date.getTime())) return undefined;
+  return Timestamp.fromDate(date);
+}
+
+async function getDocForWriteDecision(
+  docRef: DocumentReference,
+  adminMode: boolean
+): Promise<DocumentSnapshot | null> {
+  if (adminMode) {
+    // Admin rules allow `get` on non-existent docs; never swallow read errors into a false `setDoc`.
+    return await getDocFresh(docRef);
+  }
+  try {
+    return await getDocFresh(docRef);
+  } catch (err) {
+    // Non-admin `allow get` checks `existing().customerUid == auth.uid`, which raises permission-denied when the doc does not exist yet.
+    if (isFirestorePermissionDenied(err)) {
+      return null;
+    }
+    throw err;
+  }
+}
+
 export async function saveUserProfileToFirestore(
   profile: UserProfile,
   options?: { allowAnonymousCreate?: boolean }
@@ -851,7 +946,7 @@ export async function saveUserProfileToFirestore(
   const adminMode = isFirebaseVerifiedAdmin();
 
   try {
-    const existing = currentUser.isAnonymous ? null : await getDoc(docRef);
+    const existing = currentUser.isAnonymous ? null : await getDocForWriteDecision(docRef, adminMode);
     if (existing?.exists()) {
       if (adminMode) {
         await updateDoc(docRef, {
@@ -882,7 +977,7 @@ export async function saveUserProfileToFirestore(
     }
   } catch (error) {
     // Ignore already-exists errors on anonymous create retry
-    if (currentUser.isAnonymous && String((error as any)?.code || '').includes('permission-denied')) {
+    if (currentUser.isAnonymous && isFirestorePermissionDenied(error)) {
       return;
     }
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -911,22 +1006,85 @@ export async function syncOrderToFirestore(
       : undefined;
 
   try {
-    const existing = await getDoc(docRef).catch(() => null);
+    const existing = await getDocForWriteDecision(docRef, adminMode);
     if (existing?.exists()) {
+      const existingData = existing.data() as Record<string, unknown>;
       if (adminMode) {
-        await updateDoc(
-          docRef,
-          stripUndefined({
-            status: order.status,
-            paymentStatus: toFirestoreCompatPaymentStatus(order.paymentStatus),
-            projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
-            linkedFromUid: order.linkedFromUid ? String(order.linkedFromUid).slice(0, 128) : undefined,
-            updatedAt: serverTimestamp(),
-          })
-        );
+        if (!(existingData.createdAt instanceof Timestamp)) {
+          throw new Error(
+            `Existing order document ${path} has a missing or non-timestamp createdAt field and cannot be updated under Firestore rules.`
+          );
+        }
+        if (hasUnexpectedFields(existingData, ALLOWED_ORDER_FIELDS)) {
+          const safeCustomerName = String(existingData.customerName || order.customerName || 'Customer').slice(0, 120);
+          const safePartnerName = String(existingData.partnerName || order.partnerName || 'Partner').slice(0, 120);
+          const safeMobile = String(existingData.customerMobile || order.customerMobile || '00000').slice(0, 30);
+          await setDoc(
+            docRef,
+            stripUndefined({
+              id: String(existingData.id || order.id),
+              orderCode: String(existingData.orderCode || order.orderCode).slice(0, 128),
+              customerUid: String(existingData.customerUid || order.customerUid),
+              customerName: safeCustomerName,
+              customerMobile: safeMobile.length >= 5 ? safeMobile : String(order.customerMobile || '00000').slice(0, 30),
+              customerEmail: existingData.customerEmail !== undefined
+                ? String(existingData.customerEmail).slice(0, 200)
+                : String(order.customerEmail || '').slice(0, 200),
+              partnerName: safePartnerName,
+              categoryId: String(existingData.categoryId || order.categoryId),
+              categorySlug: String(existingData.categorySlug || order.categorySlug || '').slice(0, 80),
+              categoryName: String(existingData.categoryName || order.categoryName || '').slice(0, 120),
+              packageId: String(existingData.packageId || order.packageId),
+              packageName: String(existingData.packageName || order.packageName || '').slice(0, 120),
+              occasionDate: String(existingData.occasionDate || order.occasionDate || '').slice(0, 40),
+              relationshipNote: String(existingData.relationshipNote || order.relationshipNote || '').slice(0, 1000),
+              amount: clampFirestoreAmount(existingData.amount ?? order.amount),
+              currency: String(existingData.currency || order.currency || 'INR').slice(0, 10),
+              status: order.status,
+              paymentStatus: toFirestoreCompatPaymentStatus(order.paymentStatus),
+              projectId: order.projectId
+                ? String(order.projectId).slice(0, 128)
+                : typeof existingData.projectId === 'string'
+                ? existingData.projectId.slice(0, 128)
+                : undefined,
+              isGuestOrder: typeof existingData.isGuestOrder === 'boolean' ? existingData.isGuestOrder : undefined,
+              orderAccessTokenHash:
+                typeof existingData.orderAccessTokenHash === 'string' &&
+                /^[a-f0-9]{64}$/.test(existingData.orderAccessTokenHash)
+                  ? existingData.orderAccessTokenHash
+                  : safeTokenHash,
+              orderAccessTokenExpiresAt:
+                existingData.orderAccessTokenExpiresAt instanceof Timestamp ||
+                (typeof existingData.orderAccessTokenExpiresAt === 'string' &&
+                  existingData.orderAccessTokenExpiresAt.length >= 10)
+                  ? existingData.orderAccessTokenExpiresAt
+                  : order.orderAccessTokenExpiresAt
+                  ? String(order.orderAccessTokenExpiresAt).slice(0, 60)
+                  : undefined,
+              linkedFromUid: order.linkedFromUid
+                ? String(order.linkedFromUid).slice(0, 128)
+                : typeof existingData.linkedFromUid === 'string'
+                ? existingData.linkedFromUid.slice(0, 128)
+                : undefined,
+              createdAt: existingData.createdAt,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        } else {
+          await updateDoc(
+            docRef,
+            stripUndefined({
+              status: order.status,
+              paymentStatus: toFirestoreCompatPaymentStatus(order.paymentStatus),
+              projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
+              linkedFromUid: order.linkedFromUid ? String(order.linkedFromUid).slice(0, 128) : undefined,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
       } else if (
         currentUser.uid === order.customerUid &&
-        existing.data()?.status === 'pending_payment' &&
+        existingData.status === 'pending_payment' &&
         order.status === 'payment_submitted'
       ) {
         await updateDoc(docRef, {
@@ -953,7 +1111,7 @@ export async function syncOrderToFirestore(
           packageName: String(order.packageName || '').slice(0, 120),
           occasionDate: String(order.occasionDate || '').slice(0, 40),
           relationshipNote: String(order.relationshipNote || '').slice(0, 1000),
-          amount: Number(order.amount || 0),
+          amount: clampFirestoreAmount(order.amount),
           currency: String(order.currency || 'INR').slice(0, 10),
           status: adminMode ? order.status : 'pending_payment',
           paymentStatus: adminMode ? toFirestoreCompatPaymentStatus(order.paymentStatus) : 'pending',
@@ -988,11 +1146,19 @@ export async function savePaymentToFirestore(
   const path = `payments/${payment.id}`;
   const docRef = doc(db, 'payments', payment.id);
   const adminMode = isFirebaseVerifiedAdmin();
+  const safeVerifiedAt = toValidFirestoreTimestamp(payment.verifiedAt);
+  const safeAmount = clampFirestoreAmount(payment.amount);
 
   try {
-    const existing = await getDoc(docRef).catch(() => null);
+    const existing = await getDocForWriteDecision(docRef, adminMode);
     if (existing?.exists()) {
+      const existingData = existing.data() as Record<string, unknown>;
       if (adminMode) {
+        if (!(existingData.createdAt instanceof Timestamp)) {
+          throw new Error(
+            `Existing payment document ${path} has a missing or non-timestamp createdAt field and cannot be updated under Firestore rules.`
+          );
+        }
         const updatePayload: Record<string, unknown> = {
           upiId: String(payment.upiId || '').slice(0, 120),
           utrNumber: String(payment.utrNumber || '').slice(0, 100),
@@ -1002,13 +1168,43 @@ export async function savePaymentToFirestore(
           updatedAt: serverTimestamp(),
         };
         if (payment.verifiedBy) updatePayload.verifiedBy = String(payment.verifiedBy).slice(0, 128);
-        if (payment.verifiedAt) {
-          updatePayload.verifiedAt = Timestamp.fromDate(new Date(payment.verifiedAt));
+        if (safeVerifiedAt) updatePayload.verifiedAt = safeVerifiedAt;
+
+        const needsLegacyRepair =
+          hasUnexpectedFields(existingData, ALLOWED_PAYMENT_FIELDS) ||
+          existingData.method !== 'upi' ||
+          typeof existingData.amount !== 'number' ||
+          !Number.isFinite(existingData.amount) ||
+          existingData.amount < 0 ||
+          existingData.amount > 1_000_000 ||
+          ('verifiedAt' in existingData && !(existingData.verifiedAt instanceof Timestamp));
+
+        if (needsLegacyRepair) {
+          // Preserve immutable fields (id, orderId, customerUid, createdAt) so both current and legacy rules accept the repair.
+          await setDoc(
+            docRef,
+            stripUndefined({
+              id: String(existingData.id || payment.id),
+              orderId: String(existingData.orderId || payment.orderId),
+              orderCode: String(existingData.orderCode ?? payment.orderCode ?? '').slice(0, 40),
+              customerUid: String(existingData.customerUid || payment.customerUid),
+              customerName: String(existingData.customerName ?? payment.customerName ?? '').slice(0, 120),
+              customerMobile: String(existingData.customerMobile ?? payment.customerMobile ?? '').slice(0, 30),
+              amount: clampFirestoreAmount(existingData.amount ?? safeAmount),
+              method: 'upi',
+              ...updatePayload,
+              verifiedAt:
+                safeVerifiedAt ??
+                (existingData.verifiedAt instanceof Timestamp ? existingData.verifiedAt : undefined),
+              createdAt: existingData.createdAt,
+            })
+          );
+        } else {
+          await updateDoc(docRef, updatePayload);
         }
-        await updateDoc(docRef, updatePayload);
       } else if (
         currentUser.uid === payment.customerUid &&
-        existing.data()?.status === 'pending' &&
+        existingData.status === 'pending' &&
         payment.status === 'submitted'
       ) {
         await updateDoc(docRef, {
@@ -1030,7 +1226,7 @@ export async function savePaymentToFirestore(
         customerUid: payment.customerUid,
         customerName: String(payment.customerName || '').slice(0, 120),
         customerMobile: String(payment.customerMobile || '').slice(0, 30),
-        amount: Number(payment.amount || 0),
+        amount: safeAmount,
         method: 'upi',
         upiId: String(payment.upiId || '').slice(0, 120),
         utrNumber: String(payment.utrNumber || '').slice(0, 100),
@@ -1046,9 +1242,7 @@ export async function savePaymentToFirestore(
       if (adminMode) {
         if (payment.adminNote) createPayload.adminNote = String(payment.adminNote).slice(0, 500);
         if (payment.verifiedBy) createPayload.verifiedBy = String(payment.verifiedBy).slice(0, 128);
-        if (payment.verifiedAt) {
-          createPayload.verifiedAt = Timestamp.fromDate(new Date(payment.verifiedAt));
-        }
+        if (safeVerifiedAt) createPayload.verifiedAt = safeVerifiedAt;
       }
       await setDoc(docRef, createPayload);
     }
@@ -1309,10 +1503,11 @@ export async function reviewPaymentAtomicInFirestore(params: {
   const payRef = doc(db, 'payments', payment.id);
   const orderRef = doc(db, 'orders', order.id);
 
-  const [paySnap, orderSnap] = await Promise.all([getDoc(payRef), getDoc(orderRef)]);
+  const [paySnap, orderSnap] = await Promise.all([getDocFresh(payRef), getDocFresh(orderRef)]);
 
   const compatPayStatus = toFirestoreCompatPaymentStatus(payment.status);
   const compatOrderPayStatus = toFirestoreCompatPaymentStatus(order.paymentStatus);
+  const safeVerifiedAt = toValidFirestoreTimestamp(payment.verifiedAt);
 
   const payUpdate: Record<string, unknown> = {
     upiId: String(payment.upiId || '').slice(0, 120),
@@ -1323,11 +1518,44 @@ export async function reviewPaymentAtomicInFirestore(params: {
     verifiedBy: String(payment.verifiedBy || auth.currentUser.uid).slice(0, 128),
     updatedAt: serverTimestamp(),
   };
-  if (payment.verifiedAt) {
-    payUpdate.verifiedAt = Timestamp.fromDate(new Date(payment.verifiedAt));
+  if (safeVerifiedAt) {
+    payUpdate.verifiedAt = safeVerifiedAt;
   }
   if (paySnap.exists()) {
-    batch.update(payRef, payUpdate);
+    const existingPay = paySnap.data() as Record<string, unknown>;
+    if (!(existingPay.createdAt instanceof Timestamp)) {
+      throw new Error(
+        `Existing payment document payments/${payment.id} has a missing or non-timestamp createdAt field and cannot be updated.`
+      );
+    }
+    const payNeedsRepair =
+      hasUnexpectedFields(existingPay, ALLOWED_PAYMENT_FIELDS) ||
+      existingPay.method !== 'upi' ||
+      typeof existingPay.amount !== 'number' ||
+      !Number.isFinite(existingPay.amount) ||
+      ('verifiedAt' in existingPay && !(existingPay.verifiedAt instanceof Timestamp));
+    if (payNeedsRepair) {
+      batch.set(
+        payRef,
+        stripUndefined({
+          id: String(existingPay.id || payment.id),
+          orderId: String(existingPay.orderId || payment.orderId),
+          orderCode: String(existingPay.orderCode ?? payment.orderCode ?? '').slice(0, 40),
+          customerUid: String(existingPay.customerUid || payment.customerUid),
+          customerName: String(existingPay.customerName ?? payment.customerName ?? '').slice(0, 120),
+          customerMobile: String(existingPay.customerMobile ?? payment.customerMobile ?? '').slice(0, 30),
+          amount: clampFirestoreAmount(existingPay.amount ?? payment.amount),
+          method: 'upi',
+          ...payUpdate,
+          verifiedAt:
+            safeVerifiedAt ??
+            (existingPay.verifiedAt instanceof Timestamp ? existingPay.verifiedAt : undefined),
+          createdAt: existingPay.createdAt,
+        })
+      );
+    } else {
+      batch.update(payRef, payUpdate);
+    }
   } else {
     batch.set(
       payRef,
@@ -1338,7 +1566,7 @@ export async function reviewPaymentAtomicInFirestore(params: {
         customerUid: payment.customerUid,
         customerName: String(payment.customerName || '').slice(0, 120),
         customerMobile: String(payment.customerMobile || '').slice(0, 30),
-        amount: Number(payment.amount || 0),
+        amount: clampFirestoreAmount(payment.amount),
         method: 'upi',
         ...payUpdate,
         createdAt: serverTimestamp(),
@@ -1374,7 +1602,7 @@ export async function reviewPaymentAtomicInFirestore(params: {
         packageName: String(order.packageName || '').slice(0, 120),
         occasionDate: String(order.occasionDate || '').slice(0, 40),
         relationshipNote: String(order.relationshipNote || '').slice(0, 1000),
-        amount: Number(order.amount || 0),
+        amount: clampFirestoreAmount(order.amount),
         currency: String(order.currency || 'INR').slice(0, 10),
         status: order.status,
         paymentStatus: compatOrderPayStatus,
@@ -1395,9 +1623,7 @@ export async function reviewPaymentAtomicInFirestore(params: {
         mobile: String(customerProfile.mobile || '').slice(0, 30),
         role: 'customer',
         status: 'active',
-        createdAt: customerProfile.createdAt
-          ? Timestamp.fromDate(new Date(customerProfile.createdAt))
-          : serverTimestamp(),
+        createdAt: toValidFirestoreTimestamp(customerProfile.createdAt) ?? serverTimestamp(),
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -1422,12 +1648,12 @@ export async function reviewPaymentAtomicInFirestore(params: {
         isActive: Boolean(project.isActive),
         config: safeProjectConfig,
         viewCount: Number(project.viewCount || 0),
-        createdAt: project.createdAt ? Timestamp.fromDate(new Date(project.createdAt)) : serverTimestamp(),
+        createdAt: toValidFirestoreTimestamp(project.createdAt) ?? serverTimestamp(),
         updatedAt: serverTimestamp(),
       })
     );
 
-    const existingShareSnap = await getDoc(doc(db, 'publicShares', project.shareId)).catch(() => null);
+    const existingShareSnap = await getDocFresh(doc(db, 'publicShares', project.shareId)).catch(() => null);
     const existingShareData = existingShareSnap?.exists()
       ? (existingShareSnap.data() as FirestorePublicShareDoc)
       : null;
@@ -1960,6 +2186,12 @@ export interface AdminCloudStoreSnapshot {
   orders: OrderRecord[];
   payments: PaymentRecord[];
   projects: SurpriseProject[];
+  loadFailed?: Partial<
+    Record<
+      'categories' | 'packages' | 'settings' | 'customers' | 'orders' | 'payments' | 'projects',
+      boolean
+    >
+  >;
 }
 
 export async function fetchAdminCloudStoreSnapshot(): Promise<AdminCloudStoreSnapshot | null> {
@@ -2007,6 +2239,15 @@ export async function fetchAdminCloudStoreSnapshot(): Promise<AdminCloudStoreSna
     projects: projectSnaps
       ? projectSnaps.docs.map((d) => normalizeFirestoreRecord(d.data() as SurpriseProject))
       : [],
+    loadFailed: {
+      categories: !catSnaps,
+      packages: !pkgSnaps,
+      settings: !settingsSnap,
+      customers: !userSnaps,
+      orders: !orderSnaps,
+      payments: !paymentSnaps,
+      projects: !projectSnaps,
+    },
   };
 }
 
@@ -2027,33 +2268,47 @@ export async function syncFullStoreToFirestore(data: {
   }
 
   let syncedCount = 0;
+  const failedItems: string[] = [];
+
+  const runSync = async (label: string, fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      syncedCount += 1;
+    } catch (err) {
+      failedItems.push(label);
+      console.warn(`Cloud sync skipped for ${label}:`, err instanceof Error ? err.message : err);
+    }
+  };
+
   for (const cat of data.categories.slice(0, 30)) {
-    await upsertCategoryToFirestore(cat);
-    syncedCount += 1;
+    await runSync(`categories/${cat.id}`, () => upsertCategoryToFirestore(cat));
   }
   for (const pkg of data.packages.slice(0, 30)) {
-    await upsertPackageToFirestore(pkg);
-    syncedCount += 1;
+    await runSync(`packages/${pkg.id}`, () => upsertPackageToFirestore(pkg));
   }
   if (data.settings) {
-    await savePlatformSettingsToFirestore(data.settings);
-    syncedCount += 1;
+    await runSync('platformSettings/public', () => savePlatformSettingsToFirestore(data.settings!));
   }
   for (const cust of data.customers.slice(0, 50)) {
-    await saveUserProfileToFirestore(cust);
-    syncedCount += 1;
+    await runSync(`users/${cust.uid}`, () => saveUserProfileToFirestore(cust));
   }
   for (const ord of data.orders.slice(0, 50)) {
-    await syncOrderToFirestore(ord);
-    syncedCount += 1;
+    await runSync(`orders/${ord.id}`, () => syncOrderToFirestore(ord));
   }
   for (const pay of data.payments.slice(0, 50)) {
-    await savePaymentToFirestore(pay);
-    syncedCount += 1;
+    await runSync(`payments/${pay.id}`, () => savePaymentToFirestore(pay));
   }
   for (const proj of data.projects.slice(0, 50)) {
-    await syncProjectToFirestore(proj);
-    syncedCount += 1;
+    await runSync(`surpriseProjects/${proj.id}`, () => syncProjectToFirestore(proj));
+  }
+
+  if (failedItems.length > 0) {
+    const preview = failedItems.slice(0, 3).join(', ');
+    const more = failedItems.length > 3 ? ` (+${failedItems.length - 3} more)` : '';
+    return {
+      success: syncedCount > 0,
+      message: `Synced ${syncedCount} records to Cloud Firestore. ${failedItems.length} skipped due to permission or schema issues: ${preview}${more}.`,
+    };
   }
 
   return {

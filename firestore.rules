@@ -549,13 +549,13 @@ service cloud.firestore {
       }
     }
 
-    // Private Surprise Projects (Strictly isolated to owner or Super Admin)
+    // Private Surprise Projects (Strictly isolated to verified owner or Super Admin)
     match /surpriseProjects/{projectId} {
       allow get: if isValidId(projectId) && (
         isAdmin()
-        || (isSignedIn() && existing().ownerUid == request.auth.uid)
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
       );
-      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
       allow create: if isValidId(projectId)
         && isAdmin()
         && isValidSurpriseProject(incoming())

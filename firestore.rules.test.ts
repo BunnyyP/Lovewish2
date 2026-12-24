@@ -690,6 +690,20 @@ export async function runPathACryptoAndSecurityTests(): Promise<void> {
   }
   pass('Both firestore.rules and DRAFT_firestore.rules enforce Phase 4 anonymous guest boundaries and token-hash leak blocks');
 
+  // 17. Phase 5 consistency check (verified-only surpriseProjects, blueprint parity, Super Admin emails preserved)
+  const blueprintText = fsModule.readFileSync('firebase-blueprint.json', 'utf8');
+  for (const [label, text] of [['firestore.rules', rulesText], ['DRAFT_firestore.rules', draftRulesText]]) {
+    const spBlock = text.split('match /publicShares/')[0].split('match /surpriseProjects/')[1] || '';
+    assert.ok(!spBlock.includes('isSignedIn()'), `${label} surpriseProjects must use isVerifiedUser(), not isSignedIn()`);
+    assert.ok(spBlock.includes('isVerifiedUser()'), `${label} surpriseProjects must explicitly enforce isVerifiedUser()`);
+    assert.ok(text.includes("cboydehradun@gmail.com"), `${label} missing authorized Super Admin cboydehradun@gmail.com`);
+    assert.ok(text.includes("technochilde@gmail.com"), `${label} missing authorized Super Admin technochilde@gmail.com`);
+  }
+  const blueprintObj = JSON.parse(blueprintText);
+  const orderProps = blueprintObj?.entities?.CustomerOrder?.properties || {};
+  assert.ok(orderProps.isGuestOrder && orderProps.orderAccessTokenHash && orderProps.orderAccessTokenExpiresAt, 'firebase-blueprint.json CustomerOrder must stay synced with Phase 4/5 guest fields');
+  pass('Phase 5 rules/blueprint consistency & Super Admin identity checks verified');
+
   console.log(`\nALL ${passed} SECURITY & ENCRYPTION TESTS PASSED.`);
 }
 

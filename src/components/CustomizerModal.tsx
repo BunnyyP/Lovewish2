@@ -547,6 +547,14 @@ export function CustomizerModal({
           });
           return true;
         }
+        if (syncRes.message) {
+          setSaveSuccess(true);
+          setCloudSyncStatus({
+            type: 'error',
+            message: syncRes.message,
+          });
+          return true;
+        }
         setSaveSuccess(true);
         setCloudSyncStatus({
           type: 'success',

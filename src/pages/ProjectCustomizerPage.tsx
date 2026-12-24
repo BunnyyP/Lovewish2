@@ -153,6 +153,7 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
       let syncedToCloud = false;
       let nextCloudStatus: CloudSyncStatus = 'local_only';
 
+      const mediaWarnings = getMediaDurabilityWarnings(sanitized);
       if (firebaseUser?.emailVerified) {
         try {
           const syncRes = await syncProjectToFirestore(
@@ -165,7 +166,6 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
           if (syncRes.synced) {
             syncedToCloud = true;
             nextCloudStatus = 'synced';
-            const mediaWarnings = getMediaDurabilityWarnings(sanitized);
             if (syncRes.needsPassphraseForUpdate && sanitized.siteLockEnabled) {
               setSaveNotice(
                 'Changes synced to cloud. Re-enter your 12+ character Site Lock passphrase and save again to update the encrypted recipient link.'
@@ -191,7 +191,9 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
       } else {
         nextCloudStatus = 'local_only';
         setSaveNotice(
-          'Saved to LoveWish studio only. Link & verify your email or Google account in your dashboard for permanent cloud sync.'
+          mediaWarnings.length > 0
+            ? `${mediaWarnings[0]} Also link & verify your email or Google account in your dashboard for permanent cloud sync.`
+            : 'Saved to LoveWish studio only. Link & verify your email or Google account in your dashboard for permanent cloud sync.'
         );
       }
 
@@ -202,6 +204,8 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
         cloudStatus: nextCloudStatus,
         ...(nextCloudStatus === 'failed'
           ? { message: 'Saved locally, but cloud sync failed. Please retry cloud sync.' }
+          : mediaWarnings.length > 0
+          ? { message: mediaWarnings[0] }
           : {}),
       };
     } catch (err: any) {
