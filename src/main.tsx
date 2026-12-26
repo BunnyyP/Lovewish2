@@ -4,11 +4,13 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
-// Register service worker safely without crashing the app if unsupported
-try {
-  registerSW({ immediate: true });
-} catch (err) {
-  console.warn('Service worker registration skipped:', err);
+// Register service worker in production builds without crashing if unsupported
+if (import.meta.env.PROD) {
+  try {
+    registerSW({ immediate: true });
+  } catch (err) {
+    console.warn('Service worker registration skipped:', err);
+  }
 }
 
 // Log unexpected uncaught async/window errors for diagnostics without hiding real failures

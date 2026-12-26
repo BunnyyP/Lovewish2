@@ -1,10 +1,12 @@
 import type { OrderStatus, PaymentStatus } from '../types';
+import {
+  MAX_QR_DATA_URL_CHARS,
+  isCheckoutCompatDataQrUrl,
+  isRenderableCheckoutQrUrl,
+} from './upiQrValidation';
 
-export const MAX_DURABLE_QR_DATA_URL_LENGTH = 250_000;
+export const MAX_DURABLE_QR_DATA_URL_LENGTH = MAX_QR_DATA_URL_CHARS;
 export const LEGACY_FIRESTORE_QR_URL_MAX_LENGTH = 2_000;
-
-const SAFE_QR_DATA_URL_REGEX =
-  /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 
 /**
  * Treats both the canonical 'paid' status and legacy 'verified' status as PAID
@@ -70,35 +72,12 @@ export function formatOrderStatusBadge(
 
 /**
  * Strictly validates a custom UPI QR URL or compact raster base64 data URL.
- * Rejects SVG, HTML, javascript:, oversized payloads, and malformed data URIs.
+ * Rejects SVG, HTML, javascript:, blob:, /api/media/, oversized (> 90 KB) payloads, and malformed data URIs.
  */
 export function isValidQrDataUrl(url?: string | null): boolean {
-  if (typeof url !== 'string') return false;
-  const trimmed = url.trim();
-  if (!trimmed || trimmed.length > MAX_DURABLE_QR_DATA_URL_LENGTH) return false;
-  return SAFE_QR_DATA_URL_REGEX.test(trimmed);
+  return isCheckoutCompatDataQrUrl(url);
 }
 
 export function isSafeQrImageUrl(url?: string | null): boolean {
-  if (typeof url !== 'string') return false;
-  const trimmed = url.trim();
-  if (!trimmed) return false;
-  const lower = trimmed.toLowerCase();
-  if (
-    lower.startsWith('javascript:') ||
-    lower.startsWith('vbscript:') ||
-    lower.startsWith('data:text/') ||
-    lower.startsWith('data:image/svg')
-  ) {
-    return false;
-  }
-  if (isValidQrDataUrl(trimmed)) return true;
-  if (trimmed.startsWith('/api/media/') && trimmed.length <= 500) return true;
-  if (
-    (trimmed.startsWith('https://') || trimmed.startsWith('http://')) &&
-    trimmed.length <= LEGACY_FIRESTORE_QR_URL_MAX_LENGTH
-  ) {
-    return true;
-  }
-  return false;
+  return isRenderableCheckoutQrUrl(url);
 }

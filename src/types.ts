@@ -460,6 +460,16 @@ export type BirthdayConfig = SurpriseConfig;
 export type UserRole = 'customer' | 'super_admin';
 export type AccountStatus = 'pending' | 'active' | 'suspended' | 'deactivated';
 
+export interface PendingUidMigration {
+  oldUid: string;
+  newUid: string;
+  verifiedEmail: string;
+  requestedAt: string;
+  source: 'setup' | 'exchange' | 'link' | 'admin_merge';
+  firestoreVerified?: boolean;
+  lastError?: string;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -469,8 +479,34 @@ export interface UserProfile {
   status: AccountStatus;
   linkedFromUids?: string[];
   linkedAt?: string;
+  firebaseLinked?: boolean;
+  hasPasswordHash?: boolean;
+  hasSyntheticEmail?: boolean;
+  pendingUidMigration?: PendingUidMigration;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DuplicateCustomerSummary {
+  uid: string;
+  email: string;
+  fullName: string;
+  mobile?: string;
+  status: AccountStatus;
+  isLegacyGuestUid: boolean;
+  firebaseLinked: boolean;
+  hasPasswordHash: boolean;
+  linkedFromUids: string[];
+  ordersCount: number;
+  paymentsCount: number;
+  projectsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DuplicateEmailGroup {
+  normalizedEmail: string;
+  accounts: DuplicateCustomerSummary[];
 }
 
 export interface CategoryItem {

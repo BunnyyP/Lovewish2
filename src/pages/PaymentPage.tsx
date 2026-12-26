@@ -37,6 +37,7 @@ import {
   isPaidPaymentStatus,
   isSafeQrImageUrl,
 } from '../utils/paymentStatus';
+import { resolveCheckoutQrUrl } from '../utils/upiQrValidation';
 import { navigateBack, navigateTo, useAppRoute } from '../utils/router';
 
 interface PaymentPageProps {
@@ -210,12 +211,12 @@ export function PaymentPage({ orderId }: PaymentPageProps) {
       if (!fresherSettings) {
         throw new Error('Payment settings are temporarily unavailable. Please retry.');
       }
-      const bestQrUrl =
-        (isSafeQrImageUrl(fresherSettings.upiQrUrl) ? fresherSettings.upiQrUrl : '') ||
-        (isSafeQrImageUrl(apiSettings?.upiQrUrl) ? apiSettings?.upiQrUrl : '') ||
-        (isSafeQrImageUrl(fsSettings?.upiQrUrl) ? fsSettings?.upiQrUrl : '') ||
-        (isSafeQrImageUrl(currentContextSettings?.upiQrUrl) ? currentContextSettings?.upiQrUrl : '') ||
-        '';
+      const bestQrUrl = resolveCheckoutQrUrl([
+        fresherSettings.upiQrUrl,
+        apiSettings?.upiQrUrl,
+        fsSettings?.upiQrUrl,
+        currentContextSettings?.upiQrUrl,
+      ]);
       const effectiveSettings: PlatformSettings = {
         ...fresherSettings,
         upiQrUrl: bestQrUrl,

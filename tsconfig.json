@@ -33,6 +33,14 @@
     "_backup_phase2_20261223T081355Z",
     "_backup_phase3_20261223T082500Z",
     "_backup_phase4_20261223T084038Z",
-    "_backup_phase5_20261223T085715Z"
+    "_backup_phase5_20261223T085715Z",
+    "_backup_auth_migration_20261224T090254Z",
+    "_backup_phase6_20261224T093433Z",
+    "_backup_phase7b_20261225T081553Z",
+    "_backup_phase7d_20261225T090812Z",
+    "_backup_phase7e_20261225T093513Z",
+    "_backup_phase7f_20261225T094026Z",
+    "_backup_phase7g_20261225T094427Z",
+    "_backup_firestore_conn_20261225T095947Z"
   ]
 }

@@ -19,10 +19,14 @@ import {
 } from 'lucide-react';
 import { api, getCustomerToken, isAuthApiError } from '../services/apiClient';
 import {
+  createOrLinkCustomerWithEmailPassword,
+  formatFirebaseAuthError,
+  hasGoogleProvider,
+  hasPasswordProvider,
   reloadFirebaseUser,
   sendFirebaseVerificationEmail,
   signInWithGooglePopup,
-  updateFirebasePassword,
+  reauthenticateAndUpdateFirebasePassword,
 } from '../services/firebaseClient';
 import {
   fetchCustomerOrdersFromFirestore,
@@ -32,6 +36,8 @@ import {
   pickFresherTimestamped,
   saveUserProfileToFirestore,
   subscribeCustomerOrdersFromFirestore,
+  subscribeCustomerPaymentsFromFirestore,
+  subscribeCustomerProjectsFromFirestore,
   syncProjectToFirestore,
 } from '../services/firestoreService';
 import { usePlatform } from '../context/PlatformContext';
@@ -86,6 +92,9 @@ export function CustomerDashboard() {
   const [resendingVerification, setResendingVerification] = useState(false);
 
   const [checkingVerification, setCheckingVerification] = useState(false);
+  const [linkEmail, setLinkEmail] = useState('');
+  const [linkPassword, setLinkPassword] = useState('');
+  const [linkingEmailCloud, setLinkingEmailCloud] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -178,24 +187,67 @@ export function CustomerDashboard() {
     fetchDashboard(false);
   }, [fetchDashboard]);
 
-  // Live Firestore order status updates when authenticated with Firebase Auth
+  // Live Firestore cross-device sync for orders, payments, and surprise projects
   useEffect(() => {
     if (!firebaseAuthReady || !firebaseUser?.uid || !customerUser?.uid) return;
     if (firebaseUser.uid !== customerUser.uid) return;
-    const unsub = subscribeCustomerOrdersFromFirestore(firebaseUser.uid, (fsOrders) => {
+
+    const unsubOrders = subscribeCustomerOrdersFromFirestore(firebaseUser.uid, (fsOrders) => {
       if (fsOrders.length > 0) {
         setOrders((prev) => {
           const merged = new Map<string, OrderRecord>();
           prev.forEach((o) => merged.set(o.id, o));
-          fsOrders.forEach((o) => merged.set(o.id, { ...merged.get(o.id), ...o }));
+          fsOrders.forEach((o) => {
+            const chosen = pickFresherTimestamped(merged.get(o.id), o);
+            if (chosen) merged.set(o.id, chosen);
+          });
           return Array.from(merged.values()).sort(
             (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
           );
         });
       }
     });
-    return unsub;
-  }, [firebaseAuthReady, firebaseUser?.uid, customerUser?.uid]);
+
+    const unsubPayments = subscribeCustomerPaymentsFromFirestore(firebaseUser.uid, (fsPayments) => {
+      if (fsPayments.length > 0) {
+        setPayments((prev) => {
+          const merged = new Map<string, PaymentRecord>();
+          prev.forEach((p) => merged.set(p.id, p));
+          fsPayments.forEach((p) => {
+            const chosen = pickFresherTimestamped(merged.get(p.id), p);
+            if (chosen) merged.set(p.id, chosen);
+          });
+          return Array.from(merged.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
+      }
+    });
+
+    const unsubProjects = firebaseUser.emailVerified
+      ? subscribeCustomerProjectsFromFirestore(firebaseUser.uid, (fsProjects) => {
+          if (fsProjects.length > 0) {
+            setProjects((prev) => {
+              const merged = new Map<string, SurpriseProject>();
+              prev.forEach((p) => merged.set(p.id, p));
+              fsProjects.forEach((p) => {
+                const chosen = pickFresherProject(merged.get(p.id), p);
+                if (chosen) merged.set(p.id, chosen);
+              });
+              return Array.from(merged.values()).sort(
+                (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+              );
+            });
+          }
+        })
+      : () => {};
+
+    return () => {
+      unsubOrders();
+      unsubPayments();
+      unsubProjects();
+    };
+  }, [firebaseAuthReady, firebaseUser?.uid, firebaseUser?.emailVerified, customerUser?.uid]);
 
   const handleCopyShareLink = async (project: SurpriseProject) => {
     const url = generateProjectShareUrl(project.shareId);
@@ -327,10 +379,40 @@ export function CustomerDashboard() {
     }
   };
 
+  const isSyntheticAccount = Boolean(
+    customerUser?.hasSyntheticEmail ||
+      customerUser?.email?.endsWith('@customer.lovewish.local')
+  );
+  const isRealEmailFirebase = Boolean(
+    firebaseUser && !firebaseUser.isAnonymous && !isSyntheticAccount
+  );
+  const isFirebasePasswordUser = Boolean(
+    isRealEmailFirebase && firebaseUser && hasPasswordProvider(firebaseUser)
+  );
+  const isFirebaseGoogleOnlyUser = Boolean(
+    isRealEmailFirebase && firebaseUser && !hasPasswordProvider(firebaseUser)
+  );
+
   const handlePasswordChange = async (e: FormEvent) => {
     e.preventDefault();
     if (pwSaving) return;
     setPwFeedback(null);
+
+    if (isFirebaseGoogleOnlyUser) {
+      setPwFeedback({
+        type: 'error',
+        text: 'Your account uses Google Sign-In. Manage your password directly in your Google Account settings.',
+      });
+      return;
+    }
+
+    if (!currentPassword) {
+      setPwFeedback({
+        type: 'error',
+        text: 'Please enter your current password to verify your identity.',
+      });
+      return;
+    }
 
     if (newPassword.trim().length < 6) {
       setPwFeedback({
@@ -342,10 +424,44 @@ export function CustomerDashboard() {
 
     setPwSaving(true);
     try {
-      const res = await api.changePassword(currentPassword, newPassword);
-      if (firebaseUser) {
-        await updateFirebasePassword(newPassword).catch(() => {});
+      if (isFirebasePasswordUser) {
+        try {
+          await reauthenticateAndUpdateFirebasePassword(currentPassword, newPassword);
+          setPwFeedback({
+            type: 'success',
+            text: 'Firebase password updated successfully. No separate legacy password was stored.',
+          });
+          setCurrentPassword('');
+          setNewPassword('');
+          return;
+        } catch (fbErr: any) {
+          const code = String(fbErr?.code || '');
+          if (
+            code === 'auth/wrong-password' ||
+            code === 'auth/invalid-credential' ||
+            code === 'auth/invalid-login-credentials'
+          ) {
+            setPwFeedback({
+              type: 'error',
+              text: 'Your current password is incorrect. Please check and try again.',
+            });
+            return;
+          }
+          if (code === 'auth/requires-recent-login') {
+            setPwFeedback({
+              type: 'error',
+              text: 'For your security, please sign out and sign back in before changing your password.',
+            });
+            return;
+          }
+          const friendly = formatFirebaseAuthError(fbErr);
+          setPwFeedback({ type: 'error', text: friendly.message });
+          return;
+        }
       }
+
+      // Legacy / synthetic login accounts only (never reached for real-email Firebase users)
+      const res = await api.changePassword(currentPassword, newPassword);
       setPwFeedback({ type: 'success', text: res.message || 'Password updated successfully.' });
       setCurrentPassword('');
       setNewPassword('');
@@ -353,6 +469,58 @@ export function CustomerDashboard() {
       setPwFeedback({ type: 'error', text: err?.message || 'Failed to change password.' });
     } finally {
       setPwSaving(false);
+    }
+  };
+
+  const handleLinkEmailPasswordCloud = async (e: FormEvent) => {
+    e.preventDefault();
+    if (linkingEmailCloud) return;
+    const cleanEmail = (
+      linkEmail ||
+      (customerUser?.email && !customerUser.email.endsWith('@customer.lovewish.local')
+        ? customerUser.email
+        : '')
+    )
+      .trim()
+      .toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setProfileFeedback({ type: 'error', text: 'Please enter a valid email address.' });
+      return;
+    }
+    if (linkPassword.trim().length < 6) {
+      setProfileFeedback({ type: 'error', text: 'Password must be at least 6 characters long.' });
+      return;
+    }
+    setLinkingEmailCloud(true);
+    setProfileFeedback(null);
+    try {
+      const { user, idToken } = await createOrLinkCustomerWithEmailPassword(
+        cleanEmail,
+        linkPassword,
+        customerUser?.fullName || undefined
+      );
+      if (user.emailVerified) {
+        const linked = await api.firebaseLink(idToken);
+        setCustomerSession(linked.token, linked.user);
+        await fetchDashboard(false);
+        setProfileFeedback({
+          type: 'success',
+          text: 'Email/Password Cloud Sync linked! Your projects and orders now sync live across devices.',
+        });
+      } else {
+        setProfileFeedback({
+          type: 'success',
+          text: `Verification email sent to ${cleanEmail}. Click the link in your inbox, then tap "I Verified — Refresh Status" below to finish linking.`,
+        });
+      }
+      setLinkPassword('');
+    } catch (err: any) {
+      setProfileFeedback({
+        type: 'error',
+        text: formatFirebaseAuthError(err).message || err?.message || 'Could not link Email/Password account.',
+      });
+    } finally {
+      setLinkingEmailCloud(false);
     }
   };
 
@@ -622,18 +790,17 @@ export function CustomerDashboard() {
                     </div>
                   )}
 
-                  {(!firebaseUser || firebaseUser.uid !== customerUser?.uid) && (
+                  {(!firebaseUser || firebaseUser.uid !== customerUser?.uid || firebaseUser.isAnonymous) && (
                     <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
                       <span>
-                        Tip: Connect Google Cloud Sync so your customizations &amp; share link updates stay synced everywhere.
+                        Tip: Link your Email/Password login in Profile so your customizations &amp; permanent share links sync live across all your devices.
                       </span>
                       <button
                         type="button"
-                        disabled={linkingCloud}
-                        onClick={handleLinkGoogleAccount}
+                        onClick={() => setActiveTab('profile')}
                         className="px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white font-semibold cursor-pointer"
                       >
-                        {linkingCloud ? 'Connecting...' : 'Connect Google Cloud Sync'}
+                        Set Up Cloud Sync
                       </button>
                     </div>
                   )}
@@ -1023,128 +1190,215 @@ export function CustomerDashboard() {
                     </button>
                   </form>
 
-                  <form
-                    onSubmit={handlePasswordChange}
-                    className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-4"
-                  >
-                    <div className="flex items-center gap-2">
-                      <Lock className="w-4 h-4 text-rose-700" />
-                      <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
-                        Change Password
-                      </h2>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-stone-700 mb-1">
-                        Current Password
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showCurrentPassword ? 'text' : 'password'}
-                          value={currentPassword}
-                          onChange={(e) => setCurrentPassword(e.target.value)}
-                          placeholder="Leave blank if Google-only account"
-                          className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          aria-label={showCurrentPassword ? 'Hide password' : 'Show password'}
-                          onClick={() => setShowCurrentPassword((prev) => !prev)}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-stone-400 hover:text-stone-700 cursor-pointer"
-                        >
-                          {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
+                  {isFirebaseGoogleOnlyUser ? (
+                    <div className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-3">
+                      <div className="flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-rose-700" />
+                        <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
+                          Password &amp; Sign-In
+                        </h2>
                       </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-stone-700 mb-1">
-                        New Password (min 6 characters)
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showNewPassword ? 'text' : 'password'}
-                          required
-                          minLength={6}
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                          className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          aria-label={showNewPassword ? 'Hide password' : 'Show password'}
-                          onClick={() => setShowNewPassword((prev) => !prev)}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-stone-400 hover:text-stone-700 cursor-pointer"
-                        >
-                          {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                    </div>
-                    {pwFeedback && (
-                      <div
-                        className={`p-3 rounded-xl border text-xs font-medium ${
-                          pwFeedback.type === 'success'
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                            : 'bg-rose-50 border-rose-200 text-rose-800'
-                        }`}
-                      >
-                        {pwFeedback.text}
-                      </div>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={pwSaving}
-                      className="w-full min-h-[44px] py-2.5 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
-                    >
-                      {pwSaving ? 'Updating Password...' : 'Change Password'}
-                    </button>
-                  </form>
-
-                  <div className="md:col-span-2 rounded-2xl border border-stone-200 bg-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1">
-                      <h3 className="font-serif-romantic text-lg font-bold text-stone-950">
-                        Cloud Sync &amp; Email Verification
-                      </h3>
-                      <p className="text-xs text-stone-600">
-                        {customerUser?.hasSyntheticEmail || customerUser?.email?.endsWith('@customer.lovewish.local')
-                          ? 'Your account uses a placeholder login email (no real email was provided on order). Link a verified Google account to enable permanent cross-device cloud sync.'
-                          : firebaseUser && firebaseUser.uid === customerUser?.uid
-                          ? firebaseUser.emailVerified
-                            ? `Connected to Firebase Cloud (${firebaseUser.email}). Projects & order status sync live.`
-                            : `Connected as ${firebaseUser.email}. Verify your email to enable direct cloud writes.`
-                          : 'Link your Google account so your surprises and order status sync directly in Firebase Cloud.'}
+                      <p className="text-sm text-stone-600 leading-relaxed">
+                        You signed in with <strong>Google</strong> ({firebaseUser?.email}). Your
+                        sign-in security is managed directly by your Google Account — LoveWish does
+                        not store a password for this account.
                       </p>
+                      <div className="p-3 rounded-xl border border-stone-200 bg-stone-50 text-xs text-stone-600">
+                        To change your Google password or enable 2-Step Verification, visit your
+                        Google Account security settings.
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {firebaseUser && firebaseUser.uid === customerUser?.uid && !firebaseUser.emailVerified && (
-                        <>
+                  ) : (
+                    <form
+                      onSubmit={handlePasswordChange}
+                      className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-4"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-rose-700" />
+                        <h2 className="font-serif-romantic text-xl font-bold text-stone-950">
+                          Change Password
+                        </h2>
+                      </div>
+                      <p className="text-xs text-stone-600">
+                        {isFirebasePasswordUser
+                          ? 'Updates your Email/Password login directly in Firebase Authentication after verifying your current password.'
+                          : 'Updates your legacy login password after verifying your current password.'}
+                      </p>
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                          Current Password
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showCurrentPassword ? 'text' : 'password'}
+                            required
+                            value={currentPassword}
+                            onChange={(e) => setCurrentPassword(e.target.value)}
+                            placeholder="Enter your current password"
+                            className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                          />
                           <button
                             type="button"
-                            disabled={resendingVerification || checkingVerification}
-                            onClick={handleResendVerification}
-                            className="px-4 py-2 rounded-xl border border-amber-300 bg-amber-50 disabled:opacity-50 text-amber-900 text-xs font-semibold cursor-pointer"
+                            aria-label={showCurrentPassword ? 'Hide password' : 'Show password'}
+                            onClick={() => setShowCurrentPassword((prev) => !prev)}
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-stone-400 hover:text-stone-700 cursor-pointer"
                           >
-                            {resendingVerification ? 'Sending...' : 'Send Verification Email'}
+                            {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                           </button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                          New Password (min 6 characters)
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showNewPassword ? 'text' : 'password'}
+                            required
+                            minLength={6}
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            className="w-full px-3.5 py-2.5 pr-11 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                          />
                           <button
                             type="button"
-                            disabled={checkingVerification || resendingVerification}
-                            onClick={handleCheckVerificationStatus}
-                            className="px-4 py-2 rounded-xl bg-amber-800 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                            aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                            onClick={() => setShowNewPassword((prev) => !prev)}
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-stone-400 hover:text-stone-700 cursor-pointer"
                           >
-                            {checkingVerification ? 'Checking...' : 'I Verified — Refresh Status'}
+                            {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                           </button>
-                        </>
-                      )}
-                      {(!firebaseUser || firebaseUser.uid !== customerUser?.uid) && (
-                        <button
-                          type="button"
-                          disabled={linkingCloud}
-                          onClick={handleLinkGoogleAccount}
-                          className="px-4 py-2 rounded-xl border border-stone-300 hover:bg-stone-50 disabled:opacity-50 text-stone-800 text-xs font-semibold cursor-pointer"
+                        </div>
+                      </div>
+                      {pwFeedback && (
+                        <div
+                          className={`p-3 rounded-xl border text-xs font-medium ${
+                            pwFeedback.type === 'success'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                              : 'bg-rose-50 border-rose-200 text-rose-800'
+                          }`}
                         >
-                          {linkingCloud ? 'Linking...' : 'Connect Google Cloud Sync'}
-                        </button>
+                          {pwFeedback.text}
+                        </div>
                       )}
+                      <button
+                        type="submit"
+                        disabled={pwSaving}
+                        className="w-full min-h-[44px] py-2.5 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+                      >
+                        {pwSaving ? 'Updating Password...' : 'Change Password'}
+                      </button>
+                    </form>
+                  )}
+
+                  <div className="md:col-span-2 rounded-2xl border border-stone-200 bg-white p-6 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <h3 className="font-serif-romantic text-lg font-bold text-stone-950">
+                          Cloud Sync &amp; Email Verification
+                        </h3>
+                        <p className="text-xs text-stone-600">
+                          {customerUser?.hasSyntheticEmail || customerUser?.email?.endsWith('@customer.lovewish.local')
+                            ? 'Your account uses a placeholder login email (no real email was provided on order). Link an Email/Password login below (or optional Google account) to enable permanent cross-device cloud sync.'
+                            : firebaseUser && firebaseUser.uid === customerUser?.uid && !firebaseUser.isAnonymous
+                            ? firebaseUser.emailVerified
+                              ? `Connected to Firebase Cloud (${firebaseUser.email}) via ${
+                                  hasPasswordProvider(firebaseUser)
+                                    ? 'Email/Password'
+                                    : hasGoogleProvider(firebaseUser)
+                                    ? 'Google'
+                                    : 'Firebase Auth'
+                                }. Projects, orders & share links sync live.`
+                              : `Connected as ${firebaseUser.email}. Verify your email to enable direct cloud writes.`
+                            : 'Link an Email/Password login below so your surprises, orders, and share links sync live across devices.'}
+                        </p>
+                        {customerUser?.uid && (
+                          <p className="text-[11px] text-stone-400 font-mono">
+                            Account ID: {customerUser.uid.slice(0, 12)}...
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {firebaseUser && !firebaseUser.isAnonymous && !firebaseUser.emailVerified && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={resendingVerification || checkingVerification}
+                              onClick={handleResendVerification}
+                              className="px-4 py-2 rounded-xl border border-amber-300 bg-amber-50 disabled:opacity-50 text-amber-900 text-xs font-semibold cursor-pointer"
+                            >
+                              {resendingVerification ? 'Sending...' : 'Send Verification Email'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={checkingVerification || resendingVerification}
+                              onClick={handleCheckVerificationStatus}
+                              className="px-4 py-2 rounded-xl bg-amber-800 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              {checkingVerification ? 'Checking...' : 'I Verified — Refresh Status'}
+                            </button>
+                          </>
+                        )}
+                        {(!firebaseUser || firebaseUser.uid !== customerUser?.uid || firebaseUser.isAnonymous) && (
+                          <button
+                            type="button"
+                            disabled={linkingCloud}
+                            onClick={handleLinkGoogleAccount}
+                            className="px-4 py-2 rounded-xl border border-stone-200 hover:bg-stone-50 disabled:opacity-50 text-stone-600 text-xs font-medium cursor-pointer"
+                          >
+                            {linkingCloud ? 'Linking...' : 'Or Link Google (Optional)'}
+                          </button>
+                        )}
+                      </div>
                     </div>
+
+                    {(!firebaseUser || firebaseUser.uid !== customerUser?.uid || firebaseUser.isAnonymous) && (
+                      <form
+                        onSubmit={handleLinkEmailPasswordCloud}
+                        className="pt-4 border-t border-stone-100 grid sm:grid-cols-3 gap-3 items-end"
+                      >
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-700 mb-1">
+                            Email Address
+                          </label>
+                          <input
+                            type="email"
+                            required
+                            value={
+                              linkEmail ||
+                              (customerUser?.email &&
+                              !customerUser.email.endsWith('@customer.lovewish.local')
+                                ? customerUser.email
+                                : '')
+                            }
+                            onChange={(e) => setLinkEmail(e.target.value)}
+                            placeholder="you@example.com"
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-700 mb-1">
+                            Create Cloud Password
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            value={linkPassword}
+                            onChange={(e) => setLinkPassword(e.target.value)}
+                            placeholder="Min 6 characters"
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs focus:ring-2 focus:ring-rose-500 focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={linkingEmailCloud}
+                          className="min-h-[38px] px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {linkingEmailCloud ? 'Linking...' : 'Link Email/Password Sync'}
+                        </button>
+                      </form>
+                    )}
                   </div>
                 </div>
               )}

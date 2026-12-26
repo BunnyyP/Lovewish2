@@ -208,6 +208,9 @@ export function CustomizerModal({
   const introTimerIntervalRef = useRef<number | null>(null);
   const prevIsOpenRef = useRef(false);
   const lastSavedSnapshotRef = useRef<string>(JSON.stringify(config));
+  const lastCloudConfirmedSnapshotRef = useRef<string | null>(null);
+  const shareTabAutoSyncAttemptedRef = useRef<string | null>(null);
+  const [showMoreTabs, setShowMoreTabs] = useState(false);
 
   const isCanonicalCategory = isCanonicalOccasionSlug(formData.occasionCategory);
   const canonicalSpec = isCanonicalCategory ? getCanonicalSpec(formData.occasionCategory) : null;
@@ -226,65 +229,105 @@ export function CustomizerModal({
 
   const isBirthdayFilmTabMode = isCanonicalCategory && occasion === 'birthday';
 
+  const messageTabLabel =
+    occasion === 'birthday'
+      ? 'Birthday Letter'
+      : occasion === 'marriage-anniversary'
+        ? 'Anniversary Letter'
+        : occasion === 'proposal'
+          ? 'Proposal Letter'
+          : 'Love Letter';
+
   const TABS: Array<{
     id: StudioTabId;
     label: string;
+    shortLabel: string;
     icon: typeof Heart;
     count?: number;
+    essential?: boolean;
   }> = [
-    { id: 'profile', label: 'Names & Dates', icon: Heart },
+    { id: 'profile', label: '1. Names & Date', shortLabel: 'Names & Date', icon: Heart, essential: true },
+    { id: 'photos', label: '2. Photos', shortLabel: 'Photos', icon: Camera, count: formData.polaroids.length, essential: true },
+    { id: 'letter', label: `3. ${messageTabLabel}`, shortLabel: 'Letter', icon: FileText, essential: true },
+    { id: 'bg-music', label: '4. Music', shortLabel: 'Music', icon: Music, essential: true },
+    { id: 'share', label: '5. Share Link', shortLabel: 'Share Link', icon: Share2, essential: true },
     ...(categoryStudioTab
-      ? [categoryStudioTab]
+      ? [{ ...categoryStudioTab, shortLabel: categoryStudioTab.label.replace(/^[^\w]+/, '').trim(), essential: false }]
       : [
-          { id: 'theme' as const, label: 'Signature Themes', icon: Palette },
-          { id: 'love-letter-studio' as const, label: '💌 Love Letter Studio', icon: Feather },
+          { id: 'theme' as const, label: 'Theme Style', shortLabel: 'Theme', icon: Palette, essential: false },
+          { id: 'love-letter-studio' as const, label: 'Love Letter Studio', shortLabel: 'Letter Style', icon: Feather, essential: false },
         ]),
+    { id: 'reasons', label: occasion === 'birthday' ? 'Birthday Wishes' : 'Love Reasons', shortLabel: occasion === 'birthday' ? 'Wishes' : 'Reasons', icon: Sparkles, count: formData.reasons.length, essential: false },
+    ...(!isCanonicalCategory || occasion === 'marriage-anniversary' || occasion === 'birthday'
+      ? [{ id: 'coupons' as const, label: occasion === 'birthday' ? 'Surprise Vouchers' : 'Love Coupons', shortLabel: 'Vouchers', icon: Ticket, count: formData.coupons.length, essential: false }]
+      : []),
+    ...(!isCanonicalCategory || occasion === 'birthday'
+      ? [{ id: 'video' as const, label: 'Celebration Video', shortLabel: 'Video', icon: Film, essential: false }]
+      : []),
+    ...(!isCanonicalCategory || occasion === 'proposal' || occasion === 'birthday'
+      ? [{ id: 'surprise-box' as const, label: occasion === 'proposal' ? 'Ring Box Media' : 'Gift Box Media', shortLabel: 'Gift Box', icon: Gift, essential: false }]
+      : []),
     ...(!isBirthdayFilmTabMode
       ? [
           {
             id: 'overlays' as const,
-            label: '✨ Overlays (20)',
+            label: 'Visual Effects',
+            shortLabel: 'Effects',
             icon: Wand2,
             count: (formData.experience?.overlays || []).filter((o) => o.enabled).length || undefined,
+            essential: false,
           },
-          { id: 'experience' as const, label: '🎭 Rituals & Voice', icon: Sliders },
-          { id: 'intro-music' as const, label: '💌 Intro Music', icon: Volume2 },
+          { id: 'experience' as const, label: 'Rituals & Voice', shortLabel: 'Voice', icon: Sliders, essential: false },
+          { id: 'intro-music' as const, label: 'Intro Music', shortLabel: 'Intro Audio', icon: Volume2, essential: false },
         ]
       : []),
-    { id: 'media-folder', label: '📁 Media Vault', icon: Folder, count: (formData.mediaLibrary || []).length },
-    { id: 'bg-music', label: '🎶 Background Music', icon: Music },
-    ...(!isCanonicalCategory || occasion === 'birthday'
-      ? [{ id: 'video' as const, label: '🎂 Celebration Video', icon: Film }]
-      : []),
-    ...(!isCanonicalCategory || occasion === 'proposal' || occasion === 'birthday'
-      ? [{ id: 'surprise-box' as const, label: occasion === 'proposal' ? '💍 Ring Box Reveal Media' : '🎁 Gift Box Media', icon: Gift }]
-      : []),
-    { id: 'photos', label: 'Photos Gallery', icon: Camera, count: formData.polaroids.length },
-    { id: 'letter', label: 'Birthday Message', icon: FileText },
-    { id: 'reasons', label: occasion === 'birthday' ? 'Birthday Wishes' : 'Love Reasons', icon: Sparkles, count: formData.reasons.length },
-    ...(!isCanonicalCategory || occasion === 'marriage-anniversary' || occasion === 'birthday'
-      ? [{ id: 'coupons' as const, label: occasion === 'birthday' ? 'Birthday Vouchers' : 'Love Coupons', icon: Ticket, count: formData.coupons.length }]
-      : []),
+    { id: 'media-folder', label: 'Saved Media', shortLabel: 'Media', icon: Folder, count: (formData.mediaLibrary || []).length, essential: false },
     {
       id: 'user-activity',
-      label: '💌 Wishes & Activity',
+      label: 'Guest Activity',
+      shortLabel: 'Activity',
       icon: CheckCircle2,
       count: (formData.sealedWish ? 1 : 0) + formData.coupons.filter((c) => c.redeemed).length,
+      essential: false,
     },
-    { id: 'share', label: 'Share Link', icon: Share2 },
   ];
 
+  const ESSENTIAL_TABS = TABS.filter((t) => t.essential);
+  const MORE_TABS = TABS.filter((t) => !t.essential);
+  const isCurrentTabInMore = MORE_TABS.some((t) => t.id === activeTab);
+  const effectiveShowMoreTabs = showMoreTabs || isCurrentTabInMore;
+
+  const navOrder = ESSENTIAL_TABS;
+  const essentialIdx = navOrder.findIndex((t) => t.id === activeTab);
   const currentTabIndex = Math.max(0, TABS.findIndex((t) => t.id === activeTab));
+  const nextEssentialTab = essentialIdx >= 0 && essentialIdx < navOrder.length - 1 ? navOrder[essentialIdx + 1] : null;
+  const prevEssentialTab = essentialIdx > 0 ? navOrder[essentialIdx - 1] : null;
+  const namesReady = Boolean(formData.recipientName.trim() && formData.senderName.trim());
+  const letterReady = Boolean((formData.loveLetterBody || '').trim().length >= 10);
+  const musicReady = Boolean(
+    formData.musicAudioUrl ||
+      formData.musicYoutubeUrl ||
+      (formData.musicType && formData.musicType !== 'none' && formData.musicType !== 'synth')
+  );
 
   const goToPrevTab = () => {
-    if (currentTabIndex > 0) {
+    if (prevEssentialTab) {
+      setActiveTab(prevEssentialTab.id);
+      sound.playPop();
+    } else if (currentTabIndex > 0) {
       setActiveTab(TABS[currentTabIndex - 1].id);
       sound.playPop();
     }
   };
 
   const goToNextTab = () => {
-    if (currentTabIndex < TABS.length - 1) {
+    if (nextEssentialTab) {
+      setActiveTab(nextEssentialTab.id);
+      sound.playSparkleChime();
+    } else if (isCurrentTabInMore) {
+      setActiveTab('share');
+      sound.playSparkleChime();
+    } else if (currentTabIndex < TABS.length - 1) {
       setActiveTab(TABS[currentTabIndex + 1].id);
       sound.playSparkleChime();
     }
@@ -311,6 +354,8 @@ export function CustomizerModal({
     if (isOpen && !prevIsOpenRef.current) {
       setRawFormData({ ...config });
       lastSavedSnapshotRef.current = JSON.stringify(config);
+      lastCloudConfirmedSnapshotRef.current = null;
+      shareTabAutoSyncAttemptedRef.current = null;
       setHistoryPast([]);
       setHistoryFuture([]);
       setPreviewMode('off');
@@ -539,7 +584,7 @@ export function CustomizerModal({
           return true;
         }
         if (cloudStatus === 'local_only') {
-          setSaveSuccess(true);
+          setSaveSuccess(false);
           setCloudSyncStatus({
             type: 'error',
             message:
@@ -548,13 +593,14 @@ export function CustomizerModal({
           return true;
         }
         if (syncRes.message) {
-          setSaveSuccess(true);
+          setSaveSuccess(false);
           setCloudSyncStatus({
             type: 'error',
             message: syncRes.message,
           });
           return true;
         }
+        lastCloudConfirmedSnapshotRef.current = JSON.stringify(cleanSnapshot);
         setSaveSuccess(true);
         setCloudSyncStatus({
           type: 'success',
@@ -589,6 +635,25 @@ export function CustomizerModal({
       setIsSaving(false);
     }
   };
+
+  // Automatically trigger cloud sync once whenever the customer opens the Share Link tab
+  // with unsaved edits or an unconfirmed cloud snapshot.
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'share') {
+      shareTabAutoSyncAttemptedRef.current = null;
+      return;
+    }
+    if (!isAuthenticated || inFlightSaveRef.current || activeUploadsCount > 0) return;
+
+    const currentSnapshot = JSON.stringify(formData);
+    const alreadySynced =
+      !hasUnsavedChanges && lastCloudConfirmedSnapshotRef.current === currentSnapshot;
+    if (alreadySynced || shareTabAutoSyncAttemptedRef.current === currentSnapshot) return;
+
+    shareTabAutoSyncAttemptedRef.current = currentSnapshot;
+    void handleSave({ keepOpen: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, activeTab, isAuthenticated, activeUploadsCount, hasUnsavedChanges]);
 
   const resolvedShareUrl = projectShareId
     ? generateProjectShareUrl(projectShareId)
@@ -1161,8 +1226,8 @@ export function CustomizerModal({
                 </div>
                 <p className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 font-sans-clean hidden sm:block truncate">
                   {canonicalSpec
-                    ? `${canonicalSpec.name} · Exclusive Theme: ${canonicalSpec.themeName}`
-                    : 'Category-exclusive studio, live overlays, media vault, music & interactive surprises'}
+                    ? `${canonicalSpec.name} · Follow steps 1 to 5 to personalize & share`
+                    : 'Follow steps 1 to 5 to personalize, preview & share your surprise'}
                 </p>
               </div>
             </div>
@@ -1288,42 +1353,109 @@ export function CustomizerModal({
             </div>
           ) : (
           <>
-          {/* STICKY HORIZONTAL SCROLLABLE TABS BAR (NEVER GETS HIDDEN ON MOBILE) */}
-          <div 
-            ref={tabsContainerRef}
-            className="flex border-b border-stone-200 dark:border-stone-800 px-2 sm:px-4 overflow-x-auto bg-stone-50/95 dark:bg-stone-900/95 backdrop-blur-md shrink-0 no-scrollbar gap-1.5 py-1.5 scroll-smooth"
-          >
-            {TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
+          {/* EASY 5-STEP BAR + COLLAPSIBLE MORE OPTIONS */}
+          <div className="border-b border-stone-200 dark:border-stone-800 bg-stone-50/95 dark:bg-stone-900/95 backdrop-blur-md shrink-0">
+            <div
+              ref={tabsContainerRef}
+              className="flex items-center px-2 sm:px-4 overflow-x-auto no-scrollbar gap-1.5 py-2 scroll-smooth"
+            >
+              {ESSENTIAL_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                const isShare = tab.id === 'share';
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    data-tab-id={tab.id}
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      sound.playPop();
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-all shrink-0 ${
+                      isActive
+                        ? isShare
+                          ? 'bg-emerald-600 text-white shadow-sm ring-1 ring-emerald-400'
+                          : 'bg-rose-600 text-white shadow-sm ring-1 ring-rose-400'
+                        : isShare
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
+                        : 'bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-rose-50 border border-stone-200 dark:border-stone-700'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{tab.label}</span>
+                    {tab.count !== undefined && (
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                          isActive ? 'bg-white/25 text-white' : 'bg-rose-100 dark:bg-stone-700 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              {MORE_TABS.length > 0 && (
                 <button
-                  key={tab.id}
-                  data-tab-id={tab.id}
+                  type="button"
                   onClick={() => {
-                    setActiveTab(tab.id);
+                    setShowMoreTabs((prev) => !prev);
                     sound.playPop();
                   }}
-                  className={`flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer transition-all shrink-0 ${
-                    isActive
-                      ? 'bg-rose-500 text-white shadow-sm ring-1 ring-rose-400'
-                      : 'bg-white/80 dark:bg-stone-800/80 text-stone-600 dark:text-stone-300 hover:bg-stone-200/70 border border-stone-200/60 dark:border-stone-700/60'
+                  className={`flex items-center gap-1 px-3 py-2 min-h-[38px] rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-all shrink-0 border ${
+                    effectiveShowMoreTabs
+                      ? 'bg-stone-900 text-white border-stone-900'
+                      : 'bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-300 dark:border-stone-700 hover:bg-stone-200'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{tab.label}</span>
-                  {tab.count !== undefined && (
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        isActive ? 'bg-white/25 text-white' : 'bg-rose-100 dark:bg-stone-700 text-rose-700 dark:text-rose-300'
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>{effectiveShowMoreTabs ? 'Hide Extras' : 'More Options'}</span>
+                  {effectiveShowMoreTabs ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+              )}
+            </div>
+
+            {effectiveShowMoreTabs && MORE_TABS.length > 0 && (
+              <div className="flex items-center px-2 sm:px-4 pb-2 pt-0.5 overflow-x-auto no-scrollbar gap-1.5 border-t border-stone-200/70 dark:border-stone-800 bg-white/60 dark:bg-stone-900/60">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-stone-400 px-1 shrink-0">
+                  Optional:
+                </span>
+                {MORE_TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      data-tab-id={tab.id}
+                      onClick={() => {
+                        setActiveTab(tab.id);
+                        sound.playPop();
+                      }}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 min-h-[32px] rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-all shrink-0 ${
+                        isActive
+                          ? 'bg-stone-900 text-white shadow-xs'
+                          : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 border border-stone-200/70 dark:border-stone-700'
                       }`}
                     >
-                      {tab.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                      <Icon className="w-3 h-3" />
+                      <span>{tab.label}</span>
+                      {tab.count !== undefined && (
+                        <span
+                          className={`text-[10px] px-1.5 rounded-full font-bold ${
+                            isActive ? 'bg-white/25 text-white' : 'bg-white dark:bg-stone-700 text-stone-600 dark:text-stone-300'
+                          }`}
+                        >
+                          {tab.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* SCROLLABLE MODAL BODY */}
@@ -1331,12 +1463,70 @@ export function CustomizerModal({
             {/* TAB 1: Profile & Password */}
             {activeTab === 'profile' && (
               <div className="space-y-4">
+                {/* QUICK-START GUIDE FOR NEW CUSTOMERS */}
+                <div className="p-3.5 sm:p-4 rounded-2xl bg-gradient-to-br from-emerald-50/80 to-white dark:from-stone-800 dark:to-stone-850 border border-emerald-200/80 dark:border-stone-700 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                      Easy Setup — Just Follow Steps 1 to 5
+                    </p>
+                    <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                      Extra themes &amp; videos are under &ldquo;More Options&rdquo;
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('profile')}
+                      className={`p-2 rounded-xl border text-left text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        namesReady
+                          ? 'bg-white border-emerald-300 text-emerald-800'
+                          : 'bg-white border-stone-200 text-stone-700 hover:border-rose-300'
+                      }`}
+                    >
+                      <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${namesReady ? 'text-emerald-600' : 'text-stone-300'}`} />
+                      <span className="truncate">1. Names &amp; Date</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('photos')}
+                      className={`p-2 rounded-xl border text-left text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        formData.polaroids.length > 0
+                          ? 'bg-white border-emerald-300 text-emerald-800'
+                          : 'bg-white border-stone-200 text-stone-700 hover:border-rose-300'
+                      }`}
+                    >
+                      <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${formData.polaroids.length > 0 ? 'text-emerald-600' : 'text-stone-300'}`} />
+                      <span className="truncate">2. Photos ({formData.polaroids.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('letter')}
+                      className={`p-2 rounded-xl border text-left text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        letterReady
+                          ? 'bg-white border-emerald-300 text-emerald-800'
+                          : 'bg-white border-stone-200 text-stone-700 hover:border-rose-300'
+                      }`}
+                    >
+                      <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${letterReady ? 'text-emerald-600' : 'text-stone-300'}`} />
+                      <span className="truncate">3. Message</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('share')}
+                      className="p-2 rounded-xl border border-emerald-300 bg-emerald-600 hover:bg-emerald-500 text-white text-left text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Share2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">5. Share Link</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="p-3.5 rounded-2xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-100 dark:border-rose-900/30 space-y-2">
                   <h4 className="text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
-                    <Heart className="w-3.5 h-3.5 fill-rose-500" /> Couple Details &amp; Milestone
+                    <Heart className="w-3.5 h-3.5 fill-rose-500" /> Step 1: Names &amp; Occasion Date
                   </h4>
                   <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                    These names and dates personalize your opening ritual, dedication headline, memory captions, and live timer.
+                    Just enter their name, your name, and the special date — everything else updates automatically.
                   </p>
                   {canonicalSpec && (
                     <div className="pt-2 border-t border-rose-200/70 dark:border-rose-900/40 flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -4876,8 +5066,42 @@ export function CustomizerModal({
                     Ready to Surprise Your Partner?
                   </h4>
                   <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300 max-w-md mx-auto mt-1">
-                    Copy this link and send it directly via WhatsApp, Instagram DM, or iMessage. Everything—including your custom letter, photos, and chosen theme—will load seamlessly!
+                    Copy this link and send it directly via WhatsApp, Instagram DM, or message. Your latest edits sync automatically when you open this tab!
                   </p>
+                </div>
+
+                {/* QUICK PRE-SHARE SUMMARY */}
+                <div className="max-w-lg mx-auto grid grid-cols-3 gap-2 text-left">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('profile')}
+                    className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 hover:border-rose-300 cursor-pointer"
+                  >
+                    <p className="text-[10px] text-stone-400 font-medium">For</p>
+                    <p className="text-xs font-bold text-stone-900 dark:text-stone-100 truncate">
+                      {formData.recipientName.trim() || 'Add name'}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('photos')}
+                    className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 hover:border-rose-300 cursor-pointer"
+                  >
+                    <p className="text-[10px] text-stone-400 font-medium">Photos</p>
+                    <p className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                      {formData.polaroids.length} added
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('bg-music')}
+                    className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 hover:border-rose-300 cursor-pointer"
+                  >
+                    <p className="text-[10px] text-stone-400 font-medium">Music</p>
+                    <p className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                      {musicReady ? 'Ready' : 'Default'}
+                    </p>
+                  </button>
                 </div>
 
                 {hasUnsavedChanges && (
@@ -4907,9 +5131,23 @@ export function CustomizerModal({
                 </div>
 
                 {/* UNIVERSAL CLOUD SYNC CARD */}
-                <div className="max-w-lg mx-auto p-4 rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-50 dark:from-stone-800 dark:to-stone-850 border border-emerald-300 dark:border-stone-700 text-left space-y-3 shadow-xs">
+                <div
+                  className={`max-w-lg mx-auto p-4 rounded-2xl border text-left space-y-3 shadow-xs ${
+                    cloudSyncStatus?.type === 'error'
+                      ? 'bg-amber-50/70 dark:bg-stone-800 border-amber-300 dark:border-stone-700'
+                      : 'bg-gradient-to-br from-emerald-50 to-teal-50 dark:from-stone-800 dark:to-stone-850 border-emerald-300 dark:border-stone-700'
+                  }`}
+                >
                   <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-500 text-white flex items-center justify-center font-bold">
+                    <div
+                      className={`w-8 h-8 rounded-xl text-white flex items-center justify-center font-bold shrink-0 ${
+                        isSaving
+                          ? 'bg-sky-600'
+                          : cloudSyncStatus?.type === 'error'
+                          ? 'bg-amber-600'
+                          : 'bg-emerald-500'
+                      }`}
+                    >
                       🌐
                     </div>
                     <div>
@@ -4917,7 +5155,11 @@ export function CustomizerModal({
                         Global Cloud Sync (LoveWish Cloud)
                       </h5>
                       <p className="text-[11px] text-stone-600 dark:text-stone-400">
-                        Opening your unique link on any mobile phone or computer loads these exact saved details from the cloud.
+                        {isSaving
+                          ? 'Automatically syncing your latest changes to LoveWish Cloud...'
+                          : cloudSyncStatus?.type === 'error'
+                          ? cloudSyncStatus.message
+                          : 'Synced automatically! Opening your unique link on any mobile phone or computer loads these exact saved details.'}
                       </p>
                     </div>
                   </div>
@@ -4925,30 +5167,25 @@ export function CustomizerModal({
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => handleSave({ keepOpen: true })}
+                      onClick={() => {
+                        shareTabAutoSyncAttemptedRef.current = null;
+                        void handleSave({ keepOpen: true });
+                      }}
                       disabled={isSaving || activeUploadsCount > 0}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs transition-all hover:scale-105 active:scale-95 disabled:opacity-50"
+                      className={`px-4 py-2 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs transition-all hover:scale-105 active:scale-95 disabled:opacity-50 ${
+                        cloudSyncStatus?.type === 'error'
+                          ? 'bg-amber-700 hover:bg-amber-600'
+                          : 'bg-emerald-600 hover:bg-emerald-500'
+                      }`}
                     >
                       <Database className="w-3.5 h-3.5" />
-                      <span>{isSaving ? 'Syncing to Cloud...' : '🚀 Force Cloud Sync Now'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(formData, null, 2));
-                        const downloadAnchor = document.createElement('a');
-                        downloadAnchor.setAttribute('href', dataStr);
-                        downloadAnchor.setAttribute('download', 'lovewish-surprise-config.json');
-                        document.body.appendChild(downloadAnchor);
-                        downloadAnchor.click();
-                        downloadAnchor.remove();
-                        sound.playSparkleChime();
-                      }}
-                      className="px-3.5 py-2 rounded-xl border border-stone-300 dark:border-stone-600 text-stone-700 dark:text-stone-300 hover:bg-white dark:hover:bg-stone-700 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Upload className="w-3.5 h-3.5 rotate-180" />
-                      <span>Download config.json</span>
+                      <span>
+                        {isSaving
+                          ? 'Syncing to Cloud...'
+                          : cloudSyncStatus?.type === 'error'
+                          ? 'Retry Cloud Sync'
+                          : 'Sync Again'}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -5008,48 +5245,42 @@ export function CustomizerModal({
             </div>
           )}
 
-          {/* STICKY FOOTER WITH SAVE, PREV/NEXT & RESET */}
+          {/* STICKY FOOTER WITH SMART STEP NAVIGATION & SAVE */}
           <div className="p-3 sm:p-4 border-t border-rose-100 dark:border-stone-800 bg-rose-50/95 dark:bg-stone-850/95 backdrop-blur-md flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setConfirmingReset(true)}
-                aria-label="Reset to defaults"
-                className="flex items-center gap-1 px-2.5 py-2 min-h-[38px] rounded-xl border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300 text-xs font-medium hover:bg-rose-50 dark:hover:bg-stone-800 hover:text-rose-600 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Reset</span>
-              </button>
-
-              {/* Tab Navigation Arrows */}
-              <button
-                type="button"
                 onClick={goToPrevTab}
-                disabled={currentTabIndex === 0}
-                className={`p-2 min-h-[38px] min-w-[38px] rounded-xl border text-xs font-medium flex items-center justify-center gap-1 transition-all ${
-                  currentTabIndex === 0
+                disabled={essentialIdx === 0 && !isCurrentTabInMore}
+                className={`px-2.5 sm:px-3 py-2 min-h-[38px] rounded-xl border text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
+                  essentialIdx === 0 && !isCurrentTabInMore
                     ? 'opacity-40 cursor-not-allowed border-stone-200 dark:border-stone-800 text-stone-400'
-                    : 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer active:scale-95'
+                    : 'border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-700 cursor-pointer active:scale-95'
                 }`}
-                title="Previous Option"
+                title="Go to previous step"
               >
                 <ChevronLeft className="w-4 h-4" />
-                <span className="hidden sm:inline">Prev</span>
+                <span>Back</span>
               </button>
-              <button
-                type="button"
-                onClick={goToNextTab}
-                disabled={currentTabIndex === TABS.length - 1}
-                className={`p-2 min-h-[38px] min-w-[38px] rounded-xl border text-xs font-medium flex items-center justify-center gap-1 transition-all ${
-                  currentTabIndex === TABS.length - 1
-                    ? 'opacity-40 cursor-not-allowed border-stone-200 dark:border-stone-800 text-stone-400'
-                    : 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer active:scale-95'
-                }`}
-                title="Next Option"
-              >
-                <span className="hidden sm:inline">Next</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
+              {activeTab !== 'share' && (
+                <button
+                  type="button"
+                  onClick={goToNextTab}
+                  className="px-3 py-2 min-h-[38px] rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-stone-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer transition-all active:scale-95"
+                  title="Go to next step"
+                >
+                  <span className="sm:hidden">Next</span>
+                  <span className="hidden sm:inline">
+                    Next: {nextEssentialTab ? nextEssentialTab.shortLabel : 'Share Link'}
+                  </span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              )}
+              {essentialIdx >= 0 && (
+                <span className="text-[11px] font-medium text-stone-500 pl-1 hidden md:inline">
+                  Step {essentialIdx + 1} of {ESSENTIAL_TABS.length}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -5058,7 +5289,7 @@ export function CustomizerModal({
                 onClick={onClose}
                 className="px-3 py-2 min-h-[38px] rounded-xl border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 text-xs sm:text-sm font-medium hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
               >
-                Cancel
+                Close
               </button>
               <button
                 type="button"
@@ -5071,13 +5302,12 @@ export function CustomizerModal({
                 {isSaving || activeUploadsCount > 0 ? (
                   <>
                     <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>{activeUploadsCount > 0 ? 'Uploading...' : 'Syncing...'}</span>
+                    <span>{activeUploadsCount > 0 ? 'Uploading...' : 'Saving...'}</span>
                   </>
                 ) : (
                   <>
                     <Save className="w-3.5 h-3.5" />
-                    <span className="sm:hidden">Save &amp; Sync</span>
-                    <span className="hidden sm:inline">Save &amp; Sync All Devices</span>
+                    <span>Save &amp; Sync</span>
                   </>
                 )}
               </button>

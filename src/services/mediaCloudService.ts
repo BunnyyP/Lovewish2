@@ -1,6 +1,12 @@
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { MediaLibraryItem } from '../types';
 import { compressBase64Image } from '../utils/imageCompressor';
+import {
+  estimateDataUrlBinaryBytes,
+  MAX_INLINE_AUDIO_BYTES,
+  MAX_INLINE_IMAGE_BYTES,
+  MAX_INLINE_IMAGE_DATA_URL_CHARS,
+} from '../utils/sparkMediaBudget';
 import { getAdminToken, getCustomerToken } from './apiClient';
 import { getFirebaseClient } from './firebaseClient';
 
@@ -109,18 +115,65 @@ export async function uploadMediaToServer(
 ): Promise<{ url: string; item?: MediaLibraryItem; provider: 'firebase' | 'firestore' | 'server' | 'local' }> {
   const storageEnabled = import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true';
 
+  // Payment proofs must use the private Firestore subcollection (`payments/{id}/proof/latest`)
+  if (orderAuth?.purpose === 'payment_proof') {
+    throw new Error(
+      'Payment proofs must be saved to private cloud storage (savePaymentProofToFirestore), not temporary server disk.'
+    );
+  }
+
   // Firebase Storage is only attempted when explicitly enabled on Blaze tier
   if (!orderAuth && storageEnabled) {
     const fbResult = await uploadMediaToFirebaseStorage(source, fileName, mimeType);
     if (fbResult) return fbResult;
   }
 
-  // On Spark free tier, keep customization images compact inline inside Firestore documents
-  // so they survive Render restarts and deployments instead of relying on ephemeral /api/media/ disk.
-  if (!orderAuth && !storageEnabled && options?.preferInlineImages) {
+  // On Spark Free tier, keep customization images compact (<= 90 KB binary) inline inside Firestore
+  // and refuse ephemeral local disk uploads for videos or large audio files.
+  if (!orderAuth && !storageEnabled) {
+    if (typeof source === 'string' && (source.startsWith('/api/media/') || source.startsWith('https://') || source.startsWith('default:'))) {
+      return { url: source, provider: 'server' };
+    }
     const effectiveMime = mimeType || (source instanceof Blob ? source.type : '');
     const detectedType = detectMediaType(fileName, effectiveMime);
-    if (detectedType === 'image') {
+
+    if (detectedType === 'video') {
+      throw new Error(
+        'Videos cannot be saved permanently on the free plan (server disk clears on restart and videos cannot fit in Firestore). Please paste an external HTTPS video link (YouTube unlisted, Google Drive, or CDN).'
+      );
+    }
+
+    if (detectedType === 'audio') {
+      const sizeBytes =
+        source instanceof Blob
+          ? source.size
+          : typeof source === 'string' && source.startsWith('data:')
+          ? estimateDataUrlBinaryBytes(source)
+          : 0;
+      if (sizeBytes > MAX_INLINE_AUDIO_BYTES) {
+        throw new Error(
+          `This audio file (${Math.round(sizeBytes / 1024)} KB) is too large for permanent inline storage on the free plan (max ${Math.round(MAX_INLINE_AUDIO_BYTES / 1024)} KB for short voice notes). Please paste an external HTTPS audio link instead.`
+        );
+      }
+      if (source instanceof Blob || (typeof source === 'string' && source.startsWith('data:'))) {
+        const audioDataUrl = source instanceof Blob ? await blobToDataUrl(source) : source;
+        if (estimateDataUrlBinaryBytes(audioDataUrl) <= MAX_INLINE_AUDIO_BYTES) {
+          const item: MediaLibraryItem = {
+            id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            name: fileName || 'voice_note.webm',
+            type: 'audio',
+            mimeType: effectiveMime || 'audio/webm',
+            url: audioDataUrl,
+            size: estimateDataUrlBinaryBytes(audioDataUrl),
+            uploadedAt: new Date().toISOString(),
+            storageProvider: 'firestore',
+          };
+          return { url: audioDataUrl, item, provider: 'firestore' };
+        }
+      }
+    }
+
+    if (detectedType === 'image' && options?.preferInlineImages !== false) {
       const rawDataUrl =
         source instanceof Blob
           ? await blobToDataUrl(source)
@@ -128,9 +181,18 @@ export async function uploadMediaToServer(
           ? source
           : '';
       if (rawDataUrl) {
-        let compact = await compressBase64Image(rawDataUrl, 600, 0.68);
-        if (compact.length > 90_000) {
-          compact = await compressBase64Image(compact, 420, 0.56);
+        let compact = await compressBase64Image(rawDataUrl, 600, 0.66);
+        if (compact.length > MAX_INLINE_IMAGE_DATA_URL_CHARS) {
+          compact = await compressBase64Image(compact, 460, 0.56);
+        }
+        if (compact.length > MAX_INLINE_IMAGE_DATA_URL_CHARS) {
+          compact = await compressBase64Image(compact, 360, 0.46);
+        }
+        const approxBytes = estimateDataUrlBinaryBytes(compact);
+        if (approxBytes > MAX_INLINE_IMAGE_BYTES) {
+          throw new Error(
+            `Image could not be compressed under ${Math.round(MAX_INLINE_IMAGE_BYTES / 1024)} KB for free-tier cloud storage. Please pick a smaller image or use an external HTTPS URL.`
+          );
         }
         const item: MediaLibraryItem = {
           id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -138,7 +200,7 @@ export async function uploadMediaToServer(
           type: 'image',
           mimeType: compact.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg',
           url: compact,
-          size: Math.round((compact.length * 3) / 4),
+          size: approxBytes,
           uploadedAt: new Date().toISOString(),
           storageProvider: 'firestore',
         };

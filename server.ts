@@ -10,6 +10,10 @@ import {
   OG_IMAGE_PATH,
   SITEMAP_PUBLIC_PATHS,
 } from "./src/utils/seo";
+import {
+  isRenderableCheckoutQrUrl,
+  validateQrUrlForSave,
+} from "./src/utils/upiQrValidation";
 
 // Load Firebase client config (non-secret public config used for Identity Toolkit & public Firestore REST reads)
 const FIREBASE_CONFIG_PATH = path.join(process.cwd(), "firebase-applet-config.json");
@@ -851,10 +855,6 @@ function sanitizeSafeUrl(url: unknown): string {
   return "";
 }
 
-const MAX_SERVER_QR_DATA_URL_LENGTH = 250_000;
-const SAFE_SERVER_QR_DATA_URL_REGEX =
-  /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
-
 function isPaidStatus(status?: string | null): boolean {
   const s = String(status || "").trim().toLowerCase();
   return s === "paid" || s === "verified";
@@ -863,26 +863,7 @@ function isPaidStatus(status?: string | null): boolean {
 function isSafeQrImageUrlServer(url: unknown): string {
   if (typeof url !== "string") return "";
   const trimmed = url.trim();
-  if (!trimmed) return "";
-  const lower = trimmed.toLowerCase();
-  if (
-    lower.startsWith("javascript:") ||
-    lower.startsWith("vbscript:") ||
-    lower.startsWith("data:text/") ||
-    lower.startsWith("data:image/svg")
-  ) {
-    return "";
-  }
-  if (trimmed.length <= MAX_SERVER_QR_DATA_URL_LENGTH && SAFE_SERVER_QR_DATA_URL_REGEX.test(trimmed)) {
-    return trimmed;
-  }
-  if (trimmed.startsWith("/api/media/") && trimmed.length <= 500) {
-    return trimmed;
-  }
-  if ((trimmed.startsWith("https://") || trimmed.startsWith("http://")) && trimmed.length <= 2000) {
-    return trimmed;
-  }
-  return "";
+  return isRenderableCheckoutQrUrl(trimmed) ? trimmed : "";
 }
 
 function sanitizeConfigUrlsDeep(value: any, keyName = ""): any {
@@ -1379,6 +1360,15 @@ interface StoreData {
     passwordHash?: string;
     linkedFromUids?: string[];
     linkedAt?: string;
+    pendingUidMigration?: {
+      oldUid: string;
+      newUid: string;
+      verifiedEmail: string;
+      requestedAt: string;
+      source: "setup" | "exchange" | "link" | "admin_merge";
+      firestoreVerified?: boolean;
+      lastError?: string;
+    };
     createdAt: string;
     updatedAt: string;
   }>;
@@ -1395,6 +1385,17 @@ interface StoreData {
   >;
   mediaOwners: Record<string, string>; // filename -> ownerUid
   privateMedia: Record<string, { ownerUid: string; orderId?: string }>; // payment proof screenshots gated by auth/order token
+  archivedMergedUsers?: Record<
+    string,
+    {
+      snapshot: StoreData["users"][number];
+      mergedIntoUid: string;
+      mergedAt: string;
+      awaitingFirestoreVerification: boolean;
+      firestoreVerifiedAt?: string;
+      source: "link_guest" | "duplicate_merge";
+    }
+  >;
 }
 
 function createInitialSeedStore(): StoreData {
@@ -1584,6 +1585,7 @@ function createInitialSeedStore(): StoreData {
     setupTokens: {},
     mediaOwners: {},
     privateMedia: {},
+    archivedMergedUsers: {},
   };
 }
 
@@ -1835,6 +1837,7 @@ async function startServer() {
         setupTokens: parsed.setupTokens || {},
         mediaOwners: parsed.mediaOwners || {},
         privateMedia: parsed.privateMedia || {},
+        archivedMergedUsers: parsed.archivedMergedUsers || {},
       };
     } catch {
       store = createInitialSeedStore();
@@ -2111,10 +2114,7 @@ async function startServer() {
     if (store.setupTokens[hashedKey]) {
       return { key: hashedKey, entry: store.setupTokens[hashedKey] };
     }
-    // Backward compatibility for pre-Phase-4 local tokens
-    if (store.setupTokens[rawToken]) {
-      return { key: rawToken, entry: store.setupTokens[rawToken] };
-    }
+    // Raw plaintext setup-token fallback removed (Phase 6); all valid tokens use 64-char SHA-256 hex keys.
     return null;
   }
 
@@ -2604,13 +2604,10 @@ async function startServer() {
     if (payload.role === "customer") {
       const user = store.users.find((u) => u.uid === payload.uid);
       if (!user) return res.status(401).json({ success: false, error: "Account not found" });
-      if (user.status !== "active") {
+      if (user.status !== "active" && user.status !== "pending") {
         return res.status(403).json({
           success: false,
-          error:
-            user.status === "pending"
-              ? "Your account is awaiting Super Admin payment verification."
-              : `Your account is currently ${user.status}. Please contact support.`,
+          error: `Your account is currently ${user.status}. Please contact support.`,
         });
       }
     }
@@ -2681,14 +2678,29 @@ async function startServer() {
         ? store.orders.find((o) => o.id === rawOrderKey || o.orderCode === rawOrderKey)
         : undefined;
 
-      // Authorize either authenticated user/admin OR valid order checkout proof upload (image only)
+      // Fail closed on ephemeral Render disk unless explicitly opted in for legacy admin testing
+      const isEphemeralHost =
+        process.env.RENDER === "true" && process.env.ALLOW_EPHEMERAL_DISK_UPLOADS !== "true";
+      if (isEphemeralHost && purpose !== "payment_proof") {
+        return res.status(503).json({
+          success: false,
+          code: "DURABLE_STORAGE_UNAVAILABLE",
+          durable: false,
+          error:
+            "Durable file storage is not enabled on this free-tier server (local disk clears on restart). Use compact inline images (<= 90 KB) or external HTTPS links for videos and large audio.",
+        });
+      }
+
+      // Authorize either verified non-anonymous user/admin OR valid order checkout proof upload (image only)
       let ownerUid = authPayload?.uid || "";
       let isCheckoutScreenshot = false;
+      let isPrivateMedia = purpose === "private" || purpose === "payment_proof";
       let privateOrderId = "";
       if (!authPayload) {
         if (linkedOrder && isGuestOrderAccessTokenValid(linkedOrder, orderAccessToken)) {
           ownerUid = linkedOrder.customerUid;
           isCheckoutScreenshot = true;
+          isPrivateMedia = true;
           privateOrderId = linkedOrder.id;
         } else {
           return res.status(401).json({ success: false, error: "Please log in to upload media files" });
@@ -2701,11 +2713,15 @@ async function startServer() {
         }
         ownerUid = linkedOrder.customerUid;
         isCheckoutScreenshot = true;
+        isPrivateMedia = true;
         privateOrderId = linkedOrder.id;
       }
 
       if (!data || !name || typeof data !== "string" || typeof name !== "string") {
         return res.status(400).json({ success: false, error: "Missing file data or name" });
+      }
+      if (name.includes("..") || name.includes("/") || name.includes("\\") || name.includes("\0")) {
+        return res.status(400).json({ success: false, error: "Invalid filename." });
       }
 
       const rawExt = path.extname(name).toLowerCase();
@@ -2726,8 +2742,14 @@ async function startServer() {
 
       const base64Data = data.includes(",") ? data.split(",")[1] : data;
       const buffer = Buffer.from(base64Data, "base64");
-      if (buffer.length === 0 || buffer.length > 48 * 1024 * 1024) {
-        return res.status(400).json({ success: false, error: "File size must be under 45 MB" });
+      const maxAllowedBytes = isCheckoutScreenshot ? 120 * 1024 : 5 * 1024 * 1024;
+      if (buffer.length === 0 || buffer.length > maxAllowedBytes) {
+        return res.status(400).json({
+          success: false,
+          error: isCheckoutScreenshot
+            ? "Payment proof screenshot must be under 120 KB compressed. Use the private cloud proof uploader instead."
+            : "File size exceeds the 5 MB temporary upload cap. Use external HTTPS links for videos and large audio.",
+        });
       }
 
       // Reject active markup/script payloads disguised as media files
@@ -2753,7 +2775,7 @@ async function startServer() {
 
       fs.writeFileSync(filePath, buffer);
       store.mediaOwners[safeFilename] = ownerUid;
-      if (isCheckoutScreenshot) {
+      if (isPrivateMedia) {
         store.privateMedia[safeFilename] = { ownerUid, orderId: privateOrderId || sanitizeText(orderId, 128) };
       }
       persistStore();
@@ -2763,8 +2785,12 @@ async function startServer() {
           ? `?orderId=${encodeURIComponent(privateOrderId)}&token=${encodeURIComponent(orderAccessToken)}`
           : "";
 
+      res.setHeader("X-Ephemeral-Storage", "true");
       return res.json({
         success: true,
+        durable: false,
+        warning:
+          "Saved to temporary server disk only. Files on Render Free clear on restart; use inline compressed images (<= 90 KB) or external HTTPS URLs for permanent media.",
         url: `/api/media/${safeFilename}${accessSuffix}`,
         filename: safeFilename,
         name: path.basename(name),
@@ -2779,34 +2805,46 @@ async function startServer() {
   // HTTP 206 Byte-Range streaming preserved verbatim for mobile/desktop audio & video reliability
   app.get("/api/media/:filename", (req, res) => {
     try {
-      const filename = path.basename(req.params.filename);
+      const rawParam = String(req.params.filename || "");
+      if (
+        !rawParam ||
+        rawParam.includes("..") ||
+        rawParam.includes("/") ||
+        rawParam.includes("\\") ||
+        rawParam.includes("\0") ||
+        !/^[a-zA-Z0-9._-]{1,180}$/.test(rawParam)
+      ) {
+        return res.status(400).send("Invalid media path");
+      }
+      const filename = path.basename(rawParam);
       const uploadsRoot = path.resolve(UPLOADS_DIR);
       const filePath = path.resolve(uploadsRoot, filename);
       if (!filePath.startsWith(uploadsRoot + path.sep)) {
         return res.status(400).send("Invalid media path");
       }
 
-      if (!fs.existsSync(filePath)) {
-        return res.status(404).send("Media file not found");
+      // Gate ALL customer/private media strictly (fail-closed: never serve files publicly without ownership verification)
+      const privateMeta = store.privateMedia[filename];
+      const ownerUid = store.mediaOwners[filename] || privateMeta?.ownerUid || "";
+      const authUser = authenticateRequest(req, "super_admin") || authenticateRequest(req, "customer");
+      const qOrderId = sanitizeText(req.query.orderId, 128);
+      const qToken = sanitizeText(req.query.token, 128);
+      const linkedOrder =
+        (privateMeta?.orderId && store.orders.find((o) => o.id === privateMeta.orderId)) ||
+        (qOrderId ? store.orders.find((o) => o.id === qOrderId) : undefined);
+
+      const isAdminCaller = Boolean(authUser && authUser.role === "super_admin");
+      const isOwnerCaller = Boolean(authUser && ownerUid && authUser.uid === ownerUid);
+      const isValidGuestProofCaller = Boolean(
+        privateMeta && linkedOrder && isGuestOrderAccessTokenValid(linkedOrder, qToken)
+      );
+
+      if (!isAdminCaller && !isOwnerCaller && !isValidGuestProofCaller) {
+        return res.status(403).send("Authentication and ownership required to view this media file");
       }
 
-      // Gate private payment proof screenshots behind admin, owner, or order access token
-      const privateMeta = store.privateMedia[filename];
-      if (privateMeta) {
-        const authUser = authenticateRequest(req, "super_admin") || authenticateRequest(req, "customer");
-        const qOrderId = sanitizeText(req.query.orderId, 128);
-        const qToken = sanitizeText(req.query.token, 128);
-        const linkedOrder =
-          (privateMeta.orderId && store.orders.find((o) => o.id === privateMeta.orderId)) ||
-          (qOrderId ? store.orders.find((o) => o.id === qOrderId) : undefined);
-
-        const authorized =
-          (authUser && (authUser.role === "super_admin" || authUser.uid === privateMeta.ownerUid)) ||
-          (linkedOrder && isGuestOrderAccessTokenValid(linkedOrder, qToken));
-
-        if (!authorized) {
-          return res.status(403).send("Authentication required to view private payment proof");
-        }
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).send("Media file not found");
       }
 
       const stat = fs.statSync(filePath);
@@ -2832,7 +2870,7 @@ async function startServer() {
       };
 
       const contentType = mimeTypes[ext] || "application/octet-stream";
-      const cacheHeader = privateMeta ? "private, no-store" : "public, max-age=31536000";
+      const cacheHeader = privateMeta ? "private, no-store" : "private, max-age=300";
 
       if (range) {
         const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
@@ -2927,9 +2965,20 @@ async function startServer() {
   app.delete("/api/media/:filename", requireCustomerOrAdmin, (req, res) => {
     try {
       const authUser = (req as any).authUser as TokenPayload;
-      const filename = path.basename(req.params.filename);
+      const rawParam = String(req.params.filename || "");
+      if (
+        !rawParam ||
+        rawParam.includes("..") ||
+        rawParam.includes("/") ||
+        rawParam.includes("\\") ||
+        rawParam.includes("\0") ||
+        !/^[a-zA-Z0-9._-]{1,180}$/.test(rawParam)
+      ) {
+        return res.status(400).json({ success: false, error: "Invalid file path" });
+      }
+      const filename = path.basename(rawParam);
       const owner = store.mediaOwners[filename];
-      if (authUser.role !== "super_admin" && owner !== authUser.uid) {
+      if (authUser.role !== "super_admin" && (!owner || owner !== authUser.uid)) {
         return res.status(403).json({ success: false, error: "Not authorized to delete this media file" });
       }
       const uploadsRoot = path.resolve(UPLOADS_DIR);
@@ -3718,7 +3767,7 @@ async function startServer() {
     let customerUser = null;
     if (custPayload && custPayload.role === "customer") {
       const u = store.users.find((x) => x.uid === custPayload.uid);
-      if (u && u.status === "active") {
+      if (u && (u.status === "active" || u.status === "pending")) {
         customerUser = formatSessionUserPayload(u);
       }
     }
@@ -3789,9 +3838,33 @@ async function startServer() {
 
     // Customer login via Google or Firebase Email/Password
     // Recover customer record + owned orders/projects securely from Firestore using their OWN verified ID token after server restarts.
-    let existingCustomer =
-      store.users.find((u) => u.uid === verified.uid) ||
-      store.users.find((u) => u.email.toLowerCase() === emailLower);
+    const uidMatch = store.users.find((u) => u.uid === verified.uid);
+    const emailMatches = store.users.filter((u) => u.email.toLowerCase() === emailLower);
+    let duplicateEmailConflict = emailMatches.length > 1;
+    let duplicateCount = emailMatches.length;
+
+    // Never silently pick the first duplicate email account!
+    if (!uidMatch && emailMatches.length > 1) {
+      logActivity({
+        actorUid: verified.uid,
+        actorEmail: emailLower,
+        actorRole: "customer",
+        action: "DUPLICATE_EMAIL_LOGIN_CONFLICT",
+        targetType: "user",
+        targetId: verified.uid,
+        details: `Blocked automatic login selection for ${emailLower}: ${emailMatches.length} matching records exist. Awaiting Super Admin reconciliation.`,
+      });
+      persistStore();
+      return res.status(409).json({
+        success: false,
+        code: "DUPLICATE_EMAIL_CONFLICT",
+        duplicateCount: emailMatches.length,
+        error:
+          "Multiple accounts share this email address. For your safety, please contact LoveWish support (Super Admin) to reconcile your records before signing in.",
+      });
+    }
+
+    let existingCustomer = uidMatch || emailMatches[0];
 
     if (!existingCustomer) {
       const fsUserRes = await fetchAuthenticatedFirestoreDoc("users", verified.uid, idToken);
@@ -3905,28 +3978,68 @@ async function startServer() {
       }
     }
 
+    let createdNewAccount = false;
     if (!existingCustomer) {
-      return res.status(404).json({
-        success: false,
-        error: "No verified LoveWish customer order was found for this email. Place an order or log in with your credentials.",
-      });
+      // Auto-provision an individual customer account (status: 'pending', zero paid entitlements)
+      // matching Firestore Security Rules users/{uid} self-create invariant.
+      const requestedName = sanitizeText(req.body?.fullName || req.body?.displayName || "", 120);
+      const requestedMobile = sanitizeText(req.body?.mobile || "", 30);
+      const mobileDigits = requestedMobile.replace(/\D+/g, "");
+      const safeMobile =
+        mobileDigits.length >= 8 && mobileDigits.length <= 15 ? requestedMobile : "";
+      const fallbackName = sanitizeText(
+        verified.displayName || emailLower.split("@")[0] || "Customer",
+        120
+      );
+      const nowIso = new Date().toISOString();
+      const newCustomer: StoreData["users"][number] = {
+        uid: verified.uid,
+        email: emailLower,
+        fullName: requestedName.length >= 2 ? requestedName : fallbackName,
+        mobile: safeMobile,
+        role: "customer",
+        status: "pending",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      store.users.push(newCustomer);
+      existingCustomer = newCustomer;
+      createdNewAccount = true;
+      persistStore();
     }
 
-    if (existingCustomer.status !== "active") {
+    if (existingCustomer.status !== "active" && existingCustomer.status !== "pending") {
       return res.status(403).json({
         success: false,
-        error:
-          existingCustomer.status === "pending"
-            ? "Your order payment is awaiting Super Admin verification."
-            : `Your account is ${existingCustomer.status}.`,
+        error: `Your account is ${existingCustomer.status}. Please contact LoveWish support.`,
       });
     }
 
     let uidMigrated = false;
-    if (existingCustomer.uid !== verified.uid) {
-      const mig = migrateCustomerUid(existingCustomer.uid, verified.uid, emailLower);
+    const originalExchangeUid = existingCustomer.uid;
+    if (originalExchangeUid !== verified.uid) {
+      const mig = migrateCustomerUid(originalExchangeUid, verified.uid, emailLower);
       if (mig.targetUser) existingCustomer = mig.targetUser;
       uidMigrated = mig.changed;
+      if (uidMigrated) {
+        const migNow = new Date().toISOString();
+        existingCustomer.pendingUidMigration = {
+          oldUid: originalExchangeUid,
+          newUid: verified.uid,
+          verifiedEmail: emailLower,
+          requestedAt: migNow,
+          source: "exchange",
+        };
+        logActivity({
+          actorUid: verified.uid,
+          actorEmail: emailLower,
+          actorRole: "customer",
+          action: "UID_MIGRATION_PENDING_ADMIN",
+          targetType: "user",
+          targetId: verified.uid,
+          details: `Firebase exchange migrated ${originalExchangeUid} -> ${verified.uid}; awaiting Admin Firestore reconciliation.`,
+        });
+      }
     }
     const extraGuestLinked = linkMatchingPendingGuestOrdersByVerifiedEmail(verified.uid, emailLower);
     if (uidMigrated || extraGuestLinked > 0) {
@@ -3941,14 +4054,9 @@ async function startServer() {
     return res.json({
       success: true,
       token,
-      user: {
-        uid: existingCustomer.uid,
-        email: existingCustomer.email,
-        fullName: existingCustomer.fullName,
-        mobile: existingCustomer.mobile,
-        role: "customer",
-        status: existingCustomer.status,
-      },
+      created: createdNewAccount,
+      ...(duplicateEmailConflict ? { duplicateEmailConflict: true, duplicateCount } : {}),
+      user: formatSessionUserPayload(existingCustomer),
     });
   });
 
@@ -3974,10 +4082,30 @@ async function startServer() {
       return res.status(403).json({ success: false, error: "Firebase email does not match account email" });
     }
     let changed = false;
-    if (customer.uid !== verified.uid) {
-      const mig = migrateCustomerUid(customer.uid, verified.uid, verified.email);
+    const originalLinkUid = customer.uid;
+    if (originalLinkUid !== verified.uid) {
+      const mig = migrateCustomerUid(originalLinkUid, verified.uid, verified.email);
       if (mig.targetUser) customer = mig.targetUser;
       changed = mig.changed;
+      if (changed) {
+        const migNow = new Date().toISOString();
+        customer.pendingUidMigration = {
+          oldUid: originalLinkUid,
+          newUid: verified.uid,
+          verifiedEmail: verified.email.toLowerCase(),
+          requestedAt: migNow,
+          source: "link",
+        };
+        logActivity({
+          actorUid: verified.uid,
+          actorEmail: verified.email.toLowerCase(),
+          actorRole: "customer",
+          action: "UID_MIGRATION_PENDING_ADMIN",
+          targetType: "user",
+          targetId: verified.uid,
+          details: `Firebase link migrated ${originalLinkUid} -> ${verified.uid}; awaiting Admin Firestore reconciliation.`,
+        });
+      }
     }
     const extraLinked = linkMatchingPendingGuestOrdersByVerifiedEmail(verified.uid, verified.email);
     if (changed || extraLinked > 0) {
@@ -4020,11 +4148,7 @@ async function startServer() {
   app.post("/api/auth/complete-setup", authRateLimiter, async (req, res) => {
     const token = sanitizeText(req.body.token, 128);
     const password = typeof req.body.password === "string" ? req.body.password : "";
-    const firebaseIdToken = typeof req.body.firebaseIdToken === "string" ? req.body.firebaseIdToken : "";
-
-    if (password.trim().length < 6) {
-      return res.status(400).json({ success: false, error: "Password must be at least 6 non-space characters long." });
-    }
+    const firebaseIdToken = typeof req.body.firebaseIdToken === "string" ? req.body.firebaseIdToken.trim() : "";
 
     const found = findSetupTokenEntry(token);
     const entry = found?.entry;
@@ -4040,33 +4164,95 @@ async function startServer() {
       return res.status(403).json({ success: false, error: "Account is not active." });
     }
 
+    const userHasRealEmail = Boolean(user.email && !isSyntheticEmail(user.email));
+    if (!firebaseIdToken && userHasRealEmail) {
+      return res.status(400).json({
+        success: false,
+        error: "A verified Firebase authentication token is required to complete setup for this email account.",
+      });
+    }
+    if (!firebaseIdToken && password.trim().length < 6) {
+      return res.status(400).json({ success: false, error: "Password must be at least 6 non-space characters long." });
+    }
+
     let firebaseLinked = !isLegacyGuestUid(user.uid);
     let emailVerificationRequired = false;
+    const originalUid = user.uid;
 
     if (firebaseIdToken) {
       const verified = await verifyFirebaseIdTokenWithGoogle(firebaseIdToken);
-      if (verified) {
-        const isMatchingEmail = user.email.toLowerCase() === verified.email.toLowerCase();
-        const canUpgradeSynthetic = verified.emailVerified && isSyntheticEmail(user.email);
-        if (isMatchingEmail && verified.emailVerified) {
-          const mig = migrateCustomerUid(user.uid, verified.uid, verified.email);
+      if (!verified) {
+        return res.status(401).json({
+          success: false,
+          error: "Could not verify Firebase account token. Please try signing in again.",
+        });
+      }
+      const isMatchingEmail = user.email.toLowerCase() === verified.email.toLowerCase();
+      const canUpgradeSynthetic = verified.emailVerified && isSyntheticEmail(user.email);
+      if (!isMatchingEmail && !canUpgradeSynthetic) {
+        return res.status(403).json({
+          success: false,
+          error: "Signed-in Firebase email does not match the customer email on this order.",
+        });
+      }
+
+      if (isMatchingEmail && verified.emailVerified) {
+        if (originalUid !== verified.uid) {
+          const mig = migrateCustomerUid(originalUid, verified.uid, verified.email);
           if (mig.targetUser) user = mig.targetUser;
-          linkMatchingPendingGuestOrdersByVerifiedEmail(verified.uid, verified.email);
-          firebaseLinked = true;
-        } else if (isMatchingEmail && !verified.emailVerified) {
-          // Do not migrate UID before email ownership is verified — prevents verification hijack
-          // and keeps customer out of a broken login loop via Express scrypt session.
-          emailVerificationRequired = true;
-        } else if (canUpgradeSynthetic) {
-          const mig = migrateCustomerUid(user.uid, verified.uid, verified.email);
-          if (mig.targetUser) user = mig.targetUser;
-          linkMatchingPendingGuestOrdersByVerifiedEmail(verified.uid, verified.email);
-          firebaseLinked = true;
+          user.pendingUidMigration = {
+            oldUid: originalUid,
+            newUid: verified.uid,
+            verifiedEmail: verified.email.toLowerCase(),
+            requestedAt: new Date().toISOString(),
+            source: "setup",
+          };
+          logActivity({
+            actorUid: verified.uid,
+            actorEmail: verified.email,
+            actorRole: "customer",
+            action: "UID_MIGRATION_PENDING_ADMIN",
+            targetType: "user",
+            targetId: verified.uid,
+            details: `Cross-device setup linked ${originalUid} -> ${verified.uid}. Queued for Admin Firestore UID reconciliation.`,
+          });
         }
+        linkMatchingPendingGuestOrdersByVerifiedEmail(verified.uid, verified.email);
+        firebaseLinked = true;
+      } else if (isMatchingEmail && !verified.emailVerified) {
+        // Do not migrate UID before email ownership is verified — prevents verification hijack.
+        emailVerificationRequired = true;
+      } else if (canUpgradeSynthetic) {
+        if (originalUid !== verified.uid) {
+          const mig = migrateCustomerUid(originalUid, verified.uid, verified.email);
+          if (mig.targetUser) user = mig.targetUser;
+          user.pendingUidMigration = {
+            oldUid: originalUid,
+            newUid: verified.uid,
+            verifiedEmail: verified.email.toLowerCase(),
+            requestedAt: new Date().toISOString(),
+            source: "setup",
+          };
+          logActivity({
+            actorUid: verified.uid,
+            actorEmail: verified.email.toLowerCase(),
+            actorRole: "customer",
+            action: "UID_MIGRATION_PENDING_ADMIN",
+            targetType: "user",
+            targetId: verified.uid,
+            details: `Synthetic-email setup upgraded ${originalUid} -> ${verified.uid}. Queued for Admin Firestore UID reconciliation.`,
+          });
+        }
+        linkMatchingPendingGuestOrdersByVerifiedEmail(verified.uid, verified.email);
+        firebaseLinked = true;
       }
     }
 
-    user.passwordHash = hashPassword(password);
+    // Store legacy password hash ONLY for synthetic/no-email accounts during migration.
+    // Real-email Firebase accounts rely exclusively on Firebase Auth (zero duplicated password storage).
+    if (!userHasRealEmail && password.trim().length >= 6) {
+      user.passwordHash = hashPassword(password);
+    }
     user.updatedAt = new Date().toISOString();
     // Revoke ALL setup/reset tokens for this user to prevent replay of older links
     revokeUserSetupTokens(user.uid);
@@ -4082,6 +4268,7 @@ async function startServer() {
       sessionToken,
       firebaseLinked,
       emailVerificationRequired,
+      pendingUidMigration: Boolean(user.pendingUidMigration),
       user: formatSessionUserPayload(user),
     });
   });
@@ -4098,7 +4285,25 @@ async function startServer() {
     const user = store.users.find((u) => u.uid === authUser.uid);
     if (!user) return res.status(404).json({ success: false, error: "Account not found." });
 
-    if (user.passwordHash && !verifyPassword(currentPassword, user.passwordHash)) {
+    // Real-email Firebase-linked accounts MUST update passwords strictly through Firebase Auth.
+    // Never create or overwrite a legacy passwordHash for real-email Firebase users.
+    const isRealEmailFirebaseUser = !isLegacyGuestUid(user.uid) && !isSyntheticEmail(user.email);
+    if (isRealEmailFirebaseUser) {
+      return res.status(400).json({
+        success: false,
+        code: "USE_FIREBASE_PASSWORD_CHANGE",
+        error: "Password changes for Firebase Email/Password accounts must be completed through Firebase Authentication.",
+      });
+    }
+
+    if (!user.passwordHash) {
+      return res.status(400).json({
+        success: false,
+        error: "This legacy account has no password set yet. Use your setup/reset link or link a Firebase Email/Password login.",
+      });
+    }
+
+    if (!verifyPassword(currentPassword, user.passwordHash)) {
       return res.status(400).json({ success: false, error: "Current password is incorrect." });
     }
 
@@ -4779,7 +4984,12 @@ async function startServer() {
       activeSurpriseLinks: store.surpriseProjects.filter((p) => p.isActive && p.isPublic).length,
     };
 
-    const safeCustomers = store.users.map(({ passwordHash: _pw, ...rest }) => rest);
+    const safeCustomers = store.users.map(({ passwordHash, ...rest }) => ({
+      ...rest,
+      firebaseLinked: !isLegacyGuestUid(rest.uid),
+      hasPasswordHash: Boolean(passwordHash),
+      hasSyntheticEmail: isSyntheticEmail(rest.email),
+    }));
     const safeOrders = store.orders.map(stripSensitiveOrderFields);
     const safePayments = store.payments.map(stripSensitivePaymentFields);
 
@@ -4877,6 +5087,14 @@ async function startServer() {
         };
         store.surpriseProjects.unshift(project);
         order.projectId = projectId;
+      } else if (!order.projectId || order.projectId.trim() === "") {
+        const validExistingProjectId =
+          typeof project.id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(project.id.trim())
+            ? project.id.trim()
+            : "";
+        if (validExistingProjectId) {
+          order.projectId = validExistingProjectId;
+        }
       }
 
       let setupLink: string | undefined;
@@ -4892,20 +5110,26 @@ async function startServer() {
         setupLink = `/setup-password?token=${rawSetupToken}`;
       }
 
+      const resolvedRealEmail =
+        (customer?.email && !isSyntheticEmail(customer.email) ? customer.email : "") ||
+        (order.customerEmail && !isSyntheticEmail(order.customerEmail) ? order.customerEmail : "");
+      const hasRealEmail = Boolean(resolvedRealEmail);
+
+      // Never generate or return plaintext LW-* temp passwords for customers with real email addresses.
+      // Real-email customers set their own Firebase Email/Password via the single-use setup link.
       const shouldGenerateTempPassword =
-        req.body.generateTempPassword === true ||
-        (req.body.generateTempPassword !== false && (!customer?.passwordHash || !wasAlreadyVerified));
+        !hasRealEmail &&
+        (req.body.generateTempPassword === true ||
+          (req.body.generateTempPassword !== false && (!customer?.passwordHash || !wasAlreadyVerified)));
       let issuedTempPassword: string | undefined;
       if (customer && shouldGenerateTempPassword) {
         issuedTempPassword = generateTempPassword(8);
         customer.passwordHash = hashPassword(issuedTempPassword);
       }
 
-      const loginId = customer
-        ? customer.email && !customer.email.endsWith("@customer.lovewish.local")
-          ? customer.email
-          : customer.mobile || customer.email
-        : order.customerMobile || order.customerEmail || "";
+      const loginId = hasRealEmail
+        ? resolvedRealEmail
+        : customer?.mobile || customer?.email || order.customerMobile || order.customerEmail || "";
 
       if (!wasAlreadyVerified) {
         logActivity({
@@ -4915,7 +5139,7 @@ async function startServer() {
           action: "PAYMENT_VERIFIED",
           targetType: "payment",
           targetId: payment.id,
-          details: `Verified ₹${payment.amount} for ${order.orderCode}. Activated ${order.customerName} & created project ${project.shareId}.`,
+          details: `Verified ₹${payment.amount} for ${order.orderCode}. Activated ${order.customerName} (${hasRealEmail ? "Firebase setup link" : "legacy setup"}) & created project ${project.shareId}.`,
         });
       }
       persistStore();
@@ -4924,6 +5148,7 @@ async function startServer() {
         success: true,
         isPaid: true,
         paymentDisplayStatus: "PAID",
+        authMode: hasRealEmail ? "firebase_setup_link" : "legacy_temp_password",
         payment: stripSensitivePaymentFields(payment),
         order: stripSensitiveOrderFields(order),
         project,
@@ -5005,6 +5230,14 @@ async function startServer() {
     const authUser = (req as any).authUser as TokenPayload;
     const sourceUid = sanitizeText(req.body?.sourceUid, 128);
     const targetUid = sanitizeText(req.body?.targetUid, 128);
+    const confirmMerge = req.body?.confirmMerge === true;
+
+    if (!confirmMerge) {
+      return res.status(400).json({
+        success: false,
+        error: "Explicit Super Admin confirmation (confirmMerge: true) is required before linking guest records.",
+      });
+    }
 
     if (!sourceUid || !targetUid || sourceUid === targetUid) {
       return res.status(400).json({
@@ -5040,11 +5273,38 @@ async function startServer() {
       }
       return res.status(404).json({ success: false, error: "Guest customer record not found." });
     }
+    if (source.role !== "customer") {
+      return res.status(403).json({
+        success: false,
+        error: "Only customer guest records can be linked. Admin accounts are strictly protected.",
+      });
+    }
 
-    const result = migrateCustomerUid(sourceUid, targetUid, isSyntheticEmail(target.email) ? undefined : target.email);
+    const sourceSnapshot = JSON.parse(JSON.stringify(source));
+    const targetEmailClean = isSyntheticEmail(target.email) ? undefined : target.email.toLowerCase();
+    const result = migrateCustomerUid(sourceUid, targetUid, targetEmailClean);
     if (!result.changed || !result.targetUser) {
       return res.status(400).json({ success: false, error: "No changes were required for this link." });
     }
+
+    const nowIso = new Date().toISOString();
+    store.archivedMergedUsers = store.archivedMergedUsers || {};
+    store.archivedMergedUsers[sourceUid] = {
+      snapshot: sourceSnapshot,
+      mergedIntoUid: targetUid,
+      mergedAt: nowIso,
+      awaitingFirestoreVerification: true,
+      source: "link_guest",
+    };
+
+    result.targetUser.pendingUidMigration = {
+      oldUid: sourceUid,
+      newUid: targetUid,
+      verifiedEmail: targetEmailClean || "",
+      requestedAt: nowIso,
+      source: "admin_merge",
+      firestoreVerified: false,
+    };
 
     logActivity({
       actorUid: authUser.uid,
@@ -5053,7 +5313,7 @@ async function startServer() {
       action: "GUEST_ORDERS_LINKED",
       targetType: "user",
       targetId: targetUid,
-      details: `Linked guest ${sourceUid} -> ${targetUid} (${result.mergedOrders} orders, ${result.mergedPayments} payments, ${result.mergedProjects} projects)`,
+      details: `Linked guest ${sourceUid} -> ${targetUid} (${result.mergedOrders} orders, ${result.mergedPayments} payments, ${result.mergedProjects} projects). Pending Firestore UID reconciliation.`,
     });
     persistStore();
 
@@ -5063,7 +5323,312 @@ async function startServer() {
       mergedOrders: result.mergedOrders,
       mergedPayments: result.mergedPayments,
       mergedProjects: result.mergedProjects,
-      targetCustomer: safeTarget,
+      pendingFirestoreVerification: true,
+      targetCustomer: {
+        ...safeTarget,
+        firebaseLinked: !isLegacyGuestUid(safeTarget.uid),
+        hasPasswordHash: Boolean(_pw),
+        hasSyntheticEmail: isSyntheticEmail(safeTarget.email),
+      },
+    });
+  });
+
+  app.post("/api/admin/customers/:uid/clear-pending-migration", requireAdmin, async (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const customer = store.users.find((u) => u.uid === req.params.uid);
+    if (!customer) {
+      return res.status(404).json({ success: false, error: "Customer not found." });
+    }
+    const previous = customer.pendingUidMigration;
+    const oldUid = sanitizeText(req.body?.oldUid || previous?.oldUid || "", 128);
+    if (!oldUid || oldUid === customer.uid) {
+      return res.status(400).json({
+        success: false,
+        error: "A valid distinct oldUid is required to verify and clear a pending migration.",
+      });
+    }
+
+    // Never clear if client reported any warning, skipped doc, incomplete record, or unverified run
+    const verification = req.body?.verification || {};
+    const skippedDocs = Array.isArray(verification.skippedDocs) ? verification.skippedDocs : [];
+    const warnings = Array.isArray(verification.warnings) ? verification.warnings : [];
+    const incompleteRecords = Array.isArray(verification.incompleteRecords)
+      ? verification.incompleteRecords
+      : [];
+    if (
+      verification.verifiedComplete !== true ||
+      skippedDocs.length > 0 ||
+      warnings.length > 0 ||
+      incompleteRecords.length > 0
+    ) {
+      return res.status(409).json({
+        success: false,
+        code: "MIGRATION_INCOMPLETE",
+        error:
+          "Migration cannot be cleared while warnings, skipped documents, or incomplete records remain.",
+      });
+    }
+
+    // Require verified Super Admin Firebase ID token to independently verify Firestore state (zero trust in client counts)
+    const rawFbToken =
+      (typeof req.headers["x-firebase-id-token"] === "string"
+        ? req.headers["x-firebase-id-token"].trim()
+        : "") || (typeof req.body?.firebaseIdToken === "string" ? req.body.firebaseIdToken.trim() : "");
+    if (!rawFbToken) {
+      return res.status(401).json({
+        success: false,
+        code: "ADMIN_FIREBASE_TOKEN_REQUIRED",
+        error:
+          "A verified Super Admin Firebase ID token is required to independently confirm Firestore migration completion.",
+      });
+    }
+    const verifiedAdmin = await verifyFirebaseIdTokenWithGoogle(rawFbToken);
+    if (
+      !verifiedAdmin ||
+      !verifiedAdmin.emailVerified ||
+      !ADMIN_OWNER_EMAILS.includes(verifiedAdmin.email.toLowerCase())
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: "Verified Super Admin Firebase identity is required to confirm migration completion.",
+      });
+    }
+
+    // Independently check Firestore via Admin's own short-lived ID token (strictly read-only, Spark-compatible)
+    const [fsRemainingOrders, fsRemainingPayments, fsRemainingProjects] = await Promise.all([
+      fetchCustomerScopedDocsFromFirestore("orders", "customerUid", oldUid, rawFbToken),
+      fetchCustomerScopedDocsFromFirestore("payments", "customerUid", oldUid, rawFbToken),
+      fetchCustomerScopedDocsFromFirestore("surpriseProjects", "ownerUid", oldUid, rawFbToken),
+    ]);
+    if (
+      fsRemainingOrders === null ||
+      fsRemainingPayments === null ||
+      fsRemainingProjects === null
+    ) {
+      return res.status(503).json({
+        success: false,
+        code: "FIRESTORE_VERIFICATION_UNAVAILABLE",
+        error:
+          "Could not independently verify Firestore ownership right now. Pending migration has been kept active for safe retry.",
+      });
+    }
+    if (
+      fsRemainingOrders.length > 0 ||
+      fsRemainingPayments.length > 0 ||
+      fsRemainingProjects.length > 0
+    ) {
+      return res.status(409).json({
+        success: false,
+        code: "OLD_UID_DOCS_REMAIN",
+        remainingOrders: fsRemainingOrders.length,
+        remainingPayments: fsRemainingPayments.length,
+        remainingProjects: fsRemainingProjects.length,
+        error: `Firestore still has records owned by ${oldUid} (${fsRemainingOrders.length} orders, ${fsRemainingPayments.length} payments, ${fsRemainingProjects.length} projects). Pending migration preserved.`,
+      });
+    }
+
+    // Also verify zero local store records remain on oldUid
+    const localRemainingOrders = store.orders.filter((o) => o.customerUid === oldUid).length;
+    const localRemainingPayments = store.payments.filter((p) => p.customerUid === oldUid).length;
+    const localRemainingProjects = store.surpriseProjects.filter((p) => p.ownerUid === oldUid).length;
+    if (localRemainingOrders > 0 || localRemainingPayments > 0 || localRemainingProjects > 0) {
+      return res.status(409).json({
+        success: false,
+        code: "LOCAL_OLD_UID_DOCS_REMAIN",
+        error: `Local store still has records owned by ${oldUid} (${localRemainingOrders} orders, ${localRemainingPayments} payments, ${localRemainingProjects} projects). Pending migration preserved.`,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    delete customer.pendingUidMigration;
+    customer.updatedAt = nowIso;
+
+    if (store.archivedMergedUsers?.[oldUid]) {
+      store.archivedMergedUsers[oldUid].awaitingFirestoreVerification = false;
+      store.archivedMergedUsers[oldUid].firestoreVerifiedAt = nowIso;
+    }
+
+    const note = sanitizeText(req.body?.note || "", 300);
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: verifiedAdmin.email,
+      actorRole: "super_admin",
+      action: "UID_MIGRATION_COMPLETED",
+      targetType: "user",
+      targetId: customer.uid,
+      details: `Independently verified 0 remaining Firestore & local records for ${oldUid} -> ${customer.uid}.${note ? ` Note: ${note}` : ""}`.slice(
+        0,
+        1000
+      ),
+    });
+    persistStore();
+
+    const { passwordHash, ...safeCustomer } = customer;
+    return res.json({
+      success: true,
+      independentlyVerified: true,
+      remainingOrders: 0,
+      remainingPayments: 0,
+      remainingProjects: 0,
+      customer: {
+        ...safeCustomer,
+        firebaseLinked: !isLegacyGuestUid(safeCustomer.uid),
+        hasPasswordHash: Boolean(passwordHash),
+        hasSyntheticEmail: isSyntheticEmail(safeCustomer.email),
+      },
+    });
+  });
+
+  app.get("/api/admin/customers/duplicates", requireAdmin, (_req, res) => {
+    const byEmail = new Map<string, StoreData["users"]>();
+    for (const u of store.users) {
+      if (u.role !== "customer") continue;
+      const emailLower = String(u.email || "").trim().toLowerCase();
+      if (!emailLower || isSyntheticEmail(emailLower)) continue;
+      const list = byEmail.get(emailLower) || [];
+      list.push(u);
+      byEmail.set(emailLower, list);
+    }
+
+    const groups = Array.from(byEmail.entries())
+      .filter(([, users]) => users.length >= 2)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([normalizedEmail, users]) => ({
+        normalizedEmail,
+        accounts: users
+          .slice()
+          .sort((a, b) => {
+            const aLegacy = isLegacyGuestUid(a.uid) ? 1 : 0;
+            const bLegacy = isLegacyGuestUid(b.uid) ? 1 : 0;
+            if (aLegacy !== bLegacy) return aLegacy - bLegacy;
+            return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+          })
+          .map((u) => ({
+            uid: u.uid,
+            email: u.email,
+            fullName: u.fullName,
+            mobile: u.mobile || "",
+            status: u.status,
+            isLegacyGuestUid: isLegacyGuestUid(u.uid),
+            firebaseLinked: !isLegacyGuestUid(u.uid),
+            hasPasswordHash: Boolean(u.passwordHash),
+            linkedFromUids: Array.isArray(u.linkedFromUids) ? u.linkedFromUids : [],
+            ordersCount: store.orders.filter((o) => o.customerUid === u.uid).length,
+            paymentsCount: store.payments.filter((p) => p.customerUid === u.uid).length,
+            projectsCount: store.surpriseProjects.filter((p) => p.ownerUid === u.uid).length,
+            createdAt: u.createdAt,
+            updatedAt: u.updatedAt,
+          })),
+      }));
+
+    return res.json({
+      success: true,
+      groups,
+      totalGroups: groups.length,
+    });
+  });
+
+  app.post("/api/admin/customers/merge-duplicate", requireAdmin, (req, res) => {
+    const authUser = (req as any).authUser as TokenPayload;
+    const sourceUid = sanitizeText(req.body?.sourceUid, 128);
+    const targetUid = sanitizeText(req.body?.targetUid, 128);
+    const confirmMerge = req.body?.confirmMerge === true;
+
+    if (!confirmMerge) {
+      return res.status(400).json({
+        success: false,
+        error: "Explicit Super Admin confirmation (confirmMerge: true) is required before merging duplicate accounts.",
+      });
+    }
+    if (!sourceUid || !targetUid || sourceUid === targetUid) {
+      return res.status(400).json({
+        success: false,
+        error: "Valid distinct sourceUid and targetUid are required.",
+      });
+    }
+
+    const source = store.users.find((u) => u.uid === sourceUid);
+    const target = store.users.find((u) => u.uid === targetUid);
+    if (!source || !target) {
+      return res.status(404).json({
+        success: false,
+        error: "Both source and target customer records must exist.",
+      });
+    }
+    if (source.role !== "customer" || target.role !== "customer") {
+      return res.status(403).json({
+        success: false,
+        error: "Only customer accounts can be merged. Admin accounts are strictly protected.",
+      });
+    }
+
+    const sourceEmail = String(source.email || "").trim().toLowerCase();
+    const targetEmail = String(target.email || "").trim().toLowerCase();
+    if (
+      !targetEmail ||
+      isSyntheticEmail(targetEmail) ||
+      sourceEmail !== targetEmail
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: "Manual duplicate merge is only allowed between customer accounts sharing the exact same non-synthetic email address.",
+      });
+    }
+
+    const sourceSnapshot = JSON.parse(JSON.stringify(source));
+    const result = migrateCustomerUid(sourceUid, targetUid, targetEmail);
+    if (!result.changed || !result.targetUser) {
+      return res.status(400).json({
+        success: false,
+        error: "No changes were required for this merge.",
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    store.archivedMergedUsers = store.archivedMergedUsers || {};
+    store.archivedMergedUsers[sourceUid] = {
+      snapshot: sourceSnapshot,
+      mergedIntoUid: targetUid,
+      mergedAt: nowIso,
+      awaitingFirestoreVerification: true,
+      source: "duplicate_merge",
+    };
+
+    result.targetUser.pendingUidMigration = {
+      oldUid: sourceUid,
+      newUid: targetUid,
+      verifiedEmail: targetEmail,
+      requestedAt: nowIso,
+      source: "admin_merge",
+      firestoreVerified: false,
+    };
+
+    logActivity({
+      actorUid: authUser.uid,
+      actorEmail: authUser.email,
+      actorRole: "super_admin",
+      action: "DUPLICATE_CUSTOMER_MERGED",
+      targetType: "user",
+      targetId: targetUid,
+      details: `Manually merged duplicate ${sourceUid} -> ${targetUid} for ${targetEmail} (${result.mergedOrders} orders, ${result.mergedPayments} payments, ${result.mergedProjects} projects). Source archived pending Firestore verification.`,
+    });
+    persistStore();
+
+    const { passwordHash, ...safeTarget } = result.targetUser;
+    return res.json({
+      success: true,
+      mergedOrders: result.mergedOrders,
+      mergedPayments: result.mergedPayments,
+      mergedProjects: result.mergedProjects,
+      pendingFirestoreVerification: true,
+      sourceUid,
+      targetUid,
+      targetCustomer: {
+        ...safeTarget,
+        firebaseLinked: !isLegacyGuestUid(safeTarget.uid),
+        hasPasswordHash: Boolean(passwordHash),
+        hasSyntheticEmail: isSyntheticEmail(safeTarget.email),
+      },
     });
   });
 
@@ -5071,6 +5636,16 @@ async function startServer() {
     const authUser = (req as any).authUser as TokenPayload;
     const customer = store.users.find((u) => u.uid === req.params.uid);
     if (!customer) return res.status(404).json({ success: false, error: "Customer not found" });
+
+    const hasRealEmail = Boolean(customer.email && !isSyntheticEmail(customer.email));
+    if (hasRealEmail && !isLegacyGuestUid(customer.uid)) {
+      return res.status(400).json({
+        success: false,
+        code: "USE_FIREBASE_RESET",
+        error:
+          "This customer uses Firebase Email/Password Authentication. Send a native Firebase password reset email instead (survives server restarts and stores no legacy password).",
+      });
+    }
 
     revokeUserSetupTokens(customer.uid);
     const token = crypto.randomBytes(20).toString("hex");
@@ -5080,14 +5655,17 @@ async function startServer() {
       expiresAt: Date.now() + 72 * 3600 * 1000,
     };
 
-    const tempPassword = generateTempPassword(8);
-    customer.passwordHash = hashPassword(tempPassword);
+    let tempPassword: string | undefined;
+    // Only issue legacy temp passwords for no-email synthetic accounts (never for real-email Firebase accounts).
+    if (!hasRealEmail) {
+      tempPassword = generateTempPassword(8);
+      customer.passwordHash = hashPassword(tempPassword);
+    }
     customer.updatedAt = new Date().toISOString();
 
-    const loginId =
-      customer.email && !isSyntheticEmail(customer.email)
-        ? customer.email
-        : customer.mobile || customer.email;
+    const loginId = hasRealEmail
+      ? customer.email
+      : customer.mobile || customer.email;
 
     logActivity({
       actorUid: authUser.uid,
@@ -5096,14 +5674,15 @@ async function startServer() {
       action: "ADMIN_RESET_LINK_ISSUED",
       targetType: "user",
       targetId: customer.uid,
-      details: `Generated password setup/reset link and temporary password for ${customer.fullName}`,
+      details: `Generated password setup/reset link${tempPassword ? " and legacy temporary password" : ""} for ${customer.fullName}`,
     });
     persistStore();
 
     return res.json({
       success: true,
+      authMode: hasRealEmail && !tempPassword ? "firebase_setup_link" : "legacy_temp_password",
       setupLink: `/setup-password?token=${token}`,
-      tempPassword,
+      ...(tempPassword ? { tempPassword } : {}),
       loginId,
     });
   });
@@ -5116,6 +5695,20 @@ async function startServer() {
     const status = req.body.status;
     if (!["pending_payment", "payment_submitted", "approved", "rejected", "cancelled"].includes(status)) {
       return res.status(400).json({ success: false, error: "Invalid order status" });
+    }
+    if (status === "approved") {
+      return res.status(409).json({
+        success: false,
+        error:
+          "Orders cannot be approved directly. Verify the payment via the Payments tab (POST /api/admin/payments/:paymentId/review) so payment status, order status, customer activation, and surprise project creation stay atomic.",
+      });
+    }
+    if (order.status === "approved" && status !== "approved") {
+      return res.status(409).json({
+        success: false,
+        error:
+          "Approved orders cannot be changed to pending_payment, payment_submitted, rejected, or cancelled here. Use the Payments tab (Reject / Mark Refunded) so payment and order statuses remain synchronized.",
+      });
     }
     order.status = status;
     order.updatedAt = new Date().toISOString();
@@ -5359,6 +5952,16 @@ async function startServer() {
       return res.status(400).json({ success: false, error: "Please enter a valid support email address." });
     }
 
+    if (typeof s.upiQrUrl === "string") {
+      const qrCheck = validateQrUrlForSave(s.upiQrUrl, store.platformSettings.upiQrUrl);
+      if (!qrCheck.ok) {
+        return res.status(400).json({
+          success: false,
+          error: qrCheck.error || "Invalid UPI QR image URL.",
+        });
+      }
+    }
+
     const cleanDisabledThemes = Array.isArray(s.disabledThemes)
       ? s.disabledThemes.map((t: unknown) => sanitizeText(t, 60)).filter(Boolean).slice(0, 35)
       : store.platformSettings.disabledThemes || [];
@@ -5369,9 +5972,7 @@ async function startServer() {
       upiId: cleanUpi || store.platformSettings.upiId,
       upiQrUrl:
         typeof s.upiQrUrl === "string"
-          ? s.upiQrUrl.trim() === ""
-            ? ""
-            : isSafeQrImageUrlServer(s.upiQrUrl) || store.platformSettings.upiQrUrl
+          ? validateQrUrlForSave(s.upiQrUrl, store.platformSettings.upiQrUrl).normalizedUrl
           : store.platformSettings.upiQrUrl,
       upiMerchantName: sanitizeText(s.upiMerchantName, 120) || store.platformSettings.upiMerchantName,
       paymentInstructions:

@@ -18,6 +18,7 @@ import {
   documentId,
   serverTimestamp,
   Timestamp,
+  runTransaction,
   writeBatch,
   Unsubscribe,
   DocumentReference,
@@ -28,6 +29,7 @@ import {
 import {
   getFirebaseClient,
   handleFirestoreError,
+  isBrowserOffline,
   isTransientFirestoreError,
   OperationType,
 } from './firebaseClient';
@@ -44,6 +46,8 @@ import {
   UserProfile,
 } from '../types';
 import {
+  isPaidPaymentStatus,
+  isPendingPaymentStatus,
   isSafeQrImageUrl,
   isValidQrDataUrl,
   LEGACY_FIRESTORE_QR_URL_MAX_LENGTH,
@@ -58,11 +62,30 @@ import {
 } from '../utils/surpriseCrypto';
 import { uploadMediaToCloudStorage } from './mediaCloudService';
 import {
+  detectLegacyServerMediaRefs,
+  estimateDataUrlBinaryBytes,
+  MAX_FIRESTORE_DOC_SAFETY_BYTES,
+  MAX_INLINE_AUDIO_DATA_URL_CHARS,
+  MAX_INLINE_IMAGE_DATA_URL_CHARS,
+  MAX_PROOF_DATA_URL_CHARS,
+  MAX_PROOF_IMAGE_BYTES,
+  validateProjectMediaBudget,
+} from '../utils/sparkMediaBudget';
+import {
+  MigrationAdapter,
+  MigrationDocRecord,
+  MigrationWriteOp,
+  runUidMigrationWithAdapter,
+  UidMigrationEngineResult,
+} from '../utils/uidMigrationEngine';
+import {
   evaluateLegacyShareAudit,
   LegacyAuditFinding,
   LegacyShareAuditReport,
   RawAuditDoc,
 } from '../utils/legacyShareAudit';
+
+export { detectLegacyServerMediaRefs, validateProjectMediaBudget };
 
 export type { LegacyAuditFinding, LegacyShareAuditReport };
 
@@ -142,55 +165,28 @@ export function estimateConfigPayloadBytes(config: unknown): number {
 
 export function getMediaDurabilityWarnings(config?: SurpriseConfig | null): string[] {
   if (!config) return [];
-  const warnings: string[] = [];
-  const isServerPath = (val?: string) => typeof val === 'string' && val.startsWith('/api/media/');
-  const storageEnabled = import.meta.env.VITE_ENABLE_FIREBASE_STORAGE === 'true';
-
-  if (!storageEnabled) {
-    const serverRefs: string[] = [];
-    if (isServerPath(config.musicAudioUrl)) serverRefs.push('background audio');
-    if (isServerPath(config.introMusicAudioUrl)) serverRefs.push('intro music');
-    if (isServerPath(config.celebrationVideoUrl)) serverRefs.push('celebration video');
-    if (isServerPath(config.surpriseBoxMediaUrl)) serverRefs.push('surprise box media');
-    if (isServerPath(config.experience?.voiceNoteUrl)) serverRefs.push('voice note');
-    if (
-      (Array.isArray(config.polaroids) && config.polaroids.some((p) => isServerPath(p.url))) ||
-      (Array.isArray(config.experience?.storyPages) && config.experience.storyPages.some((p) => isServerPath(p.imageUrl))) ||
-      (Array.isArray(config.experience?.places) && config.experience.places.some((p) => isServerPath(p.imageUrl))) ||
-      (Array.isArray(config.experience?.dreams) && config.experience.dreams.some((p) => isServerPath(p.imageUrl))) ||
-      (Array.isArray(config.experience?.journeyTimeline) && config.experience.journeyTimeline.some((p) => isServerPath(p.imageUrl))) ||
-      (Array.isArray(config.experience?.photoBoothStrips) && config.experience.photoBoothStrips.some((p) => isServerPath(p.url)))
-    ) {
-      serverRefs.push('legacy server-hosted photo(s)');
-    }
-    if (serverRefs.length > 0) {
-      warnings.push(
-        `Some media uses temporary server storage (${serverRefs.join(', ')}) which may clear on server restarts. Re-upload images to store them in the cloud database, or use external HTTPS links (YouTube/Drive) for large audio/video.`
-      );
-    }
-  }
-
-  const sizeBytes = estimateConfigPayloadBytes(config);
-  if (sizeBytes > 780_000) {
-    warnings.push(
-      `This surprise is ${Math.round(sizeBytes / 1024)} KB (near the 1 MB cloud document limit). Remove extra large photos or use external links for audio/video if cloud sync fails.`
-    );
-  }
-  return warnings;
+  const report = validateProjectMediaBudget(config as unknown as Record<string, any>);
+  return [...report.errors, ...report.warnings];
 }
 
 function fitConfigUnderFirestoreLimit(config: SurpriseConfig): SurpriseConfig {
   const cloned = stripBlobUrlsDeep(JSON.parse(JSON.stringify(config || {}))) as Record<string, any>;
-  if (JSON.stringify(cloned).length <= 860000) {
+  if (estimateConfigPayloadBytes(cloned) <= MAX_FIRESTORE_DOC_SAFETY_BYTES - 40_000) {
     return cloned as unknown as SurpriseConfig;
   }
-  // Drop redundant/heavy history or oversized inline non-image media strings so Firestore 1 MiB write never fails silently
+  // Drop redundant/heavy history or oversized inline non-image media strings so Firestore 1 MiB write never fails silently.
+  // Never rewrite or remove existing legacy /api/media/ or external https:// URLs.
   delete cloned.mediaLibrary;
   if (Array.isArray(cloned.savedWishesHistory) && cloned.savedWishesHistory.length > 5) {
     cloned.savedWishesHistory = cloned.savedWishesHistory.slice(0, 5);
   }
   for (const key of ['introMusicAudioUrl', 'musicAudioUrl', 'celebrationVideoUrl', 'surpriseBoxMediaUrl']) {
-    if (typeof cloned[key] === 'string' && cloned[key].startsWith('data:') && !cloned[key].startsWith('data:image/') && cloned[key].length > 260000) {
+    if (
+      typeof cloned[key] === 'string' &&
+      cloned[key].startsWith('data:') &&
+      !cloned[key].startsWith('data:image/') &&
+      (cloned[key].startsWith('data:video/') || cloned[key].length > MAX_INLINE_AUDIO_DATA_URL_CHARS)
+    ) {
       cloned[key] = '';
     }
   }
@@ -198,7 +194,7 @@ function fitConfigUnderFirestoreLimit(config: SurpriseConfig): SurpriseConfig {
     cloned.experience &&
     typeof cloned.experience.voiceNoteUrl === 'string' &&
     cloned.experience.voiceNoteUrl.startsWith('data:') &&
-    cloned.experience.voiceNoteUrl.length > 260000
+    cloned.experience.voiceNoteUrl.length > MAX_INLINE_AUDIO_DATA_URL_CHARS
   ) {
     cloned.experience.voiceNoteUrl = '';
   }
@@ -386,21 +382,19 @@ async function uploadBase64MediaIfNeeded(
 
 async function compressCompactImageForFirestore(
   dataUrl: string,
-  maxDim = 640,
-  quality = 0.68,
-  maxChars = 90_000
+  maxDim = 600,
+  quality = 0.66,
+  maxChars = MAX_INLINE_IMAGE_DATA_URL_CHARS
 ): Promise<string> {
   let result = await compressBase64Image(dataUrl, maxDim, quality);
   if (result.length > maxChars) {
     result = await compressBase64Image(result, Math.max(360, Math.round(maxDim * 0.72)), 0.56);
   }
   if (result.length > maxChars) {
-    result = await compressBase64Image(result, 320, 0.48);
+    result = await compressBase64Image(result, 320, 0.46);
   }
   return result;
 }
-
-const MAX_INLINE_AUDIO_DATA_URL_CHARS = 280_000;
 
 export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promise<BirthdayConfig> {
   const sanitized = stripBlobUrlsDeep(JSON.parse(JSON.stringify(config))) as BirthdayConfig;
@@ -622,6 +616,7 @@ export async function sanitizeConfigMediaForCloud(config: BirthdayConfig): Promi
 // ============================================================================
 
 export async function fetchCategoriesFromFirestore(): Promise<CategoryItem[]> {
+  if (isBrowserOffline()) return [];
   const { db } = getFirebaseClient();
   if (!db) return [];
   const colPath = 'categories';
@@ -638,6 +633,7 @@ export async function fetchCategoriesFromFirestore(): Promise<CategoryItem[]> {
 }
 
 export async function fetchPackagesFromFirestore(): Promise<PackagePlan[]> {
+  if (isBrowserOffline()) return [];
   const { db } = getFirebaseClient();
   if (!db) return [];
   const colPath = 'packages';
@@ -654,6 +650,7 @@ export async function fetchPackagesFromFirestore(): Promise<PackagePlan[]> {
 }
 
 export async function fetchPlatformSettingsFromFirestore(): Promise<PlatformSettings | null> {
+  if (isBrowserOffline()) return null;
   const { db } = getFirebaseClient();
   if (!db) return null;
   const docPath = 'platformSettings/public';
@@ -672,6 +669,7 @@ export async function fetchPlatformSettingsFromFirestore(): Promise<PlatformSett
 export function subscribePlatformSettingsFromFirestore(
   onData: (settings: PlatformSettings) => void
 ): Unsubscribe {
+  if (isBrowserOffline()) return () => {};
   const { db } = getFirebaseClient();
   if (!db) return () => {};
   const docPath = 'platformSettings/public';
@@ -1227,17 +1225,6 @@ export async function savePaymentToFirestore(
             `Existing payment document ${path} has a missing or non-timestamp createdAt field and cannot be updated under Firestore rules.`
           );
         }
-        const updatePayload: Record<string, unknown> = {
-          upiId: String(payment.upiId || '').slice(0, 120),
-          utrNumber: String(payment.utrNumber || '').slice(0, 100),
-          screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
-          status: toFirestoreCompatPaymentStatus(payment.status),
-          adminNote: String(payment.adminNote || '').slice(0, 500),
-          updatedAt: serverTimestamp(),
-        };
-        if (payment.verifiedBy) updatePayload.verifiedBy = String(payment.verifiedBy).slice(0, 128);
-        if (safeVerifiedAt) updatePayload.verifiedAt = safeVerifiedAt;
-
         const needsLegacyRepair =
           hasUnexpectedFields(existingData, ALLOWED_PAYMENT_FIELDS) ||
           existingData.method !== 'upi' ||
@@ -1246,6 +1233,55 @@ export async function savePaymentToFirestore(
           existingData.amount < 0 ||
           existingData.amount > 1_000_000 ||
           ('verifiedAt' in existingData && !(existingData.verifiedAt instanceof Timestamp));
+
+        const existingIsPaid = isPaidPaymentStatus(
+          typeof existingData.status === 'string' ? existingData.status : undefined
+        );
+        const incomingCompatStatus = toFirestoreCompatPaymentStatus(payment.status);
+        const isStaleAdminDowngrade =
+          existingIsPaid && isPendingPaymentStatus(incomingCompatStatus);
+
+        if (isStaleAdminDowngrade && !needsLegacyRepair) {
+          // Never overwrite an already verified/paid payment with a stale pending/submitted snapshot.
+          return;
+        }
+
+        const safeAdminStatus = isStaleAdminDowngrade
+          ? toFirestoreCompatPaymentStatus(existingData.status as string)
+          : incomingCompatStatus;
+
+        const updatePayload: Record<string, unknown> = isStaleAdminDowngrade
+          ? {
+              upiId: String(existingData.upiId ?? '').slice(0, 120),
+              utrNumber: String(existingData.utrNumber ?? '').slice(0, 100),
+              screenshotUrl: String(existingData.screenshotUrl ?? '').slice(0, 2000),
+              status: safeAdminStatus,
+              adminNote: String(existingData.adminNote ?? '').slice(0, 500),
+              updatedAt: serverTimestamp(),
+            }
+          : {
+              upiId: String(payment.upiId || '').slice(0, 120),
+              utrNumber: String(payment.utrNumber || '').slice(0, 100),
+              screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+              status: safeAdminStatus,
+              adminNote: String(payment.adminNote || '').slice(0, 500),
+              updatedAt: serverTimestamp(),
+            };
+        if (isStaleAdminDowngrade) {
+          if (typeof existingData.verifiedBy === 'string' && existingData.verifiedBy) {
+            updatePayload.verifiedBy = existingData.verifiedBy.slice(0, 128);
+          }
+          if (existingData.verifiedAt instanceof Timestamp) {
+            updatePayload.verifiedAt = existingData.verifiedAt;
+          }
+        } else {
+          if (payment.verifiedBy) {
+            updatePayload.verifiedBy = String(payment.verifiedBy).slice(0, 128);
+          } else if (existingIsPaid && typeof existingData.verifiedBy === 'string' && existingData.verifiedBy) {
+            updatePayload.verifiedBy = existingData.verifiedBy.slice(0, 128);
+          }
+          if (safeVerifiedAt) updatePayload.verifiedAt = safeVerifiedAt;
+        }
 
         if (needsLegacyRepair) {
           // Preserve immutable fields (id, orderId, customerUid, createdAt) so both current and legacy rules accept the repair.
@@ -1261,9 +1297,12 @@ export async function savePaymentToFirestore(
               amount: clampFirestoreAmount(existingData.amount ?? safeAmount),
               method: 'upi',
               ...updatePayload,
-              verifiedAt:
-                safeVerifiedAt ??
-                (existingData.verifiedAt instanceof Timestamp ? existingData.verifiedAt : undefined),
+              verifiedAt: isStaleAdminDowngrade
+                ? existingData.verifiedAt instanceof Timestamp
+                  ? existingData.verifiedAt
+                  : undefined
+                : safeVerifiedAt ??
+                  (existingData.verifiedAt instanceof Timestamp ? existingData.verifiedAt : undefined),
               createdAt: existingData.createdAt,
             })
           );
@@ -1346,10 +1385,19 @@ export async function savePaymentProofToFirestore(
   if (!db || !currentUser || currentUser.uid !== customerUid) {
     throw new Error('Please sign in with the order session account to save payment proof to cloud storage.');
   }
-  const safeDataUrl = await compressBase64Image(dataUrl, 720, 0.62);
-  if (!safeDataUrl.startsWith('data:image/') || safeDataUrl.length > 350_000) {
+  let safeDataUrl = await compressBase64Image(dataUrl, 720, 0.6);
+  if (safeDataUrl.length > MAX_PROOF_DATA_URL_CHARS) {
+    safeDataUrl = await compressBase64Image(safeDataUrl, 560, 0.52);
+  }
+  if (safeDataUrl.length > MAX_PROOF_DATA_URL_CHARS) {
+    safeDataUrl = await compressBase64Image(safeDataUrl, 480, 0.45);
+  }
+  if (
+    !safeDataUrl.startsWith('data:image/') ||
+    estimateDataUrlBinaryBytes(safeDataUrl) > MAX_PROOF_IMAGE_BYTES
+  ) {
     throw new Error(
-      'Payment screenshot is still too large after compression. Please choose a smaller image or submit your UTR number.'
+      `Payment screenshot exceeds the ${Math.round(MAX_PROOF_IMAGE_BYTES / 1024)} KB compressed cloud limit. Please choose a smaller screenshot or submit your UTR number.`
     );
   }
   const docPath = `payments/${paymentId}/proof/latest`;
@@ -1570,13 +1618,88 @@ export async function fetchOrderForPaymentFromFirestore(
  * Atomic Super Admin manual UPI payment review write across payment, order, user, project,
  * sanitized public share, and immutable activity log.
  */
+const VALID_FIRESTORE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function sanitizeValidProjectId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return VALID_FIRESTORE_DOC_ID_RE.test(trimmed) ? trimmed : undefined;
+}
+
+export function deriveDeterministicProjectId(orderId: string): string | undefined {
+  const cleanOrderId = sanitizeValidProjectId(orderId);
+  if (!cleanOrderId) return undefined;
+  const candidate = `proj_${cleanOrderId}`;
+  return candidate.length <= 128 ? candidate : cleanOrderId;
+}
+
+export type ExistingProjectLinkDecision =
+  | { mode: 'create_new' }
+  | {
+      mode: 'reuse_existing';
+      linkPatch: Record<string, unknown> | null;
+      shouldWritePublicShare: false;
+    };
+
+export function validateExistingProjectConflicts(params: {
+  projectId: string;
+  orderId: string;
+  expectedOwnerUid: string;
+  existingProjData: Record<string, unknown>;
+}): void {
+  const { projectId, orderId, expectedOwnerUid, existingProjData } = params;
+  const existingOrderId =
+    typeof existingProjData.orderId === 'string' ? existingProjData.orderId.trim() : '';
+  if (existingOrderId !== '' && existingOrderId !== orderId) {
+    throw new Error(
+      `Project surpriseProjects/${projectId} is already bound to a different order (${existingProjData.orderId}).`
+    );
+  }
+  const existingOwnerUid =
+    typeof existingProjData.ownerUid === 'string' ? existingProjData.ownerUid.trim() : '';
+  if (existingOwnerUid !== '' && expectedOwnerUid !== '' && existingOwnerUid !== expectedOwnerUid) {
+    throw new Error(
+      `Project surpriseProjects/${projectId} belongs to a different customer (${existingProjData.ownerUid}).`
+    );
+  }
+}
+
+export function resolveExistingProjectLinkDecision(params: {
+  existingProjData: Record<string, unknown> | null;
+  effectiveShareId?: string;
+  expectedOwnerUid: string;
+}): ExistingProjectLinkDecision {
+  const { existingProjData, effectiveShareId, expectedOwnerUid } = params;
+  if (!existingProjData) {
+    return { mode: 'create_new' };
+  }
+  // Never overwrite an already-existing project (title, config, siteLockEnabled, lockedPayload,
+  // media, or public share) with starter-template data—even if the retry uses the same deterministic
+  // project ID. Only repair genuinely missing link/ownership fields via targeted update.
+  const linkPatch: Record<string, unknown> = {};
+  const existingOwnerUid =
+    typeof existingProjData.ownerUid === 'string' ? existingProjData.ownerUid.trim() : '';
+  if (existingOwnerUid === '' && expectedOwnerUid !== '') {
+    linkPatch.ownerUid = expectedOwnerUid;
+  }
+  const existingShareId = sanitizeValidProjectId(existingProjData.shareId);
+  if (!existingShareId && effectiveShareId) {
+    linkPatch.shareId = effectiveShareId;
+  }
+  return {
+    mode: 'reuse_existing',
+    linkPatch: Object.keys(linkPatch).length > 0 ? linkPatch : null,
+    shouldWritePublicShare: false,
+  };
+}
+
 export async function reviewPaymentAtomicInFirestore(params: {
   payment: PaymentRecord;
   order: OrderRecord;
   customerProfile?: UserProfile;
   project?: SurpriseProject | null;
   action: 'verify' | 'reject' | 'refund';
-}): Promise<void> {
+}): Promise<{ projectId?: string; shareId?: string }> {
   const { db, auth } = getFirebaseClient();
   if (!db || !isFirebaseVerifiedAdmin() || !auth?.currentUser) {
     throw new Error(
@@ -1585,399 +1708,473 @@ export async function reviewPaymentAtomicInFirestore(params: {
   }
 
   const { payment, order, customerProfile, project, action } = params;
-  const batch = writeBatch(db);
-  const batchTargets: string[] = [];
   const payRef = doc(db, 'payments', payment.id);
   const orderRef = doc(db, 'orders', order.id);
   const userRef =
     action === 'verify' && customerProfile ? doc(db, 'users', customerProfile.uid) : null;
-  const projRef =
-    action === 'verify' && project ? doc(db, 'surpriseProjects', project.id) : null;
-  const shareRef =
-    action === 'verify' && project ? doc(db, 'publicShares', project.shareId) : null;
 
-  const [paySnap, orderSnap, userSnap, projSnap, existingShareSnap] = await Promise.all([
-    getDocFresh(payRef),
-    getDocFresh(orderRef),
-    userRef ? getDocFresh(userRef) : Promise.resolve(null),
-    projRef ? getDocFresh(projRef) : Promise.resolve(null),
-    shareRef ? getDocFresh(shareRef) : Promise.resolve(null),
-  ]);
+  // Query live Firestore for any existing project bound to this order (do not trust stale React state).
+  // Firestore client transactions cannot lock collection queries without a rules change, so combining
+  // this fresh query with deterministic projectId (`proj_${order.id}`) + tx.get(orderRef/projRef)
+  // prevents duplicate projects across concurrent Phase 7L admin tabs/devices.
+  let queriedExistingProject: { id: string; shareId?: string } | null = null;
+  if (action === 'verify') {
+    try {
+      const existingProjQuery = query(
+        collection(db, 'surpriseProjects'),
+        where('orderId', '==', order.id),
+        limit(1)
+      );
+      const existingProjSnaps = await getDocsFromServer(existingProjQuery);
+      if (!existingProjSnaps.empty) {
+        const d = existingProjSnaps.docs[0];
+        const validId = sanitizeValidProjectId(d.id);
+        if (validId) {
+          const data = d.data() as Record<string, unknown>;
+          queriedExistingProject = {
+            id: validId,
+            shareId: sanitizeValidProjectId(data?.shareId),
+          };
+        }
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, `surpriseProjects?orderId=${order.id}`);
+    }
+  }
 
+  const batchTargets: string[] = [];
   const compatPayStatus = toFirestoreCompatPaymentStatus(payment.status);
   const compatOrderPayStatus = toFirestoreCompatPaymentStatus(order.paymentStatus);
   const safeVerifiedAt = toValidFirestoreTimestamp(payment.verifiedAt);
+  const adminUid = auth.currentUser.uid;
+  const adminEmail = String(auth.currentUser.email || '').slice(0, 200);
 
-  const payUpdate: Record<string, unknown> = {
-    upiId: String(payment.upiId || '').slice(0, 120),
-    utrNumber: String(payment.utrNumber || '').slice(0, 100),
-    screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
-    status: compatPayStatus,
-    adminNote: String(payment.adminNote || '').slice(0, 500),
-    verifiedBy: String(payment.verifiedBy || auth.currentUser.uid).slice(0, 128),
-    updatedAt: serverTimestamp(),
-  };
-  if (safeVerifiedAt) {
-    payUpdate.verifiedAt = safeVerifiedAt;
-  }
-  batchTargets.push(`payments/${payment.id}`);
-  if (paySnap.exists()) {
-    const existingPay = paySnap.data() as Record<string, unknown>;
-    if (!(existingPay.createdAt instanceof Timestamp)) {
-      throw new Error(
-        `Existing payment document payments/${payment.id} has a missing or non-timestamp createdAt field and cannot be updated.`
-      );
-    }
-    const payNeedsRepair =
-      hasUnexpectedFields(existingPay, ALLOWED_PAYMENT_FIELDS) ||
-      existingPay.method !== 'upi' ||
-      typeof existingPay.amount !== 'number' ||
-      !Number.isFinite(existingPay.amount) ||
-      ('verifiedAt' in existingPay && !(existingPay.verifiedAt instanceof Timestamp));
-    if (payNeedsRepair) {
-      batch.set(
-        payRef,
-        stripUndefined({
-          id: String(existingPay.id || payment.id),
-          orderId: String(existingPay.orderId || payment.orderId),
-          orderCode: String(existingPay.orderCode ?? payment.orderCode ?? '').slice(0, 40),
-          customerUid: String(existingPay.customerUid || payment.customerUid),
-          customerName: String(existingPay.customerName ?? payment.customerName ?? '').slice(0, 120),
-          customerMobile: String(existingPay.customerMobile ?? payment.customerMobile ?? '').slice(0, 30),
-          amount: clampFirestoreAmount(existingPay.amount ?? payment.amount),
-          method: 'upi',
-          ...payUpdate,
-          verifiedAt:
-            safeVerifiedAt ??
-            (existingPay.verifiedAt instanceof Timestamp ? existingPay.verifiedAt : undefined),
-          createdAt: existingPay.createdAt,
-        })
-      );
-    } else {
-      batch.update(payRef, payUpdate);
-    }
-  } else {
-    batch.set(
-      payRef,
-      stripUndefined({
-        id: payment.id,
-        orderId: payment.orderId,
-        orderCode: String(payment.orderCode || '').slice(0, 40),
-        customerUid: payment.customerUid,
-        customerName: String(payment.customerName || '').slice(0, 120),
-        customerMobile: String(payment.customerMobile || '').slice(0, 30),
-        amount: clampFirestoreAmount(payment.amount),
-        method: 'upi',
-        ...payUpdate,
-        createdAt: serverTimestamp(),
-      })
-    );
-  }
-
-  batchTargets.push(`orders/${order.id}`);
-  if (orderSnap.exists()) {
-    const existingOrder = orderSnap.data() as Record<string, unknown>;
-    if (!(existingOrder.createdAt instanceof Timestamp)) {
-      throw new Error(
-        `Existing order document orders/${order.id} has a missing or non-timestamp createdAt field and cannot be updated.`
-      );
-    }
-    if (hasUnexpectedFields(existingOrder, ALLOWED_ORDER_FIELDS)) {
-      const safeMobile = String(existingOrder.customerMobile || order.customerMobile || '00000').slice(0, 30);
-      batch.set(
-        orderRef,
-        stripUndefined({
-          id: String(existingOrder.id || order.id),
-          orderCode: String(existingOrder.orderCode || order.orderCode).slice(0, 128),
-          customerUid: String(existingOrder.customerUid || order.customerUid),
-          customerName: String(existingOrder.customerName || order.customerName || 'Customer').slice(0, 120),
-          customerMobile: safeMobile.length >= 5 ? safeMobile : String(order.customerMobile || '00000').slice(0, 30),
-          customerEmail:
-            existingOrder.customerEmail !== undefined
-              ? String(existingOrder.customerEmail).slice(0, 200)
-              : String(order.customerEmail || '').slice(0, 200),
-          partnerName: String(existingOrder.partnerName || order.partnerName || 'Partner').slice(0, 120),
-          categoryId: String(existingOrder.categoryId || order.categoryId),
-          categorySlug: String(existingOrder.categorySlug || order.categorySlug || '').slice(0, 80),
-          categoryName: String(existingOrder.categoryName || order.categoryName || '').slice(0, 120),
-          packageId: String(existingOrder.packageId || order.packageId),
-          packageName: String(existingOrder.packageName || order.packageName || '').slice(0, 120),
-          occasionDate: String(existingOrder.occasionDate || order.occasionDate || '').slice(0, 40),
-          relationshipNote: String(existingOrder.relationshipNote || order.relationshipNote || '').slice(0, 1000),
-          amount: clampFirestoreAmount(existingOrder.amount ?? order.amount),
-          currency: String(existingOrder.currency || order.currency || 'INR').slice(0, 10),
-          status: order.status,
-          paymentStatus: compatOrderPayStatus,
-          projectId: order.projectId
-            ? String(order.projectId).slice(0, 128)
-            : typeof existingOrder.projectId === 'string'
-            ? existingOrder.projectId.slice(0, 128)
-            : undefined,
-          isGuestOrder: typeof existingOrder.isGuestOrder === 'boolean' ? existingOrder.isGuestOrder : undefined,
-          orderAccessTokenHash:
-            typeof existingOrder.orderAccessTokenHash === 'string' &&
-            /^[a-f0-9]{64}$/.test(existingOrder.orderAccessTokenHash)
-              ? existingOrder.orderAccessTokenHash
-              : undefined,
-          orderAccessTokenExpiresAt:
-            existingOrder.orderAccessTokenExpiresAt instanceof Timestamp ||
-            (typeof existingOrder.orderAccessTokenExpiresAt === 'string' &&
-              existingOrder.orderAccessTokenExpiresAt.length >= 10)
-              ? existingOrder.orderAccessTokenExpiresAt
-              : undefined,
-          linkedFromUid:
-            typeof existingOrder.linkedFromUid === 'string'
-              ? existingOrder.linkedFromUid.slice(0, 128)
-              : undefined,
-          createdAt: existingOrder.createdAt,
-          updatedAt: serverTimestamp(),
-        })
-      );
-    } else {
-      batch.update(
-        orderRef,
-        stripUndefined({
-          status: order.status,
-          paymentStatus: compatOrderPayStatus,
-          projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
-          updatedAt: serverTimestamp(),
-        })
-      );
-    }
-  } else {
-    batch.set(
-      orderRef,
-      stripUndefined({
-        id: order.id,
-        orderCode: String(order.orderCode).slice(0, 40),
-        customerUid: order.customerUid,
-        customerName: String(order.customerName || '').slice(0, 120),
-        customerMobile: String(order.customerMobile || '').slice(0, 30),
-        customerEmail: String(order.customerEmail || '').slice(0, 200),
-        partnerName: String(order.partnerName || '').slice(0, 120),
-        categoryId: order.categoryId,
-        categorySlug: String(order.categorySlug || '').slice(0, 80),
-        categoryName: String(order.categoryName || '').slice(0, 120),
-        packageId: order.packageId,
-        packageName: String(order.packageName || '').slice(0, 120),
-        occasionDate: String(order.occasionDate || '').slice(0, 40),
-        relationshipNote: String(order.relationshipNote || '').slice(0, 1000),
-        amount: clampFirestoreAmount(order.amount),
-        currency: String(order.currency || 'INR').slice(0, 10),
-        status: order.status,
-        paymentStatus: compatOrderPayStatus,
-        projectId: order.projectId ? String(order.projectId).slice(0, 128) : undefined,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
-  }
-
-  if (action === 'verify' && customerProfile && userRef) {
-    batchTargets.push(`users/${customerProfile.uid}`);
-    const safeEmail = String(customerProfile.email || '').trim().slice(0, 200);
-    const safeFullName = String(customerProfile.fullName || 'Customer').trim().slice(0, 120) || 'Customer';
-    const safeMobile = String(customerProfile.mobile || '').slice(0, 30);
-
-    if (userSnap?.exists()) {
-      const existingUser = userSnap.data() as Record<string, unknown>;
-      if (!(existingUser.createdAt instanceof Timestamp)) {
-        throw new Error(
-          `Existing user document users/${customerProfile.uid} has a missing or non-timestamp createdAt field and cannot be updated.`
-        );
-      }
-      if (hasUnexpectedFields(existingUser, ALLOWED_USER_FIELDS)) {
-        batch.set(userRef, {
-          uid: String(existingUser.uid || customerProfile.uid),
-          email: (safeEmail.length >= 3 ? safeEmail : String(existingUser.email || 'customer@lovewish.local')).slice(0, 200),
-          fullName: safeFullName,
-          mobile: safeMobile,
-          role: 'customer',
-          status: 'active',
-          createdAt: existingUser.createdAt,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        // Never touch immutable `uid`, `role`, or `createdAt` on existing user docs.
-        batch.update(userRef, {
-          email: (safeEmail.length >= 3 ? safeEmail : String(existingUser.email || 'customer@lovewish.local')).slice(0, 200),
-          fullName: safeFullName,
-          mobile: safeMobile,
-          status: 'active',
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } else {
-      // `allow create` strictly requires `createdAt == request.time` (`serverTimestamp()`).
-      batch.set(userRef, {
-        uid: customerProfile.uid,
-        email: safeEmail.length >= 3 ? safeEmail : `${customerProfile.uid}@customer.lovewish.local`.slice(0, 200),
-        fullName: safeFullName,
-        mobile: safeMobile,
-        role: 'customer',
-        status: 'active',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  }
-
-  if (action === 'verify' && project && projRef && shareRef) {
-    const safeProjectConfig = fitConfigUnderFirestoreLimit(
-      sanitizeConfigForPublicShare(project.config)
-    );
-    batchTargets.push(`surpriseProjects/${project.id}`);
-    if (projSnap?.exists()) {
-      const existingProj = projSnap.data() as Record<string, unknown>;
-      if (!(existingProj.createdAt instanceof Timestamp)) {
-        throw new Error(
-          `Existing project document surpriseProjects/${project.id} has a missing or non-timestamp createdAt field and cannot be updated.`
-        );
-      }
-      if (hasUnexpectedFields(existingProj, ALLOWED_PROJECT_FIELDS)) {
-        batch.set(
-          projRef,
-          stripUndefined({
-            id: String(existingProj.id || project.id),
-            shareId: project.shareId,
-            ownerUid: String(existingProj.ownerUid || project.ownerUid),
-            orderId: String(existingProj.orderId || project.orderId),
-            categoryId: project.categoryId
-              ? String(project.categoryId).slice(0, 128)
-              : typeof existingProj.categoryId === 'string'
-              ? existingProj.categoryId.slice(0, 128)
-              : undefined,
-            categorySlug: String(project.categorySlug || existingProj.categorySlug || 'surprise').slice(0, 80),
-            title: String(project.title || '').slice(0, 200),
-            isPublic: Boolean(project.isPublic),
-            isActive: Boolean(project.isActive),
-            config: safeProjectConfig,
-            viewCount: Number(existingProj.viewCount ?? project.viewCount ?? 0),
-            createdAt: existingProj.createdAt,
-            updatedAt: serverTimestamp(),
-          })
-        );
-      } else {
-        // Never touch immutable `id`, `orderId`, or `createdAt` on existing project docs.
-        batch.update(
-          projRef,
-          stripUndefined({
-            shareId: project.shareId,
-            categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
-            categorySlug: String(project.categorySlug || existingProj.categorySlug || 'surprise').slice(0, 80),
-            title: String(project.title || '').slice(0, 200),
-            isPublic: Boolean(project.isPublic),
-            isActive: Boolean(project.isActive),
-            config: safeProjectConfig,
-            updatedAt: serverTimestamp(),
-          })
-        );
-      }
-    } else {
-      // `allow create` strictly requires `createdAt == request.time` (`serverTimestamp()`).
-      batch.set(
-        projRef,
-        stripUndefined({
-          id: project.id,
-          shareId: project.shareId,
-          ownerUid: project.ownerUid,
-          orderId: project.orderId,
-          categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
-          categorySlug: String(project.categorySlug || 'surprise').slice(0, 80),
-          title: String(project.title || '').slice(0, 200),
-          isPublic: Boolean(project.isPublic),
-          isActive: Boolean(project.isActive),
-          config: safeProjectConfig,
-          viewCount: Number(project.viewCount || 0),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-      );
-    }
-
-    const existingShareData = existingShareSnap?.exists()
-      ? (existingShareSnap.data() as FirestorePublicShareDoc)
-      : null;
-    if (existingShareData && existingShareData.projectId && existingShareData.projectId !== project.id) {
-      throw new Error(
-        `Public share publicShares/${project.shareId} is already bound to a different project (${existingShareData.projectId}).`
-      );
-    }
-    const preservedLockedPayload =
-      project.config?.siteLockEnabled && existingShareData && isEncryptedSurprisePayload(existingShareData.lockedPayload)
-        ? existingShareData.lockedPayload
-        : undefined;
-    const effectiveSiteLock = Boolean(project.config?.siteLockEnabled && preservedLockedPayload);
-    const shareConfig = effectiveSiteLock
-      ? buildMinimalLockedTeaserConfig(safeProjectConfig)
-      : safeProjectConfig;
-
-    batchTargets.push(`publicShares/${project.shareId}`);
-    if (existingShareSnap?.exists()) {
-      batch.update(
-        shareRef,
-        stripUndefined({
-          categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
-          categorySlug: String(project.categorySlug || 'surprise').slice(0, 80),
-          title: String(project.title || '').slice(0, 200),
-          isPublic: Boolean(project.isPublic),
-          isActive: Boolean(project.isActive),
-          siteLockEnabled: effectiveSiteLock,
-          lockedPayload: effectiveSiteLock
-            ? preservedLockedPayload
-            : existingShareData?.lockedPayload
-            ? deleteField()
-            : undefined,
-          config: shareConfig,
-          updatedAt: serverTimestamp(),
-        })
-      );
-    } else {
-      batch.set(
-        shareRef,
-        stripUndefined({
-          id: project.shareId,
-          shareId: project.shareId,
-          projectId: project.id,
-          categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
-          categorySlug: String(project.categorySlug || 'surprise').slice(0, 80),
-          title: String(project.title || '').slice(0, 200),
-          isPublic: Boolean(project.isPublic),
-          isActive: Boolean(project.isActive),
-          siteLockEnabled: effectiveSiteLock,
-          lockedPayload: effectiveSiteLock ? preservedLockedPayload : undefined,
-          config: shareConfig,
-          viewCount: Number(project.viewCount || 0),
-          updatedAt: serverTimestamp(),
-        })
-      );
-    }
-  }
-
-  const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  batchTargets.push(`activityLogs/${logId}`);
-  batch.set(doc(db, 'activityLogs', logId), {
-    id: logId,
-    actorUid: auth.currentUser.uid,
-    actorEmail: String(auth.currentUser.email || '').slice(0, 200),
-    actorRole: 'super_admin',
-    action:
-      action === 'verify'
-        ? 'UPI_PAYMENT_VERIFIED'
-        : action === 'reject'
-        ? 'UPI_PAYMENT_REJECTED'
-        : 'UPI_PAYMENT_REFUNDED',
-    targetType: 'payment',
-    targetId: payment.id,
-    details: `${order.orderCode} (${action}) — ₹${payment.amount}`,
-    createdAt: serverTimestamp(),
-  });
+  let committedResult: { projectId?: string; shareId?: string } = {};
 
   try {
-    await batch.commit();
+    committedResult = await runTransaction(db, async (tx) => {
+      batchTargets.length = 0;
+
+      // Phase 1: ALL transaction reads before any write.
+      const [paySnap, orderSnap, userSnap] = await Promise.all([
+        tx.get(payRef),
+        tx.get(orderRef),
+        userRef ? tx.get(userRef) : Promise.resolve(null),
+      ]);
+
+      const existingOrderData = orderSnap.exists()
+        ? (orderSnap.data() as Record<string, unknown>)
+        : null;
+      const existingOrderProjectId = sanitizeValidProjectId(existingOrderData?.projectId);
+
+      let effectiveProjectId: string | undefined;
+      let effectiveShareId: string | undefined;
+      let projRef: DocumentReference | null = null;
+      let projSnap: DocumentSnapshot | null = null;
+      let shareRef: DocumentReference | null = null;
+      let existingShareSnap: DocumentSnapshot | null = null;
+      let existingProjData: Record<string, unknown> | null = null;
+
+      const expectedOwnerUid =
+        typeof existingOrderData?.customerUid === 'string' &&
+        existingOrderData.customerUid.trim() !== ''
+          ? existingOrderData.customerUid.trim()
+          : order.customerUid.trim();
+
+      if (action === 'verify') {
+        effectiveProjectId =
+          existingOrderProjectId ??
+          queriedExistingProject?.id ??
+          deriveDeterministicProjectId(order.id) ??
+          sanitizeValidProjectId(project?.id);
+
+        if (effectiveProjectId) {
+          projRef = doc(db, 'surpriseProjects', effectiveProjectId);
+          projSnap = await tx.get(projRef);
+          if (projSnap.exists()) {
+            existingProjData = projSnap.data() as Record<string, unknown>;
+            validateExistingProjectConflicts({
+              projectId: effectiveProjectId,
+              orderId: order.id,
+              expectedOwnerUid,
+              existingProjData,
+            });
+          }
+
+          effectiveShareId =
+            sanitizeValidProjectId(existingProjData?.shareId) ??
+            queriedExistingProject?.shareId ??
+            sanitizeValidProjectId(project?.shareId);
+
+          if (effectiveShareId) {
+            shareRef = doc(db, 'publicShares', effectiveShareId);
+            existingShareSnap = await tx.get(shareRef);
+            if (existingShareSnap.exists()) {
+              const existingShareData = existingShareSnap.data() as FirestorePublicShareDoc;
+              if (existingShareData.projectId && existingShareData.projectId !== effectiveProjectId) {
+                throw new Error(
+                  `Public share publicShares/${effectiveShareId} is already bound to a different project (${existingShareData.projectId}).`
+                );
+              }
+            }
+          }
+        }
+      }
+
+      // Validate preconditions before issuing any write.
+      if (paySnap.exists()) {
+        const existingPay = paySnap.data() as Record<string, unknown>;
+        if (!(existingPay.createdAt instanceof Timestamp)) {
+          throw new Error(
+            `Existing payment document payments/${payment.id} has a missing or non-timestamp createdAt field and cannot be updated.`
+          );
+        }
+      }
+      if (orderSnap.exists() && !(existingOrderData?.createdAt instanceof Timestamp)) {
+        throw new Error(
+          `Existing order document orders/${order.id} has a missing or non-timestamp createdAt field and cannot be updated.`
+        );
+      }
+      if (action === 'verify' && customerProfile && userSnap?.exists()) {
+        const existingUser = userSnap.data() as Record<string, unknown>;
+        if (!(existingUser.createdAt instanceof Timestamp)) {
+          throw new Error(
+            `Existing user document users/${customerProfile.uid} has a missing or non-timestamp createdAt field and cannot be updated.`
+          );
+        }
+      }
+      if (action === 'verify' && projSnap?.exists() && !(existingProjData?.createdAt instanceof Timestamp)) {
+        throw new Error(
+          `Existing project document surpriseProjects/${effectiveProjectId} has a missing or non-timestamp createdAt field and cannot be updated.`
+        );
+      }
+
+      // Phase 2: ALL transaction writes.
+      const payUpdate: Record<string, unknown> = {
+        upiId: String(payment.upiId || '').slice(0, 120),
+        utrNumber: String(payment.utrNumber || '').slice(0, 100),
+        screenshotUrl: String(payment.screenshotUrl || '').slice(0, 2000),
+        status: compatPayStatus,
+        adminNote: String(payment.adminNote || '').slice(0, 500),
+        verifiedBy: String(payment.verifiedBy || adminUid).slice(0, 128),
+        updatedAt: serverTimestamp(),
+      };
+      if (safeVerifiedAt) {
+        payUpdate.verifiedAt = safeVerifiedAt;
+      }
+
+      batchTargets.push(`payments/${payment.id}`);
+      if (paySnap.exists()) {
+        const existingPay = paySnap.data() as Record<string, unknown>;
+        const payNeedsRepair =
+          hasUnexpectedFields(existingPay, ALLOWED_PAYMENT_FIELDS) ||
+          existingPay.method !== 'upi' ||
+          typeof existingPay.amount !== 'number' ||
+          !Number.isFinite(existingPay.amount) ||
+          ('verifiedAt' in existingPay && !(existingPay.verifiedAt instanceof Timestamp));
+        if (payNeedsRepair) {
+          tx.set(
+            payRef,
+            stripUndefined({
+              id: String(existingPay.id || payment.id),
+              orderId: String(existingPay.orderId || payment.orderId),
+              orderCode: String(existingPay.orderCode ?? payment.orderCode ?? '').slice(0, 40),
+              customerUid: String(existingPay.customerUid || payment.customerUid),
+              customerName: String(existingPay.customerName ?? payment.customerName ?? '').slice(0, 120),
+              customerMobile: String(existingPay.customerMobile ?? payment.customerMobile ?? '').slice(0, 30),
+              amount: clampFirestoreAmount(existingPay.amount ?? payment.amount),
+              method: 'upi',
+              ...payUpdate,
+              verifiedAt:
+                safeVerifiedAt ??
+                (existingPay.verifiedAt instanceof Timestamp ? existingPay.verifiedAt : undefined),
+              createdAt: existingPay.createdAt,
+            })
+          );
+        } else {
+          tx.update(payRef, payUpdate);
+        }
+      } else {
+        tx.set(
+          payRef,
+          stripUndefined({
+            id: payment.id,
+            orderId: payment.orderId,
+            orderCode: String(payment.orderCode || '').slice(0, 40),
+            customerUid: payment.customerUid,
+            customerName: String(payment.customerName || '').slice(0, 120),
+            customerMobile: String(payment.customerMobile || '').slice(0, 30),
+            amount: clampFirestoreAmount(payment.amount),
+            method: 'upi',
+            ...payUpdate,
+            createdAt: serverTimestamp(),
+          })
+        );
+      }
+
+      const resolvedOrderProjectId =
+        action === 'verify'
+          ? sanitizeValidProjectId(effectiveProjectId) ??
+            sanitizeValidProjectId(order.projectId) ??
+            existingOrderProjectId
+          : sanitizeValidProjectId(order.projectId);
+
+      batchTargets.push(`orders/${order.id}`);
+      if (orderSnap.exists() && existingOrderData) {
+        if (hasUnexpectedFields(existingOrderData, ALLOWED_ORDER_FIELDS)) {
+          const safeMobile = String(existingOrderData.customerMobile || order.customerMobile || '00000').slice(0, 30);
+          tx.set(
+            orderRef,
+            stripUndefined({
+              id: String(existingOrderData.id || order.id),
+              orderCode: String(existingOrderData.orderCode || order.orderCode).slice(0, 128),
+              customerUid: String(existingOrderData.customerUid || order.customerUid),
+              customerName: String(existingOrderData.customerName || order.customerName || 'Customer').slice(0, 120),
+              customerMobile: safeMobile.length >= 5 ? safeMobile : String(order.customerMobile || '00000').slice(0, 30),
+              customerEmail:
+                existingOrderData.customerEmail !== undefined
+                  ? String(existingOrderData.customerEmail).slice(0, 200)
+                  : String(order.customerEmail || '').slice(0, 200),
+              partnerName: String(existingOrderData.partnerName || order.partnerName || 'Partner').slice(0, 120),
+              categoryId: String(existingOrderData.categoryId || order.categoryId),
+              categorySlug: String(existingOrderData.categorySlug || order.categorySlug || '').slice(0, 80),
+              categoryName: String(existingOrderData.categoryName || order.categoryName || '').slice(0, 120),
+              packageId: String(existingOrderData.packageId || order.packageId),
+              packageName: String(existingOrderData.packageName || order.packageName || '').slice(0, 120),
+              occasionDate: String(existingOrderData.occasionDate || order.occasionDate || '').slice(0, 40),
+              relationshipNote: String(existingOrderData.relationshipNote || order.relationshipNote || '').slice(0, 1000),
+              amount: clampFirestoreAmount(existingOrderData.amount ?? order.amount),
+              currency: String(existingOrderData.currency || order.currency || 'INR').slice(0, 10),
+              status: order.status,
+              paymentStatus: compatOrderPayStatus,
+              projectId: resolvedOrderProjectId ?? existingOrderProjectId,
+              isGuestOrder: typeof existingOrderData.isGuestOrder === 'boolean' ? existingOrderData.isGuestOrder : undefined,
+              orderAccessTokenHash:
+                typeof existingOrderData.orderAccessTokenHash === 'string' &&
+                /^[a-f0-9]{64}$/.test(existingOrderData.orderAccessTokenHash)
+                  ? existingOrderData.orderAccessTokenHash
+                  : undefined,
+              orderAccessTokenExpiresAt:
+                existingOrderData.orderAccessTokenExpiresAt instanceof Timestamp ||
+                (typeof existingOrderData.orderAccessTokenExpiresAt === 'string' &&
+                  existingOrderData.orderAccessTokenExpiresAt.length >= 10)
+                  ? existingOrderData.orderAccessTokenExpiresAt
+                  : undefined,
+              linkedFromUid:
+                typeof existingOrderData.linkedFromUid === 'string'
+                  ? existingOrderData.linkedFromUid.slice(0, 128)
+                  : undefined,
+              createdAt: existingOrderData.createdAt,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        } else {
+          tx.update(
+            orderRef,
+            stripUndefined({
+              status: order.status,
+              paymentStatus: compatOrderPayStatus,
+              projectId: resolvedOrderProjectId,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+      } else {
+        tx.set(
+          orderRef,
+          stripUndefined({
+            id: order.id,
+            orderCode: String(order.orderCode).slice(0, 40),
+            customerUid: order.customerUid,
+            customerName: String(order.customerName || '').slice(0, 120),
+            customerMobile: String(order.customerMobile || '').slice(0, 30),
+            customerEmail: String(order.customerEmail || '').slice(0, 200),
+            partnerName: String(order.partnerName || '').slice(0, 120),
+            categoryId: order.categoryId,
+            categorySlug: String(order.categorySlug || '').slice(0, 80),
+            categoryName: String(order.categoryName || '').slice(0, 120),
+            packageId: order.packageId,
+            packageName: String(order.packageName || '').slice(0, 120),
+            occasionDate: String(order.occasionDate || '').slice(0, 40),
+            relationshipNote: String(order.relationshipNote || '').slice(0, 1000),
+            amount: clampFirestoreAmount(order.amount),
+            currency: String(order.currency || 'INR').slice(0, 10),
+            status: order.status,
+            paymentStatus: compatOrderPayStatus,
+            projectId: resolvedOrderProjectId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+
+      if (action === 'verify' && customerProfile && userRef) {
+        batchTargets.push(`users/${customerProfile.uid}`);
+        const safeEmail = String(customerProfile.email || '').trim().slice(0, 200);
+        const safeFullName = String(customerProfile.fullName || 'Customer').trim().slice(0, 120) || 'Customer';
+        const safeMobile = String(customerProfile.mobile || '').slice(0, 30);
+
+        if (userSnap?.exists()) {
+          const existingUser = userSnap.data() as Record<string, unknown>;
+          if (hasUnexpectedFields(existingUser, ALLOWED_USER_FIELDS)) {
+            tx.set(userRef, {
+              uid: String(existingUser.uid || customerProfile.uid),
+              email: (safeEmail.length >= 3 ? safeEmail : String(existingUser.email || 'customer@lovewish.local')).slice(0, 200),
+              fullName: safeFullName,
+              mobile: safeMobile,
+              role: 'customer',
+              status: 'active',
+              createdAt: existingUser.createdAt,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            tx.update(userRef, {
+              email: (safeEmail.length >= 3 ? safeEmail : String(existingUser.email || 'customer@lovewish.local')).slice(0, 200),
+              fullName: safeFullName,
+              mobile: safeMobile,
+              status: 'active',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } else {
+          tx.set(userRef, {
+            uid: customerProfile.uid,
+            email: safeEmail.length >= 3 ? safeEmail : `${customerProfile.uid}@customer.lovewish.local`.slice(0, 200),
+            fullName: safeFullName,
+            mobile: safeMobile,
+            role: 'customer',
+            status: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      if (action === 'verify' && effectiveProjectId && projRef) {
+        const projectDecision = resolveExistingProjectLinkDecision({
+          existingProjData,
+          effectiveShareId,
+          expectedOwnerUid,
+        });
+
+        if (projectDecision.mode === 'reuse_existing') {
+          if (projectDecision.linkPatch) {
+            batchTargets.push(`surpriseProjects/${effectiveProjectId}`);
+            tx.update(projRef, {
+              ...projectDecision.linkPatch,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } else if (project && shareRef && effectiveShareId) {
+          const safeProjectConfig = fitConfigUnderFirestoreLimit(
+            sanitizeConfigForPublicShare(project.config)
+          );
+          batchTargets.push(`surpriseProjects/${effectiveProjectId}`);
+          tx.set(
+            projRef,
+            stripUndefined({
+              id: effectiveProjectId,
+              shareId: effectiveShareId,
+              ownerUid: project.ownerUid,
+              orderId: project.orderId,
+              categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+              categorySlug: String(project.categorySlug || 'surprise').slice(0, 80),
+              title: String(project.title || '').slice(0, 200),
+              isPublic: Boolean(project.isPublic),
+              isActive: Boolean(project.isActive),
+              config: safeProjectConfig,
+              viewCount: Number(project.viewCount || 0),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+          );
+
+          const existingShareData = existingShareSnap?.exists()
+            ? (existingShareSnap.data() as FirestorePublicShareDoc)
+            : null;
+          const preservedLockedPayload =
+            project.config?.siteLockEnabled &&
+            existingShareData &&
+            isEncryptedSurprisePayload(existingShareData.lockedPayload)
+              ? existingShareData.lockedPayload
+              : undefined;
+          const effectiveSiteLock = Boolean(project.config?.siteLockEnabled && preservedLockedPayload);
+          const shareConfig = effectiveSiteLock
+            ? buildMinimalLockedTeaserConfig(safeProjectConfig)
+            : safeProjectConfig;
+
+          batchTargets.push(`publicShares/${effectiveShareId}`);
+          if (existingShareSnap?.exists()) {
+            tx.update(
+              shareRef,
+              stripUndefined({
+                categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+                categorySlug: String(project.categorySlug || 'surprise').slice(0, 80),
+                title: String(project.title || '').slice(0, 200),
+                isPublic: Boolean(project.isPublic),
+                isActive: Boolean(project.isActive),
+                siteLockEnabled: effectiveSiteLock,
+                lockedPayload: effectiveSiteLock
+                  ? preservedLockedPayload
+                  : existingShareData?.lockedPayload
+                  ? deleteField()
+                  : undefined,
+                config: shareConfig,
+                updatedAt: serverTimestamp(),
+              })
+            );
+          } else {
+            tx.set(
+              shareRef,
+              stripUndefined({
+                id: effectiveShareId,
+                shareId: effectiveShareId,
+                projectId: effectiveProjectId,
+                categoryId: project.categoryId ? String(project.categoryId).slice(0, 128) : undefined,
+                categorySlug: String(project.categorySlug || 'surprise').slice(0, 80),
+                title: String(project.title || '').slice(0, 200),
+                isPublic: Boolean(project.isPublic),
+                isActive: Boolean(project.isActive),
+                siteLockEnabled: effectiveSiteLock,
+                lockedPayload: effectiveSiteLock ? preservedLockedPayload : undefined,
+                config: shareConfig,
+                viewCount: Number(project.viewCount || 0),
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }
+        }
+      }
+
+      const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      batchTargets.push(`activityLogs/${logId}`);
+      tx.set(doc(db, 'activityLogs', logId), {
+        id: logId,
+        actorUid: adminUid,
+        actorEmail: adminEmail,
+        actorRole: 'super_admin',
+        action:
+          action === 'verify'
+            ? 'UPI_PAYMENT_VERIFIED'
+            : action === 'reject'
+            ? 'UPI_PAYMENT_REJECTED'
+            : 'UPI_PAYMENT_REFUNDED',
+        targetType: 'payment',
+        targetId: payment.id,
+        details: `${order.orderCode} (${action}) — ₹${payment.amount}`,
+        createdAt: serverTimestamp(),
+      });
+
+      return {
+        projectId: effectiveProjectId,
+        shareId: effectiveShareId,
+      };
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, batchTargets.join('|'));
   }
+
+  return committedResult;
 }
 
 export async function fetchCustomerOrdersFromFirestore(uid: string): Promise<OrderRecord[]> {
@@ -2047,6 +2244,44 @@ export function subscribeCustomerOrdersFromFirestore(
     q,
     (snap) => {
       onData(snap.docs.map((d) => normalizeFirestoreRecord(d.data() as OrderRecord)));
+    },
+    (error) => {
+      console.warn(`Firestore live listener warning (${colPath}):`, error?.message || error);
+    }
+  );
+}
+
+export function subscribeCustomerPaymentsFromFirestore(
+  uid: string,
+  onData: (payments: PaymentRecord[]) => void
+): Unsubscribe {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser) return () => {};
+  const colPath = 'payments';
+  const q = query(collection(db, colPath), where('customerUid', '==', uid), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => normalizeFirestoreRecord(d.data() as PaymentRecord)));
+    },
+    (error) => {
+      console.warn(`Firestore live listener warning (${colPath}):`, error?.message || error);
+    }
+  );
+}
+
+export function subscribeCustomerProjectsFromFirestore(
+  uid: string,
+  onData: (projects: SurpriseProject[]) => void
+): Unsubscribe {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !auth?.currentUser || !auth.currentUser.emailVerified) return () => {};
+  const colPath = 'surpriseProjects';
+  const q = query(collection(db, colPath), where('ownerUid', '==', uid), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => normalizeFirestoreRecord(d.data() as SurpriseProject)));
     },
     (error) => {
       console.warn(`Firestore live listener warning (${colPath}):`, error?.message || error);
@@ -2676,3 +2911,153 @@ export async function runReadOnlyLegacyShareAudit(options?: {
     pagesScannedUsers: usersResult.pagesScanned,
   });
 }
+
+export type AdminUidMigrationResult = UidMigrationEngineResult;
+
+async function queryAllDocsByFieldPaginated(
+  collectionName: 'orders' | 'payments' | 'surpriseProjects',
+  fieldName: 'customerUid' | 'ownerUid',
+  ownerUid: string,
+  pageSize = 100,
+  maxPages = 50
+): Promise<{ docs: MigrationDocRecord[]; truncated: boolean }> {
+  const { db } = getFirebaseClient();
+  if (!db) throw new Error('Firestore is unavailable.');
+
+  const collected: MigrationDocRecord[] = [];
+  let cursor: DocumentSnapshot | null = null;
+  let truncated = false;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const q: Query = cursor
+      ? query(
+          collection(db, collectionName),
+          where(fieldName, '==', ownerUid),
+          orderBy(documentId()),
+          startAfter(cursor),
+          limit(pageSize)
+        )
+      : query(
+          collection(db, collectionName),
+          where(fieldName, '==', ownerUid),
+          orderBy(documentId()),
+          limit(pageSize)
+        );
+    const snap = await getDocsFromServer(q);
+    for (const d of snap.docs) {
+      collected.push({ id: d.id, data: d.data() as Record<string, unknown> });
+    }
+    if (snap.docs.length < pageSize) {
+      truncated = false;
+      break;
+    }
+    cursor = snap.docs[snap.docs.length - 1];
+    if (page === maxPages - 1) {
+      truncated = true;
+    }
+  }
+
+  return { docs: collected, truncated };
+}
+
+/**
+ * Super Admin assisted UID migration in Cloud Firestore.
+ * - Uses deterministic pagination (no silent limit(200) truncation).
+ * - Keeps payments/{id} and payments/{id}/proof/latest inside the exact same writeBatch.
+ * - Fails closed on any proof read failure, truncation, schema mismatch, or remaining oldUid doc.
+ * - Never modifies publicShares/{shareId}, keeping permanent lw_* links 100% intact.
+ * - Skips duplicate activityLogs on no-op retries.
+ */
+export async function migrateCustomerUidInFirestoreAdmin(params: {
+  oldUid: string;
+  newUid: string;
+  verifiedEmail?: string;
+  targetProfile?: Partial<UserProfile>;
+}): Promise<AdminUidMigrationResult> {
+  const { db, auth } = getFirebaseClient();
+  if (!db || !isFirebaseVerifiedAdmin() || !auth?.currentUser) {
+    throw new Error(
+      `Sign in with a verified Super Admin Google account (${ADMIN_OWNER_EMAILS.join(' or ')}) to migrate Firestore UIDs.`
+    );
+  }
+
+  const adapter: MigrationAdapter = {
+    actorUid: auth.currentUser.uid,
+    actorEmail: String(auth.currentUser.email || ''),
+    async getUserDoc(uid: string) {
+      const snap = await getDocFromServer(doc(db, 'users', uid));
+      return snap.exists()
+        ? { id: snap.id, data: snap.data() as Record<string, unknown> }
+        : null;
+    },
+    queryOrdersByOwner(oldUid: string) {
+      return queryAllDocsByFieldPaginated('orders', 'customerUid', oldUid);
+    },
+    queryPaymentsByOwner(oldUid: string) {
+      return queryAllDocsByFieldPaginated('payments', 'customerUid', oldUid);
+    },
+    queryProjectsByOwner(oldUid: string) {
+      return queryAllDocsByFieldPaginated('surpriseProjects', 'ownerUid', oldUid);
+    },
+    async getPaymentProof(paymentId: string) {
+      const snap = await getDocFromServer(doc(db, 'payments', paymentId, 'proof', 'latest'));
+      return snap.exists()
+        ? { id: snap.id, data: snap.data() as Record<string, unknown> }
+        : null;
+    },
+    isTimestampValue(val: unknown) {
+      return val instanceof Timestamp;
+    },
+    serverTimestampSentinel() {
+      return serverTimestamp();
+    },
+    async commitBatch(ops: MigrationWriteOp[], batchIndex: number) {
+      const batch = writeBatch(db);
+      for (const op of ops) {
+        const ref = doc(db, op.docPath);
+        if (op.kind === 'set') {
+          batch.set(ref, op.payload);
+        } else {
+          batch.update(ref, op.payload);
+        }
+      }
+      try {
+        await batch.commit();
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.WRITE,
+          `migration:${params.oldUid}->${params.newUid}:batch${batchIndex}`
+        );
+      }
+    },
+    async countRemainingByOwner(oldUid: string) {
+      const [ordSnap, paySnap, projSnap] = await Promise.all([
+        getDocsFromServer(
+          query(collection(db, 'orders'), where('customerUid', '==', oldUid), limit(5))
+        ),
+        getDocsFromServer(
+          query(collection(db, 'payments'), where('customerUid', '==', oldUid), limit(5))
+        ),
+        getDocsFromServer(
+          query(collection(db, 'surpriseProjects'), where('ownerUid', '==', oldUid), limit(5))
+        ),
+      ]);
+      return {
+        remainingOrders: ordSnap.size,
+        remainingPayments: paySnap.size,
+        remainingProjects: projSnap.size,
+      };
+    },
+  };
+
+  return runUidMigrationWithAdapter(adapter, {
+    oldUid: params.oldUid,
+    newUid: params.newUid,
+    verifiedEmail: params.verifiedEmail,
+    targetProfile: params.targetProfile,
+    maxOpsPerBatch: 350,
+  });
+}
+
+

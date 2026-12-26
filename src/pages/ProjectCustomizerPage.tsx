@@ -72,6 +72,28 @@ export function ProjectCustomizerPage({ projectId }: ProjectCustomizerPageProps)
     loadProject();
   }, [loadProject]);
 
+  // Cross-device freshness check when returning to this tab while not actively editing
+  useEffect(() => {
+    if (!firebaseUser?.emailVerified || isCustomizerOpen) return;
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchCustomerProjectByIdFromFirestore(projectId)
+          .then((fsProj) => {
+            if (!fsProj) return;
+            setProject((prev) => {
+              if (!prev || fsProj.ownerUid !== prev.ownerUid) return prev;
+              const fresher = pickFresherProject(prev, fsProj);
+              if (!fresher || fresher === prev) return prev;
+              return { ...fresher, config: hydrateSurpriseConfig(fresher.config) };
+            });
+          })
+          .catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [firebaseUser?.emailVerified, isCustomizerOpen, projectId]);
+
   const handleRetryCloudSync = async () => {
     if (!project || retryingCloud) return;
     setRetryingCloud(true);

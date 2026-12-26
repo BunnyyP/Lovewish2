@@ -347,7 +347,10 @@ async function runUnitTests() {
   // Verify zero write calls exist in audit evaluator or audit runner
   const evalSrc = fs.readFileSync(path.join(process.cwd(), 'src/utils/legacyShareAudit.ts'), 'utf-8');
   const svcSrc = fs.readFileSync(path.join(process.cwd(), 'src/services/firestoreService.ts'), 'utf-8');
-  const runnerSlice = svcSrc.slice(svcSrc.indexOf('async function fetchPaginatedDocsReadOnly('));
+  const auditStart = svcSrc.indexOf('async function fetchPaginatedDocsReadOnly(');
+  const auditEnd = svcSrc.indexOf('export type AdminUidMigrationResult', auditStart);
+  assert.ok(auditStart >= 0 && auditEnd > auditStart, 'Could not locate read-only audit runner boundaries');
+  const runnerSlice = svcSrc.slice(auditStart, auditEnd);
   for (const writeOp of ['setDoc(', 'updateDoc(', 'deleteDoc(', 'writeBatch(', 'addDoc(']) {
     assert.equal(evalSrc.includes(writeOp), false, `Found write op ${writeOp} in legacyShareAudit.ts`);
     assert.equal(runnerSlice.includes(writeOp), false, `Found write op ${writeOp} in audit runner`);

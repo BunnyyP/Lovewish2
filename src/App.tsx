@@ -90,7 +90,11 @@ function AppRouter() {
     }
 
     if (normalizedPath === '/login') {
-      return <CustomerLoginPage />;
+      return <CustomerLoginPage defaultMode="login" />;
+    }
+
+    if (normalizedPath === '/register' || normalizedPath === '/signup') {
+      return <CustomerLoginPage defaultMode="signup" />;
     }
 
     if (normalizedPath === '/setup-password') {

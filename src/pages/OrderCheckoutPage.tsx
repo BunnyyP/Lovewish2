@@ -113,7 +113,7 @@ export function OrderCheckoutPage() {
     }
   }, [firebaseUser, customerUser, customerName, customerMobile, customerEmail]);
 
-  const isVerifiedGoogleCustomer = Boolean(firebaseUser && firebaseUser.emailVerified);
+  const isVerifiedFirebaseCustomer = Boolean(firebaseUser && firebaseUser.emailVerified);
 
   const handleGoogleSignIn = async () => {
     if (signingInGoogle) return;
@@ -181,7 +181,7 @@ export function OrderCheckoutPage() {
 
     setSubmitting(true);
     try {
-      let activeFbUser = isVerifiedGoogleCustomer && firebaseUser ? firebaseUser : null;
+      let activeFbUser = isVerifiedFirebaseCustomer && firebaseUser ? firebaseUser : null;
       let isAnonSession = false;
       let firebaseIdToken: string | undefined;
 
@@ -193,7 +193,7 @@ export function OrderCheckoutPage() {
         const anon = await signInFirebaseAnonymously();
         if (!anon?.user || !anon.idToken) {
           throw new Error(
-            'Unable to start a secure cloud checkout session right now. Please tap "Proceed to UPI Payment" to retry, or use "Sign in with Google" above.'
+            'Unable to start a secure cloud checkout session right now. Please tap "Proceed to UPI Payment" to retry, or sign in with your LoveWish account.'
           );
         }
         activeFbUser = anon.user;
@@ -202,7 +202,7 @@ export function OrderCheckoutPage() {
       }
 
       const normalizedEmail = (
-        (isVerifiedGoogleCustomer && firebaseUser?.email) ||
+        (isVerifiedFirebaseCustomer && firebaseUser?.email) ||
         customerEmail.trim()
       ).toLowerCase();
       const fingerprint = JSON.stringify({
@@ -259,7 +259,7 @@ export function OrderCheckoutPage() {
           isAnon: isAnonSession,
           tokenHash,
           email: (
-            (isVerifiedGoogleCustomer && activeFbUser.email) ||
+            (isVerifiedFirebaseCustomer && activeFbUser.email) ||
             res.order.customerEmail ||
             normalizedEmail
           ).toLowerCase(),
@@ -677,7 +677,7 @@ export function OrderCheckoutPage() {
               </div>
             )}
 
-            {firebaseAuthReady && isVerifiedGoogleCustomer ? (
+            {firebaseAuthReady && isVerifiedFirebaseCustomer ? (
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-900">
                 <Check className="w-4 h-4 text-emerald-700 shrink-0" />
                 <span className="truncate">
@@ -689,18 +689,34 @@ export function OrderCheckoutPage() {
                 <div className="flex items-start gap-2 text-xs text-emerald-950">
                   <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                   <span>
-                    No sign-up required! Place your order and pay via UPI — after verification, your account setup link permanently attaches this order to your LoveWish login.
+                    No sign-up required! Place your order and pay via UPI — you can create an Email/Password account anytime to link and sync all your orders across devices.
                   </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('/login')}
+                    className="flex-1 min-w-[130px] min-h-[38px] py-2 px-3 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>Sign In (Email)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('/register')}
+                    className="flex-1 min-w-[130px] min-h-[38px] py-2 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 text-xs font-semibold flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    Create Account
+                  </button>
                 </div>
                 {firebaseAuthReady && (
                   <button
                     type="button"
                     disabled={signingInGoogle}
                     onClick={handleGoogleSignIn}
-                    className="w-full min-h-[38px] py-2 px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-50 text-stone-700 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    className="w-full min-h-[36px] py-1.5 px-3 rounded-lg border border-stone-200 bg-white/80 hover:bg-white disabled:opacity-50 text-stone-600 text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                   >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>{signingInGoogle ? 'Signing in...' : 'Or sign in with Google (optional)'}</span>
+                    <span>{signingInGoogle ? 'Signing in...' : 'Or continue with Google (optional)'}</span>
                   </button>
                 )}
               </div>

@@ -2,6 +2,7 @@ import {
   ActivityLog,
   AuthSessionUser,
   CategoryItem,
+  DuplicateEmailGroup,
   OrderRecord,
   PackagePlan,
   PaymentRecord,
@@ -374,12 +375,15 @@ export const api = {
     idToken: string;
     email: string;
     displayName?: string;
+    fullName?: string;
+    mobile?: string;
     uid: string;
     roleHint?: 'customer' | 'admin';
   }) =>
     apiRequest<{
       success: boolean;
       token: string;
+      created?: boolean;
       user: AuthSessionUser;
     }>('/api/auth/firebase-exchange', {
       method: 'POST',
@@ -633,7 +637,11 @@ export const api = {
       'admin'
     ),
 
-  linkGuestCustomerAdmin: (payload: { sourceUid: string; targetUid: string }) =>
+  linkGuestCustomerAdmin: (payload: {
+    sourceUid: string;
+    targetUid: string;
+    confirmMerge: boolean;
+  }) =>
     apiRequest<{
       success: boolean;
       mergedOrders: number;
@@ -642,6 +650,71 @@ export const api = {
       targetCustomer: UserProfile;
     }>(
       '/api/admin/customers/link-guest',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      'admin'
+    ),
+
+  clearPendingMigrationAdmin: (
+    uid: string,
+    payload: {
+      oldUid: string;
+      firebaseIdToken: string;
+      verification: {
+        verifiedComplete: boolean;
+        skippedDocs: string[];
+        warnings: string[];
+        incompleteRecords: string[];
+        remainingOrders: number;
+        remainingPayments: number;
+        remainingProjects: number;
+      };
+      migratedOrders?: number;
+      migratedPayments?: number;
+      migratedProjects?: number;
+      migratedProofs?: number;
+      note?: string;
+    }
+  ) =>
+    apiRequest<{
+      success: boolean;
+      customer: UserProfile;
+    }>(
+      `/api/admin/customers/${encodeURIComponent(uid)}/clear-pending-migration`,
+      {
+        method: 'POST',
+        headers: payload.firebaseIdToken
+          ? { 'x-firebase-id-token': payload.firebaseIdToken }
+          : undefined,
+        body: JSON.stringify(payload),
+      },
+      'admin'
+    ),
+
+  getDuplicateCustomersAdmin: () =>
+    apiRequest<{
+      success: boolean;
+      groups: DuplicateEmailGroup[];
+      totalGroups: number;
+    }>('/api/admin/customers/duplicates', {}, 'admin'),
+
+  mergeDuplicateCustomerAdmin: (payload: {
+    sourceUid: string;
+    targetUid: string;
+    confirmMerge: boolean;
+  }) =>
+    apiRequest<{
+      success: boolean;
+      mergedOrders: number;
+      mergedPayments: number;
+      mergedProjects: number;
+      sourceUid: string;
+      targetUid: string;
+      targetCustomer: UserProfile;
+    }>(
+      '/api/admin/customers/merge-duplicate',
       {
         method: 'POST',
         body: JSON.stringify(payload),

@@ -1,0 +1,16 @@
+// DEPRECATED — DO NOT DEPLOY.
+// Replaced by `PROPOSED_phase7b_unified.rules` in Phase 7B after the Phase 7A audit identified:
+// 1. Unsafe `privateMedia/{mediaId}/chunks/{chunkId}` cross-user injection and Firestore quota abuse.
+// 2. Anonymous write exposure (`isSignedIn()` instead of `isVerifiedUser()`).
+// 3. Unconstrained `update` rules missing `keys().hasOnly(...)` / `affectedKeys().hasOnly(...)`.
+// 4. Standalone file omitting existing production collections.
+//
+// See `PROPOSED_phase7b_unified.rules` and `PHASE6_DURABILITY_DESIGN.md` (updated for Phase 7B).
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

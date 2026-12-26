@@ -221,49 +221,74 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
     setFirebaseIdTokenProvider(() => getCurrentFirebaseIdToken());
     refreshBootstrap();
     refreshSession();
-    testConnection().catch(() => {});
 
     const unsubAuth = subscribeFirebaseAuth((user) => {
       setFirebaseUser(user);
       setFirebaseAuthReady(true);
     });
 
-    const unsubSettings = subscribePlatformSettingsFromFirestore((fsSettings) => {
-      setSettings((prev) => {
-        if (!prev) return fsSettings;
-        const incomingMs = toEpochMs(fsSettings.updatedAt);
-        const currentMs = toEpochMs(prev.updatedAt);
-        if (incomingMs > 0 && currentMs > 0 && incomingMs < currentMs) {
-          return prev;
-        }
-        const safeIncomingQr = isSafeQrImageUrl(fsSettings.upiQrUrl) ? fsSettings.upiQrUrl : '';
-        const safePrevQr = isSafeQrImageUrl(prev.upiQrUrl) ? prev.upiQrUrl : '';
-        const next = {
-          ...prev,
-          ...fsSettings,
-          upiQrUrl: safeIncomingQr || safePrevQr || '',
-        };
-        if (JSON.stringify(prev) === JSON.stringify(next)) {
-          return prev;
-        }
-        return next;
+    let disposed = false;
+    let unsubSettings: (() => void) | null = null;
+
+    const connectSettingsListener = async () => {
+      if (disposed || unsubSettings) return;
+      const connected = await testConnection().catch(() => false);
+      if (!connected || disposed || unsubSettings) return;
+      unsubSettings = subscribePlatformSettingsFromFirestore((fsSettings) => {
+        setSettings((prev) => {
+          if (!prev) return fsSettings;
+          const incomingMs = toEpochMs(fsSettings.updatedAt);
+          const currentMs = toEpochMs(prev.updatedAt);
+          if (incomingMs > 0 && currentMs > 0 && incomingMs < currentMs) {
+            return prev;
+          }
+          const safeIncomingQr = isSafeQrImageUrl(fsSettings.upiQrUrl) ? fsSettings.upiQrUrl : '';
+          const safePrevQr = isSafeQrImageUrl(prev.upiQrUrl) ? prev.upiQrUrl : '';
+          const next = {
+            ...prev,
+            ...fsSettings,
+            upiQrUrl: safeIncomingQr || safePrevQr || '',
+          };
+          if (JSON.stringify(prev) === JSON.stringify(next)) {
+            return prev;
+          }
+          return next;
+        });
       });
-    });
+    };
+
+    connectSettingsListener();
+
+    const handleOnline = () => {
+      connectSettingsListener();
+      if (Date.now() - lastBootstrapFetchRef.current > 5_000) {
+        refreshBootstrap();
+      }
+    };
 
     const handleVisibilityOrFocus = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!unsubSettings) {
+        connectSettingsListener();
+      }
       if (Date.now() - lastBootstrapFetchRef.current > 45_000) {
         refreshBootstrap();
       }
     };
 
+    window.addEventListener('online', handleOnline);
     window.addEventListener('focus', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
+      disposed = true;
       setFirebaseIdTokenProvider(null);
       unsubAuth();
-      unsubSettings();
+      if (unsubSettings) {
+        unsubSettings();
+        unsubSettings = null;
+      }
+      window.removeEventListener('online', handleOnline);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };

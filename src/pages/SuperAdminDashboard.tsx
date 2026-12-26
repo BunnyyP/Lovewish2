@@ -21,23 +21,32 @@ import {
   KeyRound,
   Eye,
   Heart,
+  AlertTriangle,
 } from 'lucide-react';
 import { api, getAdminToken } from '../services/apiClient';
-import { signInWithGooglePopup } from '../services/firebaseClient';
+import {
+  getCurrentFirebaseIdToken,
+  resetFirebasePassword,
+  signInWithGooglePopup,
+} from '../services/firebaseClient';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   ADMIN_OWNER_EMAILS,
   AdminCloudStoreSnapshot,
   deleteCategoryFromFirestore,
   deletePackageFromFirestore,
+  deriveDeterministicProjectId,
+  detectLegacyServerMediaRefs,
   extractPaymentIdFromProofRef,
   fetchAdminCloudStoreSnapshot,
   fetchPaymentProofFromFirestore,
   getProjectCustomizationVersion,
   isFirebaseVerifiedAdmin,
   LegacyShareAuditReport,
+  migrateCustomerUidInFirestoreAdmin,
   reviewPaymentAtomicInFirestore,
   runReadOnlyLegacyShareAudit,
+  sanitizeValidProjectId,
   savePaymentToFirestore,
   savePlatformSettingsToFirestore,
   saveUserProfileToFirestore,
@@ -52,6 +61,12 @@ import {
 import { usePlatform } from '../context/PlatformContext';
 import { buildSurpriseConfigForOccasion, OCCASION_PRESETS } from '../utils/occasionTemplates';
 import { compressQrImageToDataUrl } from '../utils/imageCompressor';
+import {
+  isDurableDataQrUrl,
+  isLegacyApiMediaQrUrl,
+  validateQrUploadFileMeta,
+  validateQrUrlForSave,
+} from '../utils/upiQrValidation';
 import {
   formatPaymentStatusBadge,
   isPaidPaymentStatus,
@@ -70,6 +85,7 @@ import {
 import {
   ActivityLog,
   CategoryItem,
+  DuplicateEmailGroup,
   OrderRecord,
   PackagePlan,
   PaymentRecord,
@@ -169,6 +185,13 @@ export function SuperAdminDashboard() {
   const [confirmDeletePackageId, setConfirmDeletePackageId] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateEmailGroup[]>([]);
+  const [loadingDuplicates, setLoadingDuplicates] = useState(false);
+  const [duplicatesError, setDuplicatesError] = useState<string | null>(null);
+  const [migratingCustomerUid, setMigratingCustomerUid] = useState<string | null>(null);
+  const [selectedTargetByEmail, setSelectedTargetByEmail] = useState<Record<string, string>>({});
+  const [confirmMergeKey, setConfirmMergeKey] = useState<string | null>(null);
+  const [mergingDuplicateKey, setMergingDuplicateKey] = useState<string | null>(null);
 
   const cloudReconciledRef = useRef(false);
   const overviewSnapshotRef = useRef<{
@@ -570,7 +593,8 @@ export function SuperAdminDashboard() {
         const shareRand = Array.from(crypto.getRandomValues(new Uint8Array(8)))
           .map((b) => b.toString(16).padStart(2, '0'))
           .join('');
-        const newProjectId = `proj_${Date.now()}_${randHex}`;
+        const newProjectId =
+          deriveDeterministicProjectId(linkedOrder.id) || `proj_${Date.now()}_${randHex}`;
         const newShareId = `lw_${shareRand}`;
         candidateProject = {
           id: newProjectId,
@@ -594,12 +618,17 @@ export function SuperAdminDashboard() {
           updatedAt: nowIso,
         };
         candidateOrder.projectId = newProjectId;
+      } else if (action === 'verify' && candidateProject) {
+        const validExistingPid = sanitizeValidProjectId(candidateProject.id);
+        if (!sanitizeValidProjectId(candidateOrder.projectId) && validExistingPid) {
+          candidateOrder.projectId = validExistingPid;
+        }
       }
 
       const matchedCustomer = customers.find((c) => c.uid === linkedOrder.customerUid);
 
-      // Step 1: Commit to Firestore FIRST. Never mutate local store or report success if Firestore fails.
-      await reviewPaymentAtomicInFirestore({
+      // Step 1: Commit to Firestore FIRST via transaction (prevents duplicate projects across tabs).
+      const committed = await reviewPaymentAtomicInFirestore({
         payment: candidatePayment,
         order: candidateOrder,
         customerProfile: matchedCustomer,
@@ -607,7 +636,7 @@ export function SuperAdminDashboard() {
         action,
       });
 
-      // Step 2: Reconcile Express server cache with identical project/share IDs.
+      // Step 2: Reconcile Express server cache with the exact Firestore-committed project/share IDs.
       let apiRes: Awaited<ReturnType<typeof api.verifyPaymentAdmin>> | null = null;
       let serverSyncWarning = false;
       try {
@@ -615,9 +644,9 @@ export function SuperAdminDashboard() {
           action,
           adminNote: note,
           utrNumber: utr,
-          projectId: candidateProject?.id,
-          shareId: candidateProject?.shareId,
-          generateTempPassword: true,
+          projectId: committed.projectId ?? candidateProject?.id,
+          shareId: committed.shareId ?? candidateProject?.shareId,
+          generateTempPassword: false,
         });
       } catch {
         serverSyncWarning = true;
@@ -631,7 +660,9 @@ export function SuperAdminDashboard() {
           ? `${window.location.origin}${apiRes.setupLink}`
           : `${window.location.origin}/login`;
         setIssuedLinkModal({
-          title: 'Payment Verified & Login Credentials Ready',
+          title: apiRes?.tempPassword
+            ? 'Payment Verified & Legacy Login Ready'
+            : 'Payment Verified & Account Setup Link Ready',
           link: fullLink,
           mobile: payment.customerMobile,
           name: payment.customerName,
@@ -683,10 +714,28 @@ export function SuperAdminDashboard() {
     setBusyCustomerUid(customer.uid);
     setError(null);
     try {
+      const isSynthetic =
+        Boolean(customer.hasSyntheticEmail) ||
+        !customer.email ||
+        customer.email.endsWith('@customer.lovewish.local');
+      const isLegacyUid = /^cust_[a-zA-Z0-9_-]+$/.test(customer.uid);
+
+      // Real-email Firebase Auth accounts use native Firebase password reset emails (survive Render restarts with zero setup-token state)
+      if (!isSynthetic && !isLegacyUid) {
+        await resetFirebasePassword(customer.email);
+        showNotice(
+          `Native Firebase password reset email sent to ${customer.email}. This link is managed directly by Firebase Authentication and stays valid even if the server restarts.`
+        );
+        return;
+      }
+
+      // Legacy / synthetic @customer.lovewish.local accounts keep backward-compatible link flow
       const res = await api.resetCustomerPasswordAdmin(customer.uid);
       const fullLink = `${window.location.origin}${res.setupLink}`;
       setIssuedLinkModal({
-        title: 'New Temporary Password & Reset Link Issued',
+        title: res.tempPassword
+          ? 'Legacy Reset Link & Temporary Password Issued'
+          : 'Secure Password Setup/Reset Link Issued',
         link: fullLink,
         mobile: customer.mobile,
         name: customer.fullName,
@@ -698,6 +747,208 @@ export function SuperAdminDashboard() {
       setError(err?.message || 'Unable to issue password reset link.');
     } finally {
       setBusyCustomerUid(null);
+    }
+  };
+
+  const fetchDuplicates = useCallback(async () => {
+    setLoadingDuplicates(true);
+    setDuplicatesError(null);
+    try {
+      const res = await api.getDuplicateCustomersAdmin();
+      const groups = res.groups || [];
+      setDuplicateGroups(groups);
+      setSelectedTargetByEmail((prev) => {
+        const next = { ...prev };
+        for (const group of groups) {
+          if (!next[group.normalizedEmail] || !group.accounts.some((a) => a.uid === next[group.normalizedEmail])) {
+            // Suggest Firebase-linked account as default selection only (never auto-merges!)
+            const preferred = group.accounts.find((a) => a.firebaseLinked) || group.accounts[0];
+            if (preferred) next[group.normalizedEmail] = preferred.uid;
+          }
+        }
+        return next;
+      });
+    } catch (err: any) {
+      setDuplicatesError(err?.message || 'Unable to scan duplicate email records.');
+    } finally {
+      setLoadingDuplicates(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'customers') {
+      void fetchDuplicates();
+    }
+  }, [activeTab, fetchDuplicates]);
+
+  const handleMigratePendingFirestoreUid = async (customer: UserProfile) => {
+    const pending = customer.pendingUidMigration;
+    if (!pending || migratingCustomerUid) return;
+    if (!isFirebaseVerifiedAdmin()) {
+      setError(
+        `Please sign in with a verified Super Admin Google account (${ADMIN_OWNER_EMAILS.join(' or ')}) before migrating Firestore UIDs.`
+      );
+      return;
+    }
+    setMigratingCustomerUid(customer.uid);
+    setError(null);
+    try {
+      const result = await migrateCustomerUidInFirestoreAdmin({
+        oldUid: pending.oldUid,
+        newUid: pending.newUid || customer.uid,
+        verifiedEmail: pending.verifiedEmail || customer.email,
+        targetProfile: customer,
+      });
+      const hasIssues =
+        !result.verifiedComplete ||
+        result.skippedDocs.length > 0 ||
+        result.warnings.length > 0 ||
+        result.incompleteRecords.length > 0 ||
+        result.remainingOrders > 0 ||
+        result.remainingPayments > 0 ||
+        result.remainingProjects > 0;
+      if (hasIssues) {
+        const details = [
+          result.error ? `Error: ${result.error}` : '',
+          result.incompleteRecords.length > 0
+            ? `Incomplete: ${result.incompleteRecords.join(', ')}`
+            : '',
+          result.skippedDocs.length > 0 ? `Skipped: ${result.skippedDocs.join(', ')}` : '',
+          result.warnings.length > 0 ? `Warnings: ${result.warnings.join(' | ')}` : '',
+          result.remainingOrders + result.remainingPayments + result.remainingProjects > 0
+            ? `Remaining on old UID: ${result.remainingOrders} orders, ${result.remainingPayments} payments, ${result.remainingProjects} projects`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' • ');
+        setError(
+          `Firestore migration is NOT verified complete; pending marker preserved for safe retry. ${details}`
+        );
+      } else {
+        const adminFbToken = await getCurrentFirebaseIdToken(true);
+        if (!adminFbToken) {
+          setError(
+            'Could not obtain a fresh verified Super Admin Firebase ID token. Pending marker preserved — sign in with Super Admin Google and retry verification.'
+          );
+          return;
+        }
+        await api.clearPendingMigrationAdmin(customer.uid, {
+          oldUid: pending.oldUid,
+          firebaseIdToken: adminFbToken,
+          verification: {
+            verifiedComplete: result.verifiedComplete,
+            skippedDocs: result.skippedDocs,
+            warnings: result.warnings,
+            incompleteRecords: result.incompleteRecords,
+            remainingOrders: result.remainingOrders,
+            remainingPayments: result.remainingPayments,
+            remainingProjects: result.remainingProjects,
+          },
+          migratedOrders: result.migratedOrders,
+          migratedPayments: result.migratedPayments,
+          migratedProofs: result.migratedProofs,
+          migratedProjects: result.migratedProjects,
+          note: result.isNoOp
+            ? 'Verified no-op retry (0 remaining records on old UID)'
+            : `Verified complete. Batches: ${result.batchesCommitted}/${result.totalBatchesPlanned}`,
+        });
+        showNotice(
+          result.isNoOp
+            ? 'Firestore migration verified complete (0 remaining records on old UID; no duplicate audit log written). Permanent lw_* share links untouched.'
+            : `Firestore UID migrated and verified (${result.migratedOrders} orders, ${result.migratedPayments} payments, ${result.migratedProofs} proofs, ${result.migratedProjects} projects). Permanent lw_* share links untouched.`
+        );
+      }
+      await fetchOverview();
+      await fetchDuplicates();
+    } catch (err: any) {
+      setError(err?.message || 'Firestore UID migration failed. Pending marker preserved so you can retry safely.');
+    } finally {
+      setMigratingCustomerUid(null);
+    }
+  };
+
+  const handleMergeDuplicatePair = async (
+    normalizedEmail: string,
+    sourceUid: string,
+    targetUid: string
+  ) => {
+    const pairKey = `${sourceUid}->${targetUid}`;
+    if (mergingDuplicateKey || sourceUid === targetUid) return;
+    setMergingDuplicateKey(pairKey);
+    setConfirmMergeKey(null);
+    setError(null);
+    try {
+      const mergeRes = await api.mergeDuplicateCustomerAdmin({
+        sourceUid,
+        targetUid,
+        confirmMerge: true,
+      });
+
+      let firestoreNote = '';
+      if (isFirebaseVerifiedAdmin()) {
+        try {
+          const targetProfile = mergeRes.targetCustomer || customers.find((c) => c.uid === targetUid);
+          const fsRes = await migrateCustomerUidInFirestoreAdmin({
+            oldUid: sourceUid,
+            newUid: targetUid,
+            verifiedEmail: normalizedEmail,
+            targetProfile,
+          });
+          const hasIssues =
+            !fsRes.verifiedComplete ||
+            fsRes.skippedDocs.length > 0 ||
+            fsRes.warnings.length > 0 ||
+            fsRes.incompleteRecords.length > 0 ||
+            fsRes.remainingOrders > 0 ||
+            fsRes.remainingPayments > 0 ||
+            fsRes.remainingProjects > 0;
+          if (hasIssues) {
+            const issueCount =
+              fsRes.skippedDocs.length + fsRes.incompleteRecords.length + fsRes.warnings.length;
+            firestoreNote = ` Firestore migration NOT verified complete (${issueCount} issue(s), remaining: ${fsRes.remainingOrders}o/${fsRes.remainingPayments}p/${fsRes.remainingProjects}pr) — pending marker preserved.`;
+          } else {
+            const adminFbToken = await getCurrentFirebaseIdToken(true);
+            if (!adminFbToken) {
+              firestoreNote =
+                ' Firestore writes finished, but fresh Super Admin token was unavailable to verify & clear pending marker.';
+            } else {
+              await api.clearPendingMigrationAdmin(targetUid, {
+                oldUid: sourceUid,
+                firebaseIdToken: adminFbToken,
+                verification: {
+                  verifiedComplete: fsRes.verifiedComplete,
+                  skippedDocs: fsRes.skippedDocs,
+                  warnings: fsRes.warnings,
+                  incompleteRecords: fsRes.incompleteRecords,
+                  remainingOrders: fsRes.remainingOrders,
+                  remainingPayments: fsRes.remainingPayments,
+                  remainingProjects: fsRes.remainingProjects,
+                },
+                migratedOrders: fsRes.migratedOrders,
+                migratedPayments: fsRes.migratedPayments,
+                migratedProofs: fsRes.migratedProofs,
+                migratedProjects: fsRes.migratedProjects,
+                note: 'Verified and cleared after confirmed duplicate email merge',
+              });
+              firestoreNote = ` Firestore synced & verified (${fsRes.migratedOrders} orders, ${fsRes.migratedPayments} payments, ${fsRes.migratedProofs} proofs, ${fsRes.migratedProjects} projects). Permanent lw_* share links untouched.`;
+            }
+          }
+        } catch (fsErr: any) {
+          firestoreNote = ` Firestore migration deferred (${fsErr?.message || 'retry from pending banner'}); pending marker saved.`;
+        }
+      } else {
+        firestoreNote = ' Connect verified Super Admin Google Sync to finish Firestore ownership migration from the pending banner.';
+      }
+
+      await fetchOverview();
+      await fetchDuplicates();
+      showNotice(
+        `Merged ${sourceUid.slice(0, 12)}… into ${targetUid.slice(0, 12)}… (${mergeRes.mergedOrders} orders, ${mergeRes.mergedPayments} payments, ${mergeRes.mergedProjects} projects).${firestoreNote}`
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Manual duplicate merge failed.');
+    } finally {
+      setMergingDuplicateKey(null);
     }
   };
 
@@ -853,25 +1104,32 @@ export function SuperAdminDashboard() {
     }
   };
 
-  // Platform Settings save + durable QR upload (compact raster data URL — survives Render restarts)
+  // Platform Settings save + durable QR upload (PNG/JPEG <= 90 KB — survives Render restarts)
   const handleQrImageUpload = async (file: File) => {
+    const metaCheck = validateQrUploadFileMeta(file.type, file.size);
+    if (!metaCheck.ok) {
+      setError(metaCheck.error || 'Please upload a valid PNG, JPG, or WebP QR image (max 10 MB).');
+      return;
+    }
     const check = validateFileUpload(file, { accept: 'image', maxBytes: 10 * 1024 * 1024 });
     if (!check.valid) {
       setError(check.error || 'Please upload a valid PNG, JPG, or WebP QR image (max 10 MB).');
       return;
     }
     setUploadingQr(true);
-    setQrPreviewFailed(false);
     setError(null);
     try {
       const compressed = await compressQrImageToDataUrl(file);
       if (settingsDraft) {
+        setQrPreviewFailed(false);
         setSettingsDraft({ ...settingsDraft, upiQrUrl: compressed.dataUrl });
         const kb = Math.max(1, Math.round(compressed.sizeBytes / 1024));
-        showNotice(`QR image ready (${kb} KB durable image). Click Save Platform Settings to persist.`);
+        const fmt = compressed.mimeType === 'image/png' ? 'PNG' : 'JPEG';
+        showNotice(`QR image compressed (${kb} KB ${fmt}, max 90 KB). Click Save Platform Settings to persist.`);
       }
     } catch (err: any) {
-      setError(err?.message || 'Failed to process QR code image. Please upload a valid PNG, JPG, or WebP QR image.');
+      // Preserve the existing settingsDraft.upiQrUrl untouched when compression/upload fails
+      setError(err?.message || 'Failed to process QR code image. Existing QR setting was kept unchanged.');
     } finally {
       setUploadingQr(false);
     }
@@ -895,10 +1153,17 @@ export function SuperAdminDashboard() {
       return;
     }
 
+    const qrCheck = validateQrUrlForSave(settingsDraft.upiQrUrl ?? '', settings?.upiQrUrl);
+    if (!qrCheck.ok) {
+      setError(qrCheck.error || 'Invalid UPI QR image. Existing QR setting was kept unchanged.');
+      return;
+    }
+
     setSavingSettings(true);
     try {
       const res = await api.updatePlatformSettingsAdmin({
         ...settingsDraft,
+        upiQrUrl: qrCheck.normalizedUrl,
         upiId: settingsDraft.upiId.trim(),
         brandName: settingsDraft.brandName.trim(),
         supportEmail: settingsDraft.supportEmail.trim(),
@@ -913,6 +1178,8 @@ export function SuperAdminDashboard() {
         showNotice(
           'Settings & QR saved on server. Note: Firestore security rules update must be deployed before inline QR images (>2 KB) replicate directly inside Firestore; customers still receive the QR from the server with automatic UPI QR fallback.'
         );
+      } else if (qrCheck.warning) {
+        showNotice(`Settings saved. Warning: ${qrCheck.warning}`);
       } else {
         showNotice(
           cloudSynced
@@ -1145,6 +1412,44 @@ export function SuperAdminDashboard() {
                       </p>
                     </div>
                   </div>
+
+                  {/* Legacy /api/media/ Durability Warning (read-only detection; zero URLs deleted or modified) */}
+                  {(() => {
+                    const legacyProjects = projects
+                      .map((proj) => ({
+                        id: proj.id,
+                        title: proj.title || proj.shareId || proj.id,
+                        shareId: proj.shareId,
+                        refs: detectLegacyServerMediaRefs(proj.config as unknown as Record<string, any>),
+                      }))
+                      .filter((p) => p.refs.length > 0);
+                    const legacyProofCount = payments.filter(
+                      (pay) => typeof pay.screenshotUrl === 'string' && pay.screenshotUrl.startsWith('/api/media/')
+                    ).length;
+                    if (legacyProjects.length === 0 && legacyProofCount === 0) return null;
+                    return (
+                      <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-3">
+                        <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                        <div className="space-y-1 text-xs text-amber-950">
+                          <div className="font-bold">
+                            Legacy Temporary Server Media Detected (No URLs Were Deleted)
+                          </div>
+                          <p className="text-amber-900">
+                            {legacyProjects.length > 0
+                              ? `${legacyProjects.length} project(s) reference ephemeral /api/media/ paths (${legacyProjects
+                                  .slice(0, 4)
+                                  .map((p) => p.shareId || p.id)
+                                  .join(', ')}${legacyProjects.length > 4 ? '…' : ''}). `
+                              : ''}
+                            {legacyProofCount > 0
+                              ? `${legacyProofCount} legacy payment record(s) still reference /api/media/ proof screenshots. `
+                              : ''}
+                            These files may disappear on Render Free restarts. Existing permanent <code>lw_*</code> share links remain untouched — advise customers to re-upload compact photos (&le; 90 KB) or switch videos/large audio to external HTTPS URLs.
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Cloud Firestore Sync Status Bar */}
                   <div className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1539,9 +1844,21 @@ export function SuperAdminDashboard() {
                             <td className="py-3 px-4">
                               <select
                                 value={ord.status}
-                                disabled={busyOrderId === ord.id}
+                                disabled={busyOrderId === ord.id || ord.status === 'approved'}
                                 onChange={async (e) => {
                                   const nextStatus = e.target.value as OrderRecord['status'];
+                                  if (ord.status === 'approved') {
+                                    setError(
+                                      'Approved orders cannot be changed here. Use the Payments tab ("Reject" or "Mark Refunded") so payment and order statuses remain synchronized.'
+                                    );
+                                    return;
+                                  }
+                                  if (nextStatus === 'approved') {
+                                    setError(
+                                      'Orders cannot be approved directly here. Use the Payments tab ("Approve Payment (Mark PAID)") to verify payment and create the surprise project atomically.'
+                                    );
+                                    return;
+                                  }
                                   if (busyOrderId) return;
                                   setBusyOrderId(ord.id);
                                   setError(null);
@@ -1560,14 +1877,21 @@ export function SuperAdminDashboard() {
                                     setBusyOrderId(null);
                                   }
                                 }}
-                                className="px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white disabled:opacity-50 text-xs font-semibold"
+                                className="px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold"
                               >
                                 <option value="pending_payment">pending_payment</option>
                                 <option value="payment_submitted">payment_submitted</option>
-                                <option value="approved">approved</option>
+                                <option value="approved" disabled={ord.status !== 'approved'}>
+                                  approved (use Payments tab)
+                                </option>
                                 <option value="rejected">rejected</option>
                                 <option value="cancelled">cancelled</option>
                               </select>
+                              {ord.status === 'approved' && (
+                                <div className="text-[11px] text-stone-500 mt-1">
+                                  Review in Payments tab
+                                </div>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -1596,6 +1920,223 @@ export function SuperAdminDashboard() {
                     </div>
                   </div>
 
+                  {customers.some((c) => Boolean(c.pendingUidMigration)) && (
+                    <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 sm:p-5 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                          <div>
+                            <h2 className="text-sm font-bold text-amber-950">
+                              Pending Firestore UID Migrations (
+                              {customers.filter((c) => Boolean(c.pendingUidMigration)).length})
+                            </h2>
+                            <p className="text-xs text-amber-800">
+                              Reassigns orders, payments, proofs, and projects in Firestore using chunked Admin batches. Permanent <code className="font-mono">lw_*</code> public share links are never modified.
+                            </p>
+                          </div>
+                        </div>
+                        {!isFirebaseVerifiedAdmin() && (
+                          <span className="text-[11px] font-semibold text-amber-900 shrink-0">
+                            Requires Super Admin Google Sync
+                          </span>
+                        )}
+                      </div>
+                      <div className="space-y-2">
+                        {customers
+                          .filter((c) => Boolean(c.pendingUidMigration))
+                          .map((cust) => {
+                            const mig = cust.pendingUidMigration!;
+                            const isBusy = migratingCustomerUid === cust.uid;
+                            return (
+                              <div
+                                key={`mig-${cust.uid}`}
+                                className="rounded-xl border border-amber-200 bg-white p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                              >
+                                <div className="space-y-1 min-w-0">
+                                  <div className="font-semibold text-stone-900">
+                                    {cust.fullName} · {mig.verifiedEmail || cust.email}
+                                  </div>
+                                  <div className="font-mono text-[11px] text-stone-600 break-all">
+                                    {mig.oldUid} → {mig.newUid}
+                                  </div>
+                                  <div className="text-[11px] text-stone-500">
+                                    Source: {mig.source} • Requested: {new Date(mig.requestedAt).toLocaleString()}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={isBusy || !isFirebaseVerifiedAdmin()}
+                                  onClick={() => handleMigratePendingFirestoreUid(cust)}
+                                  className="px-3 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 disabled:opacity-50 text-white font-semibold shrink-0 cursor-pointer"
+                                >
+                                  {isBusy ? 'Migrating...' : 'Migrate Firestore UID'}
+                                </button>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Phase 4: Read-only Duplicate Email Detection & Manual Reconciliation */}
+                  <div className="rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-bold text-stone-900">
+                          Duplicate Email Review ({duplicateGroups.length})
+                        </h2>
+                        <p className="text-xs text-stone-500">
+                          Detects customer records sharing the same email address. Accounts are never merged automatically—confirm each merge explicitly below.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={loadingDuplicates}
+                        onClick={() => void fetchDuplicates()}
+                        className="px-3 py-1.5 rounded-lg border border-stone-300 hover:bg-stone-50 disabled:opacity-50 text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${loadingDuplicates ? 'animate-spin' : ''}`} />
+                        {loadingDuplicates ? 'Scanning...' : 'Refresh Scan'}
+                      </button>
+                    </div>
+
+                    {duplicatesError && (
+                      <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                        {duplicatesError}
+                      </div>
+                    )}
+
+                    {!loadingDuplicates && !duplicatesError && duplicateGroups.length === 0 && (
+                      <div className="text-xs text-emerald-700 bg-emerald-50/70 border border-emerald-200 rounded-lg px-3 py-2">
+                        No duplicate customer email groups detected.
+                      </div>
+                    )}
+
+                    {duplicateGroups.length > 0 && (
+                      <div className="space-y-3">
+                        {duplicateGroups.map((group) => {
+                          const targetUid =
+                            selectedTargetByEmail[group.normalizedEmail] ||
+                            group.accounts[0]?.uid ||
+                            '';
+                          return (
+                            <div
+                              key={group.normalizedEmail}
+                              className="rounded-xl border border-stone-200 bg-stone-50/70 p-3.5 space-y-2.5 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold text-stone-900">
+                                  {group.normalizedEmail} · {group.accounts.length} accounts
+                                </span>
+                                <span className="text-[11px] text-stone-500">
+                                  Select which record to keep, then merge duplicates into it manually.
+                                </span>
+                              </div>
+                              <div className="space-y-2">
+                                {group.accounts.map((acc) => {
+                                  const isTarget = acc.uid === targetUid;
+                                  const pairKey = `${acc.uid}->${targetUid}`;
+                                  const awaitingConfirm = confirmMergeKey === pairKey;
+                                  const isMerging = mergingDuplicateKey === pairKey;
+                                  return (
+                                    <div
+                                      key={acc.uid}
+                                      className={`rounded-lg border p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 bg-white ${
+                                        isTarget ? 'border-emerald-400' : 'border-stone-200'
+                                      }`}
+                                    >
+                                      <div className="space-y-0.5 min-w-0">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <span className="font-semibold text-stone-900">
+                                            {acc.fullName}
+                                          </span>
+                                          <span className="text-[11px] font-semibold text-stone-600">
+                                            {acc.isLegacyGuestUid ? 'Legacy Guest UID' : 'Firebase UID'}
+                                          </span>
+                                          <span className="text-[11px] capitalize text-stone-600">
+                                            • {acc.status}
+                                          </span>
+                                          {isTarget && (
+                                            <span className="text-[11px] font-bold text-emerald-700">
+                                              • Selected Target
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="font-mono text-[11px] text-stone-500 break-all">
+                                          {acc.uid}
+                                        </div>
+                                        <div className="text-[11px] text-stone-600">
+                                          Orders: <strong>{acc.ordersCount}</strong> • Payments:{' '}
+                                          <strong>{acc.paymentsCount}</strong> • Projects:{' '}
+                                          <strong>{acc.projectsCount}</strong> • Legacy Password:{' '}
+                                          {acc.hasPasswordHash ? 'Yes' : 'No'}
+                                        </div>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                        {!isTarget && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setConfirmMergeKey(null);
+                                              setSelectedTargetByEmail((prev) => ({
+                                                ...prev,
+                                                [group.normalizedEmail]: acc.uid,
+                                              }));
+                                            }}
+                                            className="px-2.5 py-1.5 rounded-lg border border-stone-300 hover:bg-stone-50 font-semibold cursor-pointer"
+                                          >
+                                            Keep This Record
+                                          </button>
+                                        )}
+                                        {!isTarget && targetUid && !awaitingConfirm && (
+                                          <button
+                                            type="button"
+                                            disabled={Boolean(mergingDuplicateKey)}
+                                            onClick={() => setConfirmMergeKey(pairKey)}
+                                            className="px-2.5 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                                          >
+                                            Merge Into Target
+                                          </button>
+                                        )}
+                                        {!isTarget && targetUid && awaitingConfirm && (
+                                          <div className="flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              disabled={isMerging}
+                                              onClick={() =>
+                                                void handleMergeDuplicatePair(
+                                                  group.normalizedEmail,
+                                                  acc.uid,
+                                                  targetUid
+                                                )
+                                              }
+                                              className="px-2.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-semibold cursor-pointer"
+                                            >
+                                              {isMerging ? 'Merging...' : 'Confirm Merge'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={isMerging}
+                                              onClick={() => setConfirmMergeKey(null)}
+                                              className="px-2 py-1.5 rounded-lg border border-stone-300 hover:bg-stone-50 font-semibold cursor-pointer"
+                                            >
+                                              Cancel
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="space-y-3">
                     {filteredCustomers.length === 0 ? (
                       <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center text-sm text-stone-500">
@@ -1605,6 +2146,7 @@ export function SuperAdminDashboard() {
                       filteredCustomers.map((cust) => {
                         const custOrders = orders.filter((o) => o.customerUid === cust.uid);
                         const isExpanded = selectedCustomerOrdersUid === cust.uid;
+                        const isLegacyUid = cust.uid.startsWith('cust_') || cust.firebaseLinked === false;
                         return (
                           <div
                             key={cust.uid}
@@ -1612,7 +2154,7 @@ export function SuperAdminDashboard() {
                           >
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                               <div>
-                                <div className="flex items-center gap-2.5">
+                                <div className="flex flex-wrap items-center gap-2.5">
                                   <span className="font-serif-romantic text-lg font-bold text-stone-950">
                                     {cust.fullName}
                                   </span>
@@ -1627,10 +2169,21 @@ export function SuperAdminDashboard() {
                                   >
                                     • {cust.status}
                                   </span>
+                                  <span className="text-[11px] font-medium text-stone-500">
+                                    • {isLegacyUid ? 'Legacy Guest UID' : 'Firebase UID'}
+                                  </span>
+                                  {cust.pendingUidMigration && (
+                                    <span className="text-[11px] font-semibold text-amber-700">
+                                      • Migration Pending
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-xs text-stone-500">
                                   Mobile: {cust.mobile || '—'} • Email: {cust.email} • Orders:{' '}
                                   <strong className="tabular-nums">{custOrders.length}</strong>
+                                  {cust.linkedFromUids && cust.linkedFromUids.length > 0 && (
+                                    <> • Linked from {cust.linkedFromUids.length} UID(s)</>
+                                  )}
                                 </div>
                               </div>
 
@@ -2357,10 +2910,10 @@ export function SuperAdminDashboard() {
                     <div className="flex flex-wrap items-center gap-3">
                       <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-stone-300 hover:bg-stone-100 font-semibold cursor-pointer">
                         <Upload className="w-3.5 h-3.5 text-rose-700" />
-                        <span>{uploadingQr ? 'Uploading...' : 'Upload Custom QR Image'}</span>
+                        <span>{uploadingQr ? 'Compressing...' : 'Upload Custom QR Image (PNG/JPG, max 90 KB)'}</span>
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/png,image/jpeg,image/webp"
                           disabled={uploadingQr}
                           onChange={(e) => {
                             const f = e.target.files?.[0];
@@ -2373,7 +2926,10 @@ export function SuperAdminDashboard() {
                       {settingsDraft.upiQrUrl && (
                         <button
                           type="button"
-                          onClick={() => setSettingsDraft({ ...settingsDraft, upiQrUrl: '' })}
+                          onClick={() => {
+                            setQrPreviewFailed(false);
+                            setSettingsDraft({ ...settingsDraft, upiQrUrl: '' });
+                          }}
                           className="text-rose-700 font-semibold hover:underline cursor-pointer"
                         >
                           Clear Custom QR (Use Dynamic QR)
@@ -2382,11 +2938,22 @@ export function SuperAdminDashboard() {
                     </div>
                     {settingsDraft.upiQrUrl && (
                       <div className="space-y-2">
+                        {isLegacyApiMediaQrUrl(settingsDraft.upiQrUrl) && (
+                          <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs flex items-start gap-2">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                            <div>
+                              <div className="font-semibold">Broken legacy QR path detected</div>
+                              <div className="mt-0.5 leading-snug">
+                                The current value (<span className="font-mono break-all">{settingsDraft.upiQrUrl}</span>) points to a temporary server file that does not survive restarts. Upload your real PNG or JPG QR image (compressed automatically to max 90 KB) and click Save Platform Settings. Checkout will safely use the auto-generated UPI QR until replaced.
+                              </div>
+                            </div>
+                          </div>
+                        )}
                         {qrPreviewFailed ? (
                           <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs">
-                            Saved QR image could not be loaded (it may be an older temporary server path). Please re-upload your PNG/JPG QR image and click Save Platform Settings so it persists durably.
+                            Saved QR image could not be loaded (it may be an older temporary server path or unreachable link). Upload your PNG or JPG QR image (max 90 KB) and click Save Platform Settings so it persists durably.
                           </div>
-                        ) : (
+                        ) : !isLegacyApiMediaQrUrl(settingsDraft.upiQrUrl) ? (
                           <img
                             loading="eager"
                             decoding="async"
@@ -2395,12 +2962,14 @@ export function SuperAdminDashboard() {
                             onError={() => setQrPreviewFailed(true)}
                             className="h-32 w-32 object-contain rounded-lg border border-stone-200 bg-white p-1"
                           />
-                        )}
+                        ) : null}
                         <div className="text-[11px] text-stone-500">
-                          {settingsDraft.upiQrUrl.startsWith('data:image/')
-                            ? 'Durable embedded QR image (survives server sleep & restarts).'
-                            : settingsDraft.upiQrUrl.startsWith('/api/media/')
-                            ? 'Legacy temporary server file path — re-upload recommended for Render durability.'
+                          {isDurableDataQrUrl(settingsDraft.upiQrUrl)
+                            ? 'Durable embedded PNG/JPEG QR image (<= 90 KB, survives server sleep & restarts).'
+                            : settingsDraft.upiQrUrl.startsWith('data:image/')
+                            ? 'Embedded QR image — re-upload as PNG/JPG (<= 90 KB) for full durability.'
+                            : isLegacyApiMediaQrUrl(settingsDraft.upiQrUrl)
+                            ? 'Obsolete /api/media/ path — new saves using /api/media/ are blocked.'
                             : 'External HTTPS QR image URL.'}
                         </div>
                       </div>
@@ -3032,14 +3601,23 @@ export function SuperAdminDashboard() {
               {issuedLinkModal.title}
             </h2>
             <p className="text-xs text-stone-600 leading-relaxed">
-              Share these one-time login details with{' '}
-              <strong>{issuedLinkModal.name || 'the customer'}</strong>. Save or send them now — the temporary password is not shown again after closing.
+              {issuedLinkModal.tempPassword ? (
+                <>
+                  Share these one-time legacy login details with{' '}
+                  <strong>{issuedLinkModal.name || 'the customer'}</strong>. No real email was provided on this order, so the temporary password is not shown again after closing.
+                </>
+              ) : (
+                <>
+                  Send this secure, single-use setup link (valid 72 hours) to{' '}
+                  <strong>{issuedLinkModal.name || 'the customer'}</strong>. They will create or sign in to their own private Firebase Email/Password account — no plaintext password is generated or stored.
+                </>
+              )}
             </p>
             {(issuedLinkModal.loginId || issuedLinkModal.tempPassword) && (
               <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5 text-xs text-emerald-950">
                 {issuedLinkModal.loginId && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-emerald-800 font-medium">Login ID:</span>
+                    <span className="text-emerald-800 font-medium">Login Email / ID:</span>
                     <span className="font-mono font-bold break-all select-all">
                       {issuedLinkModal.loginId}
                     </span>
@@ -3047,7 +3625,7 @@ export function SuperAdminDashboard() {
                 )}
                 {issuedLinkModal.tempPassword && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-emerald-800 font-medium">Temporary Password:</span>
+                    <span className="text-emerald-800 font-medium">Legacy Temporary Password:</span>
                     <span className="font-mono font-bold break-all select-all">
                       {issuedLinkModal.tempPassword}
                     </span>
@@ -3060,7 +3638,9 @@ export function SuperAdminDashboard() {
             )}
             <div className="space-y-1">
               <div className="text-[11px] font-semibold text-stone-500">
-                Optional Custom Password Setup Link
+                {issuedLinkModal.tempPassword
+                  ? 'Optional Custom Password Setup Link'
+                  : 'One-Time Account Setup / Reset Link (Expires in 72h)'}
               </div>
               <div className="p-3 rounded-xl bg-stone-100 border border-stone-200 font-mono text-xs break-all select-all">
                 {issuedLinkModal.link}
@@ -3073,10 +3653,10 @@ export function SuperAdminDashboard() {
                   const loginUrl = `${window.location.origin}/login`;
                   const textToCopy = issuedLinkModal.tempPassword
                     ? `Hi ${issuedLinkModal.name || ''},\nYour LoveWish payment is verified!\nLogin: ${loginUrl}\nID: ${issuedLinkModal.loginId || issuedLinkModal.mobile || ''}\nPassword: ${issuedLinkModal.tempPassword}\nOr set your own password: ${issuedLinkModal.link}`
-                    : issuedLinkModal.link;
+                    : `Hi ${issuedLinkModal.name || ''},\nYour LoveWish payment is verified!\nLogin Email: ${issuedLinkModal.loginId || ''}\nSet your own private password & unlock your dashboard (link expires in 72h):\n${issuedLinkModal.link}`;
                   const ok = await copyTextToClipboard(textToCopy);
                   if (ok) {
-                    showNotice('Login details copied to clipboard.');
+                    showNotice(issuedLinkModal.tempPassword ? 'Login details copied to clipboard.' : 'Setup link copied to clipboard.');
                   } else {
                     setError('Clipboard copy unavailable here. Please select and copy the details above.');
                   }
@@ -3095,7 +3675,7 @@ export function SuperAdminDashboard() {
                     const loginUrl = `${window.location.origin}/login`;
                     const msg = issuedLinkModal.tempPassword
                       ? `Hi ${issuedLinkModal.name || ''}, your LoveWish payment is verified!\n\nLogin here: ${loginUrl}\nLogin ID: ${issuedLinkModal.loginId || issuedLinkModal.mobile}\nPassword: ${issuedLinkModal.tempPassword}\n\nOr set your own password: ${issuedLinkModal.link}`
-                      : `Hi ${issuedLinkModal.name || ''}, your LoveWish payment is verified! Open this link to set your password and customize your surprise: ${issuedLinkModal.link}`;
+                      : `Hi ${issuedLinkModal.name || ''}, your LoveWish payment is verified!\n\nLogin Email: ${issuedLinkModal.loginId || ''}\nOpen this secure one-time link to set your private password and customize your surprise (expires in 72h):\n${issuedLinkModal.link}`;
                     window.open(
                       `https://wa.me/${targetPhone}?text=${encodeURIComponent(msg)}`,
                       '_blank',

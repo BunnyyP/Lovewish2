@@ -1,0 +1,41 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "experimentalDecorators": true,
+    "useDefineForClassFields": false,
+    "module": "ESNext",
+    "types": ["vite/client", "vite-plugin-pwa/client"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "allowJs": true,
+    "jsx": "react-jsx",
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    },
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "exclude": [
+    "node_modules",
+    "dist",
+    "_backup_original",
+    "_backup_before_experience_engine",
+    "_backup_birthday_celebration",
+    "_backup_phase2_20261223T081355Z",
+    "_backup_phase3_20261223T082500Z",
+    "_backup_phase4_20261223T084038Z",
+    "_backup_phase5_20261223T085715Z",
+    "_backup_auth_migration_20261224T090254Z",
+    "_backup_phase6_20261224T093433Z",
+    "_backup_phase7b_20261225T081553Z"
+  ]
+}

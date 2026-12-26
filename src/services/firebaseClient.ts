@@ -2,6 +2,8 @@ import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  EmailAuthProvider,
+  linkWithCredential,
   signInWithPopup,
   signInAnonymously,
   signInWithEmailAndPassword,
@@ -9,6 +11,7 @@ import {
   sendPasswordResetEmail,
   sendEmailVerification,
   updatePassword,
+  reauthenticateWithCredential,
   updateProfile,
   signOut,
   onAuthStateChanged,
@@ -70,17 +73,15 @@ export function getFirebaseClient() {
   if (!cachedDb && cachedApp) {
     const dbId = firebaseConfig.firestoreDatabaseId || undefined;
     try {
-      // Auto-detect long polling avoids 10s WebChannel stalls inside sandboxed iframes/proxies
+      // Force long-polling to avoid WebChannel streaming stalls behind buffering proxies/iframes
+      const firestoreSettings = {
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: { timeoutSeconds: 20 },
+        ignoreUndefinedProperties: true,
+      };
       cachedDb = dbId
-        ? initializeFirestore(
-            cachedApp,
-            { experimentalAutoDetectLongPolling: true, ignoreUndefinedProperties: true },
-            dbId
-          )
-        : initializeFirestore(cachedApp, {
-            experimentalAutoDetectLongPolling: true,
-            ignoreUndefinedProperties: true,
-          });
+        ? initializeFirestore(cachedApp, firestoreSettings, dbId)
+        : initializeFirestore(cachedApp, firestoreSettings);
     } catch {
       cachedDb = dbId ? getFirestore(cachedApp, dbId) : getFirestore(cachedApp);
     }
@@ -164,11 +165,16 @@ export function isTransientFirestoreError(error: unknown): boolean {
   );
 }
 
+export function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
 let connectionCheckInFlight: Promise<boolean> | null = null;
 let connectionVerified = false;
 
 export async function testConnection(): Promise<boolean> {
   if (connectionVerified) return true;
+  if (isBrowserOffline()) return false;
   if (connectionCheckInFlight) return connectionCheckInFlight;
 
   const { db } = getFirebaseClient();
@@ -222,13 +228,64 @@ export async function signUpFirebaseEmail(
 ) {
   const { auth } = getFirebaseClient();
   if (!auth) throw new Error('Firebase Auth unavailable');
-  const cred = await createUserWithEmailAndPassword(auth, email, password);
-  if (displayName) {
-    await updateProfile(cred.user, { displayName }).catch(() => {});
+  const normalizedEmail = email.trim().toLowerCase();
+  const cred = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
+  if (displayName?.trim()) {
+    await updateProfile(cred.user, { displayName: displayName.trim() }).catch(() => {});
   }
   await sendEmailVerification(cred.user).catch(() => {});
-  const idToken = await cred.user.getIdToken();
-  return { user: cred.user, idToken };
+  const idToken = await cred.user.getIdToken(true);
+  return { user: cred.user, idToken, linkedAnonymous: false };
+}
+
+/**
+ * Safely upgrades the current anonymous Firebase user to a full Email/Password account
+ * using linkWithCredential, preserving the exact same Firebase UID and all guest
+ * orders, payments, and projects owned by that UID.
+ */
+export async function linkAnonymousWithEmailPassword(
+  email: string,
+  password: string,
+  displayName?: string
+) {
+  const { auth } = getFirebaseClient();
+  if (!auth?.currentUser || !auth.currentUser.isAnonymous) {
+    throw new Error('No active guest session is available to link.');
+  }
+  const normalizedEmail = email.trim().toLowerCase();
+  const credential = EmailAuthProvider.credential(normalizedEmail, password);
+  const result = await linkWithCredential(auth.currentUser, credential);
+  if (displayName?.trim()) {
+    await updateProfile(result.user, { displayName: displayName.trim() }).catch(() => {});
+  }
+  await sendEmailVerification(result.user).catch(() => {});
+  const idToken = await result.user.getIdToken(true);
+  return { user: result.user, idToken, linkedAnonymous: true };
+}
+
+/**
+ * Uses anonymous account linking when a guest session is active so no guest orders or
+ * drafts are orphaned under a previous UID; otherwise creates a fresh Email/Password account.
+ */
+export async function createOrLinkCustomerWithEmailPassword(
+  email: string,
+  password: string,
+  displayName?: string
+) {
+  const { auth } = getFirebaseClient();
+  if (!auth) throw new Error('Firebase Auth unavailable');
+  if (auth.currentUser?.isAnonymous) {
+    return linkAnonymousWithEmailPassword(email, password, displayName);
+  }
+  return signUpFirebaseEmail(email, password, displayName);
+}
+
+export function hasPasswordProvider(user: FirebaseUser | null | undefined): boolean {
+  return Boolean(user?.providerData?.some((p) => p.providerId === 'password'));
+}
+
+export function hasGoogleProvider(user: FirebaseUser | null | undefined): boolean {
+  return Boolean(user?.providerData?.some((p) => p.providerId === 'google.com'));
 }
 
 export async function sendFirebaseVerificationEmail() {
@@ -242,6 +299,28 @@ export async function updateFirebasePassword(newPassword: string) {
   const { auth } = getFirebaseClient();
   if (!auth?.currentUser) return false;
   await updatePassword(auth.currentUser, newPassword);
+  return true;
+}
+
+/**
+ * Enforces Firebase's current-password / recent-login check via reauthenticateWithCredential
+ * before updating the user's password inside Firebase Authentication.
+ */
+export async function reauthenticateAndUpdateFirebasePassword(
+  currentPassword: string,
+  newPassword: string
+) {
+  const { auth } = getFirebaseClient();
+  const user = auth?.currentUser;
+  if (!user || !user.email) {
+    throw new Error('Please sign in with your Firebase Email/Password account to change your password.');
+  }
+  if (!currentPassword) {
+    throw new Error('Please enter your current password to verify your identity.');
+  }
+  const credential = EmailAuthProvider.credential(user.email, currentPassword);
+  await reauthenticateWithCredential(user, credential);
+  await updatePassword(user, newPassword);
   return true;
 }
 
@@ -324,14 +403,33 @@ export function formatFirebaseAuthError(error: unknown): {
     return {
       code,
       providerDisabled: true,
-      message: 'Email/Password sign-in is not yet enabled in Firebase Console. Contact support or use Google Sign-In.',
+      message: 'Email/Password sign-in is not yet enabled in Firebase Console. Enable it under Authentication -> Sign-in method, or use Google Sign-In.',
     };
   }
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
     return { code, message: 'Invalid email or password.' };
   }
-  if (code === 'auth/email-already-in-use') {
-    return { code, message: 'An account with this email already exists. Try signing in or resetting your password.' };
+  if (code === 'auth/invalid-email') {
+    return { code, message: 'Please enter a valid email address.' };
+  }
+  if (code === 'auth/email-already-in-use' || code === 'auth/credential-already-in-use') {
+    return {
+      code,
+      message:
+        'An account with this email already exists. Please sign in with your password (or reset it) to keep your orders safe.',
+    };
+  }
+  if (code === 'auth/provider-already-linked') {
+    return {
+      code,
+      message: 'Email/Password sign-in is already linked to this account.',
+    };
+  }
+  if (code === 'auth/requires-recent-login') {
+    return {
+      code,
+      message: 'For your security, please sign out and sign in again before changing your password.',
+    };
   }
   if (code === 'auth/weak-password') {
     return { code, message: 'Password is too weak. Please use at least 6 characters.' };

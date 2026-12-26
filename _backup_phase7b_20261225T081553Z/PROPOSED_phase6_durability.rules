@@ -1,0 +1,314 @@
+rules_version = '2';
+
+// PROPOSED_phase6_durability.rules
+// STANDALONE BLUEPRINT ONLY — DO NOT DEPLOY OR OVERWRITE firestore.rules WITHOUT
+// EMULATOR VERIFICATION, QUOTA REVIEW, AND EXPLICIT SUPER ADMIN APPROVAL.
+// Designed strictly for Firebase Spark Free Plan (zero Blaze, zero firebase-admin).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Default Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 1. Hardened Auth & Validation Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'cboydehradun@gmail.com' ||
+        request.auth.token.email == 'technochilde@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSha256Hex(id) {
+      return id is string && id.size() == 64 && id.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function hasNoRawSecrets(data) {
+      return !('password' in data)
+        && !('passwordHash' in data)
+        && !('rawToken' in data)
+        && !('setupToken' in data)
+        && !('sessionToken' in data)
+        && !('proofDataUrl' in data);
+    }
+
+    // 2. Durable SHA-256 Setup/Reset Token Registry (HASH ONLY — NEVER RAW TOKENS)
+    // Document ID must be the lowercase 64-char SHA-256 hex digest of the opaque token.
+    match /setupTokenHashes/{tokenHash} {
+      allow read: if isAdmin() && isSha256Hex(tokenHash);
+      allow create: if isAdmin()
+        && isSha256Hex(tokenHash)
+        && hasNoRawSecrets(incoming())
+        && incoming().keys().hasOnly([
+          'uid',
+          'email',
+          'orderId',
+          'orderCode',
+          'purpose',
+          'status',
+          'createdAt',
+          'expiresAt',
+          'createdByUid'
+        ])
+        && isValidId(incoming().uid)
+        && isValidStr(incoming().email, 3, 254)
+        && incoming().purpose in ['setup', 'reset']
+        && incoming().status == 'active'
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt is timestamp
+        && incoming().expiresAt is timestamp;
+      allow update: if isAdmin()
+        && isSha256Hex(tokenHash)
+        && hasNoRawSecrets(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().purpose == existing().purpose
+        && incoming().createdAt == existing().createdAt
+        && incoming().expiresAt == existing().expiresAt
+        && incoming().createdByUid == existing().createdByUid
+        && existing().status == 'active'
+        && incoming().status in ['used', 'revoked']
+        && incoming().keys().hasOnly([
+          'uid',
+          'email',
+          'orderId',
+          'orderCode',
+          'purpose',
+          'status',
+          'createdAt',
+          'expiresAt',
+          'createdByUid',
+          'usedAt',
+          'revokedAt',
+          'revokedByUid'
+        ]);
+      allow delete: if false;
+    }
+
+    // 3. Durable Pending/Completed UID Migration Ledger (Admin-Only)
+    match /uidMigrations/{migrationId} {
+      allow read: if isAdmin() && isValidId(migrationId);
+      allow create: if isAdmin()
+        && isValidId(migrationId)
+        && hasNoRawSecrets(incoming())
+        && incoming().keys().hasOnly([
+          'id',
+          'oldUid',
+          'newUid',
+          'verifiedEmail',
+          'status',
+          'reason',
+          'batchesCommitted',
+          'totalBatchesPlanned',
+          'remainingOrders',
+          'remainingPayments',
+          'remainingProjects',
+          'warnings',
+          'incompleteRecords',
+          'createdAt',
+          'updatedAt',
+          'initiatedByUid'
+        ])
+        && isValidId(incoming().oldUid)
+        && isValidId(incoming().newUid)
+        && incoming().oldUid != incoming().newUid
+        && incoming().status == 'pending'
+        && incoming().initiatedByUid == request.auth.uid
+        && incoming().createdAt is timestamp
+        && incoming().updatedAt is timestamp;
+      allow update: if isAdmin()
+        && isValidId(migrationId)
+        && hasNoRawSecrets(incoming())
+        && incoming().oldUid == existing().oldUid
+        && incoming().newUid == existing().newUid
+        && incoming().verifiedEmail == existing().verifiedEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().initiatedByUid == existing().initiatedByUid
+        && incoming().status in ['pending', 'in_progress', 'failed', 'verified_complete']
+        // Cannot transition to verified_complete unless zero remaining/warnings/incomplete
+        && (
+          incoming().status != 'verified_complete' || (
+            incoming().remainingOrders == 0 &&
+            incoming().remainingPayments == 0 &&
+            incoming().remainingProjects == 0 &&
+            incoming().warnings.size() == 0 &&
+            incoming().incompleteRecords.size() == 0
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 4. Redacted Pre-Merge User Archive (Admin-Only, Append + Verification Timestamp Only)
+    match /archivedMergedUsers/{oldUid} {
+      allow read: if isAdmin() && isValidId(oldUid);
+      allow create: if isAdmin()
+        && isValidId(oldUid)
+        && hasNoRawSecrets(incoming())
+        && incoming().keys().hasOnly([
+          'oldUid',
+          'targetUid',
+          'email',
+          'fullName',
+          'mobile',
+          'role',
+          'status',
+          'reason',
+          'awaitingFirestoreVerification',
+          'archivedAt',
+          'archivedByUid'
+        ])
+        && incoming().oldUid == oldUid
+        && isValidId(incoming().targetUid)
+        && incoming().oldUid != incoming().targetUid
+        && incoming().role == 'customer'
+        && incoming().awaitingFirestoreVerification == true
+        && incoming().archivedByUid == request.auth.uid
+        && incoming().archivedAt is timestamp;
+      allow update: if isAdmin()
+        && isValidId(oldUid)
+        && hasNoRawSecrets(incoming())
+        && incoming().oldUid == existing().oldUid
+        && incoming().targetUid == existing().targetUid
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().archivedAt == existing().archivedAt
+        && incoming().archivedByUid == existing().archivedByUid
+        && existing().awaitingFirestoreVerification == true
+        && incoming().awaitingFirestoreVerification == false
+        && incoming().firestoreVerifiedAt is timestamp;
+      allow delete: if false;
+    }
+
+    // 5. Legacy Synthetic-Email Auth Quarantine (Admin-Only — Zero Client/Public Access)
+    // Intended strictly as a temporary Spark bridge while synthetic accounts migrate to Firebase Auth.
+    match /legacyAuthRecords/{uid} {
+      allow read, create, update: if isAdmin()
+        && isValidId(uid)
+        && incoming().keys().hasOnly([
+          'uid',
+          'syntheticEmail',
+          'passwordHash',
+          'mustMigrateToFirebase',
+          'updatedAt'
+        ])
+        && incoming().uid == uid
+        && incoming().mustMigrateToFirebase is bool;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // 6. Durable Append-Only Admin Audit Logs
+    match /adminAuditLogs/{logId} {
+      allow read: if isAdmin() && isValidId(logId);
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && hasNoRawSecrets(incoming())
+        && incoming().keys().hasOnly([
+          'id',
+          'actorUid',
+          'actorEmail',
+          'action',
+          'targetUid',
+          'targetType',
+          'summary',
+          'createdAt'
+        ])
+        && incoming().actorUid == request.auth.uid
+        && isValidStr(incoming().action, 2, 80)
+        && isValidStr(incoming().summary, 1, 500)
+        && incoming().createdAt is timestamp;
+      allow update, delete: if false;
+    }
+
+    // 7. Media Ownership Registry (Tracks private uploads vs intentionally published share assets)
+    match /mediaRegistry/{mediaId} {
+      allow read: if isValidId(mediaId) && (
+        isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+      allow create: if isValidId(mediaId)
+        && isSignedIn()
+        && incoming().keys().hasOnly([
+          'id',
+          'ownerUid',
+          'projectId',
+          'visibility',
+          'mimeType',
+          'byteSize',
+          'sha256',
+          'storageBackend',
+          'createdAt'
+        ])
+        && incoming().ownerUid == request.auth.uid
+        && incoming().visibility in ['private', 'public_share']
+        && incoming().byteSize is int
+        && incoming().byteSize > 0
+        && incoming().byteSize <= 750000
+        && incoming().createdAt is timestamp;
+      allow update: if isValidId(mediaId)
+        && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid))
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().visibility in ['private', 'public_share'];
+      allow delete: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+    }
+
+    // 8. Private Media Chunks (Owner + Admin Only — Never Public)
+    match /privateMedia/{mediaId}/chunks/{chunkId} {
+      allow read: if isValidId(mediaId)
+        && isValidId(chunkId)
+        && (
+          isAdmin() || (
+            isSignedIn() &&
+            exists(/databases/$(database)/documents/mediaRegistry/$(mediaId)) &&
+            get(/databases/$(database)/documents/mediaRegistry/$(mediaId)).data.ownerUid == request.auth.uid
+          )
+        );
+      allow create: if isValidId(mediaId)
+        && isValidId(chunkId)
+        && isSignedIn()
+        && incoming().keys().hasOnly(['index', 'data', 'ownerUid', 'createdAt'])
+        && incoming().ownerUid == request.auth.uid
+        && incoming().index is int
+        && incoming().data is string
+        && incoming().data.size() <= 720000
+        && incoming().createdAt is timestamp;
+      allow update: if false;
+      allow delete: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+    }
+  }
+}
